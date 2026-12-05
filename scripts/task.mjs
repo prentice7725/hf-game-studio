@@ -20,6 +20,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote} from './lib/checks.mjs';
 import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertLeadModel} from './lib/host.mjs';
+import {changeReport,describeChanges,validChangeProfile,CHANGE_PROFILES} from './lib/change-report.mjs';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_ROOT=path.resolve(HERE,'..');
@@ -287,6 +288,8 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  if(noId)fail(`수용 기준은 "AC1: ..."처럼 ID로 시작해야 함: ${noId}`);
  for(const k of kind.require??[])if(!str(input[k]))fail(`${input.kind} 작업에는 ${k}가 필요함`);
  // 글을 새로 쓰지 않는 작업(이미 있는 대사를 변환만 하는 등)은 writer: "none"으로 작가 brief를 뺀다.
+ // 작업 유형(lib/change-report.mjs): 이 작업이 들일 수 있는 변경의 종류. 지금은 verify가 알려 주는 데만 쓰고, 없으면 PATCH로 본다.
+ if(!validChangeProfile(input.change_profile))fail(`change_profile은 ${CHANGE_PROFILES.join(', ')} 중 하나`);
  if(input.writer!==undefined&&input.writer!=='none')fail('작업 파일의 writer는 "none"만 쓸 수 있음(작가를 부르지 않는 글 작업)');
  // 작가(Gemini Argon)는 리드와 다른 모델일 때만 따로 부른다. 리드가 Google 계열이면 리드가 직접 쓴다.
  const leadWrites=!!kind.writer&&input.writer!=='none'&&hostFamily(host)==='google';
@@ -372,7 +375,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  return {task_id:input.task_id,kind:input.kind,owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
-  ...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
+  ...(input.change_profile?{change_profile:input.change_profile}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
 }
 
 // ── 작업 전후 비교 ──
@@ -540,14 +543,17 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  if(outOfScope.length)errors.push(`범위 밖 변경: ${outOfScope.join(', ')} (scope.paths에 넣을 것이면 작업 파일을 고치고, 아니면 되돌릴 것)`);
  const ac=acTable(p,results);
  const ok=!static_failed.length&&!failed.length&&!errors.length;
+ // 변경 종류 보고(관측 전용): 새 의존성·테이블·소스 파일 같은 구조 변경을 알려 준다. 통과 여부는 바꾸지 않고, 실패해도 verify는 그대로다.
+ let structure=null;
+ try{structure=changeReport(repo,{changed,profile:p.change_profile,base:state.head,git});}catch(e){structure={mode:'observe-only',error:String(e.message).slice(0,200)};}
  const evidence=ok?visualEvidence(results,{repo}):[];
  const review=reviewCommand(p.task_id);
  // 리뷰는 이 plan(지금 작업 파일 기준)과 base를 읽는다. start 뒤에 작업 파일의 기준·검사를 고쳤어도 리뷰가 verify와 같은 것을 본다.
  // base는 기본으로 start 때의 HEAD다. 작업 도중 준비 변경(도구 갱신 등)을 따로 커밋했으면 verify --base로 그 커밋을 준다.
  state.plan=p;
- state.verify={at:new Date().toISOString(),ok,static_failed,failed,errors,changed,ac,evidence,base:base??state.head,review_command:review};
+ state.verify={at:new Date().toISOString(),ok,static_failed,failed,errors,changed,ac,evidence,structure,base:base??state.head,review_command:review};
  writeState(state,env);
- return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,ok,review_command:review};
+ return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,ok,review_command:review};
 }
 
 // ── CLI ──
@@ -625,6 +631,9 @@ function main(){
  console.log('수용 기준:');for(const x of r.ac)console.log(`  ${x.status==='pass'?'PASS  ':x.status==='fail'?'FAIL  ':'직접 확인'} ${x.criterion}`);
  console.log(`변경 파일: ${r.changed.length?r.changed.join(', '):'(없음)'}`);
  for(const e of r.errors)console.log('FAIL '+e);
+ // 구조 변경은 알려 주기만 한다(통과 여부와 무관). 아키텍처 변경·무관한 리팩터링·요청하지 않은 기능은 기계로 보지 못한다.
+ const structural=r.structure?.judgement?describeChanges(r.structure):[];
+ if(structural.length){console.log('구조 변경(알림, 통과 여부와 무관):');for(const line of structural)console.log('  '+line);}
  if(r.ok){
   console.log('\nverify 통과. 다음은 다른 계열 리뷰(직접 확인 항목은 리뷰어에게도 보인다):');
   console.log('  $ '+r.review_command);
