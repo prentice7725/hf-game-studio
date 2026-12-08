@@ -218,3 +218,22 @@ test('템플릿의 공식은 프로토타입과 같은 숫자를 낸다(두 테�
   assert.ok(gd.includes(`success_chance(${pair[0]})).is_equal_approx(${pair[1]}, 0.001)`),'gd '+pair[0]);
  }
 });
+
+test('--require: test/ 아래 .gd만 받고, 없는 테스트가 있으면 Godot을 띄우기 전에 실패(exit 1), test·all에만',async()=>{
+ const {missingRequired,parseArgs}=await import('../tools/godot-check.mjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-require-'));
+ fs.writeFileSync(path.join(dir,'project.godot'),'');
+ fs.mkdirSync(path.join(dir,'test','rules'),{recursive:true});
+ fs.writeFileSync(path.join(dir,'test','rules','have_test.gd'),'');
+ assert.deepEqual(missingRequired(dir,['test/rules/have_test.gd','test/rules/new_test.gd']),['test/rules/new_test.gd']);
+ for(const bad of ['scripts/rules/x.gd','test/x.json','../test/x.gd'])assert.throws(()=>missingRequired(dir,[bad]),/test\/ 아래의 \.gd/,bad);
+ assert.deepEqual(parseArgs(['all','--require','test\\a_test.gd','--require','test/b_test.gd']).require,['test/a_test.gd','test/b_test.gd']);
+ assert.throws(()=>parseArgs(['all','--require']),/값이 필요함/);
+ const tool=path.join(STUDIO_ROOT,'tools','godot-check.mjs'),env={...process.env,GODOT_BIN:''};
+ const r=spawnSync(process.execPath,[tool,'all','--require','test/rules/new_test.gd'],{cwd:dir,encoding:'utf8',env});
+ assert.equal(r.status,1,r.stderr);
+ assert.match(r.stderr,/FAIL require[\s\S]*test\/rules\/new_test\.gd/);
+ assert.equal(spawnSync(process.execPath,[tool,'shot','--require','test/rules/have_test.gd'],{cwd:dir,encoding:'utf8',env}).status,2,'shot에는 쓸 수 없음');
+ // 파일이 있으면 require는 통과하고 다음 단계(Godot 찾기)로 넘어간다: GODOT_BIN이 비어 사용법 오류(2)
+ assert.equal(spawnSync(process.execPath,[tool,'all','--require','test/rules/have_test.gd'],{cwd:dir,encoding:'utf8',env}).status,2);
+});

@@ -76,3 +76,12 @@ test('toolDrift: setup 직후에는 없고, 옛 도구·빠진 도구는 알리�
  install(repo,{force:true,log:()=>{}});
  assert.deepEqual(toolDrift(repo),[],'--force로 갱신하면 사라진다');
 });
+
+test('nextSteps: task.mjs는 스킬의 절대 경로와 --repo로 안내하고, --force면 커밋부터 안내한다',async()=>{
+ const {nextSteps}=await import('../scripts/setup.mjs');
+ const first=nextSteps('C:\\games\\merc',{root:'C:\\skills\\hfgs'});
+ assert.match(first,/design\/ 문서를 채우고.*node C:\/skills\/hfgs\/scripts\/task\.mjs start <작업 파일> --repo C:\/games\/merc/);
+ const forced=nextSteps('/games/merc',{force:true,root:'/skills/hfgs'});
+ assert.match(forced,/커밋하고.*node \/skills\/hfgs\/scripts\/task\.mjs start <작업 파일> --repo \/games\/merc/);
+ assert.doesNotMatch(forced,/design\/ 문서를 채우고/);
+});

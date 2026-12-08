@@ -612,3 +612,21 @@ test('check·verify: 검사 실행 시간과 시작 후 경과를 사용량으�
  const bare=(repo,commands)=>commands.map(x=>({command:displayCheck(x),shell:false,exit_code:0,output_tail:''}));
  assert.equal(check(task,{repo:dir,checks:bare}).usage.checks_ms,null);
 });
+
+test('godot_tests: 자동 검사에 --require를 붙이고(godot_project 기준으로 바꿈), 범위 밖·test/ 밖·Godot이 아닌 작업은 거절, 없으면 경고',()=>{
+ const repo=repoWithDocs(),g=example('contract-rules-godot.json');
+ const t='test/rules/injury_test.gd',withTest={...g,scope:{paths:[...g.scope.paths,t]},godot_tests:[t]};
+ const warnings=[],p=plan(withTest,{repo,warn:m=>warnings.push(m)});
+ assert.deepEqual(shown(p),[`node tools/hfgs/godot-check.mjs all --require ${t}`]);
+ assert.ok(!warnings.some(w=>w.includes('godot_tests')));
+ const sub=plan({...withTest,godot_project:'godot',scope:{paths:['godot/scripts/rules/contract_rules.gd','godot/'+t]},godot_tests:['godot/'+t]},{repo});
+ assert.deepEqual(shown(sub),[`node tools/hfgs/godot-check.mjs all --project godot --require ${t}`]);
+ assert.throws(()=>plan({...g,godot_tests:[t]},{repo}),/scope\.paths에 없음/);
+ assert.throws(()=>plan({...g,godot_tests:['scripts/rules/contract_rules.gd']},{repo}),/test\/ 아래 \.gd/);
+ assert.throws(()=>plan({...g,godot_tests:'x'},{repo}),/godot_tests는/);
+ assert.throws(()=>plan({...example('merc-data.json'),godot_tests:[t]},{repo}),/godot-code·godot-scene 작업에만/);
+ const plain=[];plan(g,{repo,warn:m=>plain.push(m)});
+ assert.ok(plain.some(w=>/godot_tests에 적을 것/.test(w)),'새 테스트 없이 자동 검사만 있으면 경고');
+ const quiet=[];plan(g,{repo,warn:m=>quiet.push(m),baselineWarning:false});
+ assert.ok(!quiet.some(w=>/godot_tests/.test(w)),'check·verify에서는 경고하지 않음');
+});

@@ -49,6 +49,15 @@ export function install(repo,{force=false,root=STUDIO_ROOT,log=console.log,host=
  return done;
 }
 
+// setup이 끝에 알려 주는 다음 단계. 리드는 게임 저장소에서 읽으므로 task.mjs는 스킬의 절대 경로로 적는다(마일스톤 5 실측:
+// "node scripts/task.mjs"는 게임 저장소에는 없는 경로라 헷갈렸다). --force(갱신)면 설계 문서는 이미 있으니 커밋부터 안내한다.
+export function nextSteps(repo,{force=false,root=STUDIO_ROOT}={}){
+ const slash=p=>p.replace(/\\/g,'/');
+ const start=`node ${slash(path.join(root,'scripts','task.mjs'))} start <작업 파일> --repo ${slash(repo)}`;
+ return force?`다음 단계: 갱신한 도구와 스킬을 준비 변경으로 커밋하고(사용자에게 물을 것), ${start}로 작업을 시작할 것`
+  :`다음 단계: design/ 문서를 채우고, 작업 파일을 써서 ${start}로 시작할 것`;
+}
+
 // 템플릿 폴더를 통째로 깐다. 절대 덮어쓰지 않는다(있는 파일은 건너뜀).
 function installTemplate(name,repo,dir,{root=STUDIO_ROOT,log=console.log}={}){
  const done=[],src=path.join(root,'templates',name);
@@ -125,8 +134,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   }
   if(godot){
    installGodot(path.resolve(repo));
-   console.log('\nGodot: node tools/hfgs/godot-addons.mjs . 로 애드온(godot-ai 포함, uv 필요)을 받고, GODOT_BIN을 Godot 4.7 실행 파일로 두고 node tools/hfgs/godot-check.mjs all. 준비 단계 변경은 첫 작업 전에 커밋할 것');
+   console.log('\nGodot: 게임 저장소에서 node tools/hfgs/godot-addons.mjs . 로 애드온(godot-ai 포함, uv 필요)을 받고, GODOT_BIN을 Godot 4.7 실행 파일로 두고 node tools/hfgs/godot-check.mjs all. 준비 단계 변경은 첫 작업 전에 커밋할 것');
   }
-  console.log('\n다음 단계: design/ 문서를 채우고, 작업 파일을 써서 node scripts/task.mjs start로 시작할 것');
+  console.log('\n'+nextSteps(path.resolve(repo),{force}));
  }catch(e){console.error('오류: '+e.message);process.exit(1);}
 }

@@ -223,7 +223,18 @@ export function autoAcceptance(input,kind){
    if(!files.length)fail('schema 검사 대상 JSON이 없음: data_files를 적거나 scope.paths에 .json 파일을 넣을 것');
    out.push(['node',`${TOOLS_DIR}/validate-data.mjs`,input.schema,...files,...expectArgs(input)]);
   }else if(input.expect!==undefined)fail('expect에는 schema가 필요함');
-  out.push(['node',`${TOOLS_DIR}/godot-check.mjs`,'all',...(input.godot_project?['--project',input.godot_project]:[])]);
+  // godot_tests: 이 작업이 새로 만드는 gdUnit4 테스트. 손대기 전에는 없으므로 godot-check가 --require로 실패해 red-first가 걸린다.
+  // 경로는 저장소 기준이고 범위 안이어야 한다. godot_project가 있으면 그 폴더 기준으로 바꿔 넘긴다.
+  const tests=input.godot_tests??[];
+  if(!Array.isArray(tests)||!tests.every(str))fail('godot_tests는 이 작업이 만드는 테스트 파일 경로의 배열(예: ["test/rules/injury_test.gd"])');
+  const projectDir=input.godot_project?input.godot_project.replace(/\\/g,'/').replace(/\/+$/,'')+'/':'';
+  const required=tests.map(t=>{
+   if(!input.scope.paths.includes(t))fail(`godot_tests의 ${t}가 scope.paths에 없음: 이 작업이 만드는 테스트만 적을 것`);
+   const rel=t.startsWith(projectDir)?t.slice(projectDir.length):null;
+   if(rel===null||!/^test\/.+\.gd$/.test(rel))fail(`godot_tests는 Godot 프로젝트의 test/ 아래 .gd 파일: ${t}`);
+   return rel;
+  });
+  out.push(['node',`${TOOLS_DIR}/godot-check.mjs`,'all',...(input.godot_project?['--project',input.godot_project]:[]),...required.flatMap(r=>['--require',r])]);
  }
  if(kind.verify==='screenshot'&&input.screenshot){
   const s=input.screenshot,args=['node',`${TOOLS_DIR}/screenshot.mjs`];
@@ -366,6 +377,10 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
   if(existing.length)warn(`이미 있는 파일(${existing.join(', ')})은 형식 검사가 처음부터 통과해 start가 ACCEPTANCE_ALREADY_GREEN으로 거절할 수 있음: `
    +(kind.verify==='schema'?'expect에 바뀔 값을 적거나 ':'')+'바뀐 내용을 확인하는 검사를 acceptance_commands에 넣을 것');
  }
+ // Godot의 자동 검사(godot-check all)는 이미 통과하는 트리에 새 테스트를 더하는 작업에서 손대기 전에도 통과한다(마일스톤 5 실측).
+ if(baselineWarning&&kind.verify==='godot'&&!input.godot_tests?.length&&!input.acceptance_commands?.length&&input.baseline_green===undefined)
+  warn('godot-check all은 손대기 전 트리에서도 통과하기 쉬워 start가 ACCEPTANCE_ALREADY_GREEN으로 거절할 수 있음: 이 작업이 만드는 테스트 파일을 godot_tests에 적을 것(파일이 생겨야 통과한다)');
+ if(input.godot_tests!==undefined&&kind.verify!=='godot')fail(`godot_tests는 godot-code·godot-scene 작업에만 쓸 수 있음: ${input.kind}`);
  // 직접 적은 검사는 문자열이나 인자 배열. 같은 검사는 표시 문자열로 가려 한 번만 돈다.
  if(input.acceptance_commands!==undefined&&!Array.isArray(input.acceptance_commands))fail('acceptance_commands는 배열');
  let own;
@@ -484,7 +499,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(bad.length)fail(`ACCEPTANCE_BROKEN: 수용 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${bad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${r.output_tail.split('\n').slice(-3).join('\n    ')}`).join('\n')}`);
  const red=baseline.filter(r=>!passed(r)).map(r=>r.command);
  if(p.acceptance_commands.length&&!red.length){
-  if(!str(input.baseline_green))fail('ACCEPTANCE_ALREADY_GREEN: 수용 검사가 손대기 전에 모두 통과함. 바뀔 내용을 확인하는 검사(expect, 테스트)를 넣거나, 처음부터 통과하는 게 맞으면(리팩터 등) baseline_green에 이유를 적을 것');
+  if(!str(input.baseline_green))fail('ACCEPTANCE_ALREADY_GREEN: 수용 검사가 손대기 전에 모두 통과함. 바뀔 내용을 확인하는 검사(expect, 테스트, Godot은 새 테스트 파일을 적은 godot_tests)를 넣거나, 처음부터 통과하는 게 맞으면(리팩터 등) baseline_green에 이유를 적을 것');
   warn(`수용 검사가 처음부터 통과함(baseline_green: ${input.baseline_green}). verify는 검사 기준 파일 불변과 범위만 본다`);
  }
  const green=baseline.filter(passed).map(r=>r.command);
