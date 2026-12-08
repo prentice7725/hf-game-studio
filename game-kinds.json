@@ -139,7 +139,7 @@
       "static": ["structure"],
       "rules": [
         "Rules live in static functions under scripts/rules/ with gdUnit4 tests; scenes only draw and forward input.",
-        "Read numbers, text and dialogue from data/ and dialogue/; never hard-code them. Keep formulas identical to the web prototype's rules."
+        "Read numbers, text and dialogue from data/ and dialogue/; never hard-code them. When the web prototype implements the same rule, keep formulas identical to the web prototype's rules; a rule the prototype does not have follows the GDD alone."
       ]
     },
     "godot-scene": {

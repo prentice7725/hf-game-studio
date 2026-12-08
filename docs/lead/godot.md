@@ -6,7 +6,9 @@
 
 ## 규칙
 
-- **Godot 본편.** 규칙은 `scripts/rules/`의 static 함수 + gdUnit4이고 프로토타입의 공식과 같은 숫자를 내야 한다. 대사를 바꿨으면 `dialogue-to-dtl.mjs ... --out-dir dialogue`로 `.dtl`을 다시 만든다(`.dtl`은 고치지 않는다). 화자 ID와 같은 이름의 Dialogic 캐릭터(`.dch`)는 에디터에서 만든다(사람, 또는 리드가 godot-ai로). 자동 로드 싱글턴은 `godot-check.mjs syntax`(`--check-only`)가 모르므로 `get_node("/root/Dialogic")`처럼 쓴다. `godot-check.mjs shot`의 프레임은 사람이 보는 용도이고 픽셀 비교는 하지 않는다.
+- **Godot 본편.** 규칙은 `scripts/rules/`의 static 함수 + gdUnit4이고, 웹 프로토타입에 같은 규칙이 있으면 그 공식과 같은 숫자를 내야 한다. 프로토타입에 없는 규칙(본편에서 새로 넣는 규칙)은 GDD만 따른다. 대사를 바꿨으면 `dialogue-to-dtl.mjs ... --out-dir dialogue`로 `.dtl`을 다시 만든다(`.dtl`은 고치지 않는다). 화자 ID와 같은 이름의 Dialogic 캐릭터(`.dch`)는 에디터에서 만든다(사람, 또는 리드가 godot-ai로). 자동 로드 싱글턴은 `godot-check.mjs syntax`(`--check-only`)가 모르므로 `get_node("/root/Dialogic")`처럼 쓴다. `godot-check.mjs shot`의 프레임은 사람이 보는 용도이고 픽셀 비교는 하지 않는다.
+
+- **새 테스트를 만드는 작업은 `godot_tests`에 적는다.** 자동 검사 `godot-check.mjs all`은 이미 통과하는 트리에 테스트를 더하는 작업에서 손대기 전에도 통과해 start가 `ACCEPTANCE_ALREADY_GREEN`으로 거절한다. 작업 파일에 `"godot_tests": ["test/rules/injury_test.gd"]`(범위 안, 저장소 기준 경로)를 적으면 자동 검사에 `--require`가 붙어 그 파일이 생기기 전까지 실패한다. 파일이 없으면 Godot을 띄우지 않으므로 red-first도 빠르다. 파일 존재만 보는 수용 검사(`node -e accessSync`)를 따로 적을 필요가 없다.
 
 ## 에디터 조작과 플레이테스트(godot-ai MCP)
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Godot 프로젝트 검사. task.mjs의 수용 검사와 CI가 쓴다. Godot 실행 파일은 GODOT_BIN(또는 --godot)으로 받는다.
-// 사용법: node tools/hfgs/godot-check.mjs <syntax|test|run|shot|all> [--project DIR] [--godot BIN] [--out DIR]
+// 사용법: node tools/hfgs/godot-check.mjs <syntax|test|run|shot|all> [--project DIR] [--godot BIN] [--out DIR] [--require test/파일.gd ...]
+//   --require  test·all에서, 이 테스트 파일이 없으면 Godot을 띄우지 않고 실패한다(새 테스트를 만드는 작업의 red-first). 여러 번 쓸 수 있다
 //   syntax  --import로 클래스 캐시를 만든 뒤 scripts/·test/의 .gd를 하나씩 --check-only로 파싱한다.
 //           --check-only는 자동 로드 싱글턴(Dialogic 등)을 모르므로 코드는 get_node("/root/Dialogic")처럼 쓴다(실패하면 알려 줌)
 //   test    gdUnit4 CLI(--headless, --ignoreHeadlessMode)로 test/를 돈다. 종료 코드 0 성공, 100 실패, 101 경고(통과로 봄).
@@ -134,11 +135,22 @@ export function takeShot(bin,project,outDir,opts={}){
  return {problems,files:made.map(f=>path.join(outDir,f))};
 }
 
-function parseArgs(args){
- const o={_:[]};
+// --require로 받은 테스트 파일 중 없는 것. 새 테스트를 만드는 작업은 손대기 전에도 test가 통과해 red-first가 걸리지 않으므로
+// (마일스톤 5 실측) 그 파일이 있어야 통과하게 한다. 있으면 test 단계가 test/ 아래의 다른 테스트와 함께 돈다.
+export function missingRequired(project,files){
+ for(const f of files)if(!/^test\/.+\.gd$/.test(f))throw Object.assign(Error(`--require는 test/ 아래의 .gd 파일(프로젝트 기준 경로): ${f}`),{usage:true});
+ return files.filter(f=>!fs.existsSync(path.join(project,f)));
+}
+
+export function parseArgs(args){
+ const o={_:[],require:[]};
  for(let i=0;i<args.length;i++){
   const a=args[i];
-  if(['--project','--godot','--out'].includes(a)){o[a.slice(2)]=args[++i];if(o[a.slice(2)]===undefined)throw Object.assign(Error(`${a}에 값이 필요함`),{usage:true});}
+  if(['--project','--godot','--out','--require'].includes(a)){
+   const v=args[++i];
+   if(v===undefined)throw Object.assign(Error(`${a}에 값이 필요함`),{usage:true});
+   if(a==='--require')o.require.push(v.replace(/\\/g,'/'));else o[a.slice(2)]=v;
+  }
   else if(a.startsWith('--'))throw Object.assign(Error(`알 수 없는 인자: ${a}`),{usage:true});
   else o._.push(a);
  }
@@ -147,9 +159,13 @@ function parseArgs(args){
 
 function main(){
  const a=parseArgs(process.argv.slice(2)),cmd=a._[0];
- if(!['syntax','test','run','shot','all'].includes(cmd))throw Object.assign(Error('사용법: godot-check.mjs <syntax|test|run|shot|all> [--project DIR] [--godot BIN] [--out DIR]'),{usage:true});
+ if(!['syntax','test','run','shot','all'].includes(cmd))throw Object.assign(Error('사용법: godot-check.mjs <syntax|test|run|shot|all> [--project DIR] [--godot BIN] [--out DIR] [--require test/파일.gd ...]'),{usage:true});
+ if(a.require.length&&cmd!=='test'&&cmd!=='all')throw Object.assign(Error('--require는 test·all에만 쓸 수 있음'),{usage:true});
  const project=path.resolve(a.project??process.cwd());
  if(!fs.existsSync(path.join(project,'project.godot')))throw Object.assign(Error(`Godot 프로젝트가 아님(project.godot 없음): ${project}`),{usage:true});
+ // 요구한 테스트가 없으면 Godot을 띄우지 않고 바로 실패한다(red-first가 몇 분씩 걸리지 않게).
+ const missing=missingRequired(project,a.require);
+ if(missing.length){console.error('FAIL require');for(const f of missing)console.error(`  테스트 파일이 없음: ${f}`);return 1;}
  const bin=findGodot({godot:a.godot});
  const steps=cmd==='all'?['syntax','test','run']:[cmd];
  let failed=false;

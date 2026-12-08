@@ -127,6 +127,7 @@ verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 �
 | `screenshot` | `url`·`file`·`electron` 중 하나와 `selector`(필수), `serve`, `expect_text`, `name`. 로컬 서버 주소면 `serve` 필수 |
 | `writer`, `dtl_dir` | 글 작업. `"writer": "none"`은 작가 brief를 뺌(변환만 하는 작업), `dtl_dir`는 그 폴더의 `.dtl`이 JSON의 변환 결과와 같은지도 검사 |
 | `godot_project` | Godot 프로젝트가 루트가 아닐 때의 폴더 |
+| `godot_tests` | godot-code·godot-scene: 이 작업이 만드는 gdUnit4 테스트 파일(범위 안). 자동 검사가 `--require`로 이 파일이 있어야 통과해 red-first가 걸린다 |
 
 ### 작업 종류
 
