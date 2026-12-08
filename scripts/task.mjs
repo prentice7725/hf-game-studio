@@ -4,6 +4,7 @@
 // 검사 기준 파일(스키마·매니페스트·용어집·참조 이미지)은 작업 범위 밖에 두고 바뀌지 않았는지 확인하는 것.
 //
 //   plan   TASK.json   작업 파일을 검증하고 읽을 문서·규칙·수용 검사 명령을 보여 준다. 상태를 바꾸지 않는다.
+//                      plan·start는 게임 저장소의 검사 도구가 스킬과 다르면(옛 버전) 경고한다.
 //   start  TASK.json   plan + red-first. 정적 검사(타입·구조)가 손대기 전 트리에서 통과하는지, 수용 검사가 실패하는지 확인하고, 작업 전 상태를 기록한다.
 //   check  TASK.json   정적 검사와 수용 검사만 돌린다(작업 도중 확인용).
 //   verify TASK.json   정적·수용 검사 통과 + 범위 밖 변경 없음 + 검사 기준 파일 불변을 확인하고, 다른 계열 리뷰 명령을 알려 준다.
@@ -27,6 +28,26 @@ const HERE=path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_ROOT=path.resolve(HERE,'..');
 // setup.mjs가 게임 저장소에 검사 도구를 복사하는 위치. 수용 명령은 저장소 기준 상대 경로로 돈다.
 export const TOOLS_DIR='tools/hfgs';
+// 게임 저장소의 검사 도구가 스킬의 tools/와 다른지(옛 버전인지). 줄 끝 문자 차이는 같은 것으로 본다(Windows의 autocrlf).
+// 반환: 다르거나 없는 파일의 저장소 기준 경로. 도구 폴더가 아예 없으면 setup 전이라 빈 배열(그때는 수용 검사가 따로 실패한다).
+export function toolDrift(repo,{root=STUDIO_ROOT}={}){
+ const src=path.join(root,'tools'),dst=path.join(repo,TOOLS_DIR);
+ if(!fs.existsSync(dst))return [];
+ const norm=f=>fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n');
+ const out=[];
+ const walk=rel=>{
+  for(const e of fs.readdirSync(path.join(src,rel),{withFileTypes:true})){
+   const r=rel?`${rel}/${e.name}`:e.name;
+   if(e.isDirectory()){walk(r);continue;}
+   const target=path.join(dst,r);
+   if(!fs.existsSync(target)||norm(target)!==norm(path.join(src,r)))out.push(`${TOOLS_DIR}/${r}`);
+  }
+ };
+ walk('');
+ return out;
+}
+export const toolDriftWarning=files=>`게임 저장소의 검사 도구 ${files.length}개가 스킬과 다름(옛 버전): ${files.join(', ')}. `
+ +`새 마일스톤 준비라면 node ${path.join(STUDIO_ROOT,'scripts','setup.mjs').replace(/\\/g,'/')} <게임 저장소> --force로 갱신하고 커밋한 뒤 start할 것(docs/lead/setup.md "도구 갱신")`;
 // 이보다 큰 설계 문서는 통째로 읽지 않는다. Claude Code의 Read는 한 번에 약 2.5만 토큰까지라
 // 큰 문서는 읽기가 실패해 나눠 다시 읽고, 작업마다 반복되면 토큰이 크게 늘어난다(원본 템플릿 #64, #136).
 export const LARGE_DOC_BYTES=40*1024;
@@ -612,6 +633,7 @@ function main(){
  const repo=path.resolve(a.repo??process.cwd()),input=JSON.parse(fs.readFileSync(file,'utf8')),warn=m=>console.error('경고: '+m);
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='plan'||cmd==='start'))warn(hostWarning(resolved));
+ if(cmd==='plan'||cmd==='start'){const drift=toolDrift(repo);if(drift.length)warn(toolDriftWarning(drift));}
  if(cmd==='plan'){
   const p=plan(input,{repo,warn,host});
   if(a.json)console.log(JSON.stringify(p,null,2));else printPlan(p);
