@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as codex from '../scripts/lib/adapters/codex.mjs';
 import * as agy from '../scripts/lib/adapters/agy.mjs';
 import * as grok from '../scripts/lib/adapters/grok.mjs';
+import * as claude from '../scripts/lib/adapters/claude.mjs';
 
 const cli={executable:'x',prefix_args:[],supports:{'--ephemeral':true,'--print-timeout':true,'--new-project':true}};
 const schema={type:'object',properties:{summary:{type:'string'},tags:{type:'array',items:{type:'object',properties:{a:{type:'string'},b:{type:'string'}},required:['a']}}},required:['summary']};
@@ -119,4 +120,14 @@ test('agy: 켜진 MCP 서버 이름을 표에서 읽는다',()=>{
  const out='NAME             TYPE   STATUS   COMMAND/URL\nasset_pipeline   stdio  enabled  c:/x.exe\nold   http  disabled  http://x\n';
  assert.deepEqual(agy.enabledMcpServers(cli,{spawn:()=>({status:0,stdout:out})}),['asset_pipeline']);
  assert.deepEqual(agy.enabledMcpServers(cli,{spawn:()=>({status:1})}),[]);
+});
+
+test('claude·grok: CLI가 알려 준 비용이 있을 때만 cost_usd를 남긴다',()=>{
+ const c={type:'result',subtype:'success',is_error:false,session_id:'s1',structured_output:{summary:'s'},usage:{input_tokens:1}};
+ assert.equal(claude.parse(JSON.stringify({...c,total_cost_usd:0.0421}),{session:'s1'}).cost_usd,0.0421);
+ assert.equal('cost_usd' in claude.parse(JSON.stringify(c),{session:'s1'}),false);
+ assert.equal('cost_usd' in claude.parse(JSON.stringify({...c,total_cost_usd:'0.04'}),{session:'s1'}),false);
+ const g={sessionId:'g1',stopReason:'end_turn',text:'{"summary":"s"}',usage:{input_tokens:10,output_tokens:5}};
+ assert.equal(grok.parse(JSON.stringify({...g,total_cost_usd:0.002}),{session:'g1'}).cost_usd,0.002);
+ assert.equal('cost_usd' in grok.parse(JSON.stringify(g),{session:'g1'}),false);
 });

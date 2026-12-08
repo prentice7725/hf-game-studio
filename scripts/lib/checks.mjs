@@ -89,12 +89,15 @@ export function mergeEnv(env,given,{windows=process.platform==='win32'}={}){
  return out;
 }
 
-export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=10*60*1000,env=process.env}={}){
+// 검사 하나의 기본 시간 제한. 작업 파일의 check_timeout_minutes로 작업마다 바꾼다(task.mjs).
+export const CHECK_TIMEOUT_MS=10*60*1000;
+export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT_MS,env=process.env,now=Date.now}={}){
  const opts={cwd:repo,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,windowsHide:true};
  return commands.map(entry=>{
   const command=displayCheck(entry),argvForm=Array.isArray(entry);
   const split=argvForm?{env:{},argv:entry}:splitCommand(entry);
   let r,shell=false,exe=null;
+  const began=now();
   if(split){
    const [name,...rest]=split.argv;
    // 앞에 붙인 환경변수(PATH 포함)는 실행 파일 찾기에도 쓰고, 경로로 적은 실행 파일은 게임 저장소 기준으로 찾는다.
@@ -114,8 +117,10 @@ export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=10*60*1000,en
    shell=true;
    r=spawn(entry,{...opts,env,shell:true});
   }
-  const out=`${r.stdout??''}${r.stderr?'\n'+r.stderr:''}${r.error&&r.error.code!=='ETIMEDOUT'?'\n'+r.error.message:''}`.trim();
-  return {command,shell,exit_code:r.error?.code==='ETIMEDOUT'?'timeout':r.status,output_tail:out.slice(-2000)};
+  const timedOut=r.error?.code==='ETIMEDOUT';
+  // 시간 초과는 출력 끝에 제한 값을 적는다. 검사가 원래 오래 걸리는지, 멈춘 것인지는 보는 쪽이 판단한다.
+  const out=`${r.stdout??''}${r.stderr?'\n'+r.stderr:''}${r.error&&!timedOut?'\n'+r.error.message:''}${timedOut?`\n(시간 제한 ${Math.round(timeoutMs/1000)}초를 넘겨 중단함)`:''}`.trim();
+  return {command,shell,exit_code:timedOut?'timeout':r.status,output_tail:out.slice(-2000),duration_ms:Math.max(0,now()-began)};
  });
 }
 export const passed=r=>r.exit_code===0;

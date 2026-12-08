@@ -574,3 +574,41 @@ test('verify: 통과한 화면 검사가 남긴 스크린샷의 경로와 해시
   sha256:'8f8cbb7dcf46e0bc7d53265749a6c17d116093a6ba95e442764060c76fd4a86c'}]); // sha256('png')
  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile('static-t',env),'utf8')).verify.evidence,v.evidence);
 });
+
+test('check_timeout_minutes: 검사 하나의 시간 제한을 작업 파일에서 정하고, 범위 밖 값은 거절한다',()=>{
+ const dir=repoWithDocs(),task=example('merc-data.json');
+ assert.equal('check_timeout_minutes' in plan(task,{repo:dir}),false,'적지 않으면 계획에 없다(기본 10분)');
+ assert.equal(plan({...task,check_timeout_minutes:45},{repo:dir}).check_timeout_minutes,45);
+ for(const ok of [1,120])assert.equal(plan({...task,check_timeout_minutes:ok},{repo:dir}).check_timeout_minutes,ok);
+ for(const bad of [0,121,-5,1.5,'30',null,true])assert.throws(()=>plan({...task,check_timeout_minutes:bad},{repo:dir}),/check_timeout_minutes는 1~120의 정수/,JSON.stringify(bad));
+});
+
+test('check_timeout_minutes: start·check·verify가 모든 검사에 같은 제한을 넘긴다',t=>{
+ const {dir,env}=gameRepo(t),task=example('merc-data.json');
+ const run=input=>{
+  const seen=[],red=(repo,commands,o)=>{seen.push(o?.timeoutMs);return commands.map(c=>({command:displayCheck(c),shell:false,exit_code:1,output_tail:'',duration_ms:100}));};
+  const green=(repo,commands,o)=>{seen.push(o?.timeoutMs);return commands.map(c=>({command:displayCheck(c),shell:false,exit_code:0,output_tail:'',duration_ms:100}));};
+  start(input,{repo:dir,env,checks:red,restart:true});
+  check(input,{repo:dir,checks:green});
+  verify(input,{repo:dir,env,checks:green});
+  return [...new Set(seen)];
+ };
+ assert.deepEqual(run(task),[10*60*1000]);
+ assert.deepEqual(run({...task,check_timeout_minutes:45}),[45*60*1000]);
+ assert.equal(JSON.parse(fs.readFileSync(stateFile(task.task_id,env),'utf8')).plan.check_timeout_minutes,45,'리뷰가 같은 제한을 읽는다');
+});
+
+test('check·verify: 검사 실행 시간과 시작 후 경과를 사용량으로 남긴다(통과 여부와 무관)',t=>{
+ const {dir,env}=gameRepo(t),task=example('merc-data.json');
+ start(task,{repo:dir,env});
+ fs.mkdirSync(path.join(dir,'data'));fs.writeFileSync(path.join(dir,'data','mercenaries.json'),ASH);
+ const c=check(task,{repo:dir});
+ assert.ok(c.usage.checks_ms>=0&&Number.isFinite(c.usage.checks_ms));
+ const r=verify(task,{repo:dir,env});
+ assert.equal(r.ok,true);
+ assert.ok(r.usage.checks_ms>=0&&r.usage.since_start_ms>=0);
+ assert.deepEqual(JSON.parse(fs.readFileSync(stateFile(task.task_id,env),'utf8')).verify.usage,r.usage);
+ // 시간을 재지 않는 검사 실행기(예전 기록·대역)면 null이다.
+ const bare=(repo,commands)=>commands.map(x=>({command:displayCheck(x),shell:false,exit_code:0,output_tail:''}));
+ assert.equal(check(task,{repo:dir,checks:bare}).usage.checks_ms,null);
+});

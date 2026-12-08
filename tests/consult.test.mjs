@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {review,write,dispose,stats,judge,familyOf,reviewPrompt,runChecks,checkWriteBrief,retrying,reviewInputFromTask} from '../scripts/consult.mjs';
+import {review,write,dispose,stats,judge,familyOf,reviewPrompt,runChecks,checkWriteBrief,retrying,reviewInputFromTask,timeoutMsFrom} from '../scripts/consult.mjs';
 
 test('review --task: verify를 통과한 작업 기록에서 저장소·기준 커밋·수용 기준·인자 배열 검사를 읽는다',t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-')),env={HFGS_HOME:home};
@@ -184,7 +184,63 @@ test('dispose와 stats: 기각에는 이유가 필요하고, 쓸모 있는 지�
  const d=dispose(structuredClone(report),['F1=act','F2=dismissed:스타일 취향','F3=consider']);
  assert.equal(d.findings[1].reason,'스타일 취향');
  const [row]=stats([d,{kind:'write'}]);
- assert.deepEqual(row,{reviewer:'codex gpt-6.1-sol',reports:1,findings:3,disposed:3,actionable:2,actionable_rate:0.67});
+ // 사용량을 재지 않은 보고서(예전 기록)는 null이다. 0으로 채우지 않는다.
+ assert.deepEqual(row,{reviewer:'codex gpt-6.1-sol',reports:1,findings:3,disposed:3,actionable:2,metered:0,tokens:null,cost_usd:null,minutes:null,actionable_rate:0.67});
+});
+
+test('stats: 리뷰어별로 잰 토큰·비용·시간을 더하고, 못 잰 보고서는 합에 넣지 않는다',()=>{
+ const base={kind:'review',adapter:'claude',model:'m',findings:[]};
+ const [row]=stats([
+  {...base,usage:{input_tokens:1000,output_tokens:200,cost_usd:0.05},duration_ms:90000},
+  {...base,usage:{input_tokens:500,output_tokens:null,cost_usd:null},duration_ms:30000},
+  {...base,usage:{input_tokens:null,output_tokens:null,cost_usd:null},duration_ms:null},
+  base
+ ]);
+ assert.deepEqual([row.reports,row.metered,row.tokens,row.cost_usd,row.minutes],[4,2,1700,0.05,2]);
+});
+
+test('review·write: 전문가 호출이 쓴 토큰·비용·시간을 보고서에 남기고, 못 잰 값은 null이다',()=>{
+ const dir=repo();
+ const metered=()=>({result:ok,session_id:'s',redacted:0,usage:{input_tokens:5000,cached_input_tokens:4000,output_tokens:70},duration_ms:42000});
+ const {report,file}=review({repo:dir,base:'HEAD',criteria:['AC1: hp는 12']},{invoke:metered,dir:tmp()});
+ assert.deepEqual(report.usage,{input_tokens:5000,output_tokens:70,cost_usd:null});
+ assert.equal(report.duration_ms,42000);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')).usage,report.usage);
+ const bare=review({repo:dir,base:'HEAD',criteria:['AC1: hp는 12']},{invoke:()=>({result:ok,redacted:0}),dir:tmp()}).report;
+ assert.deepEqual([bare.usage,bare.duration_ms],[{input_tokens:null,output_tokens:null,cost_usd:null},null]);
+ const piece={content:'글',new_terms:[],notes:''};
+ const written=write({task:'대사'},{repo:dir,writer:'claude',host:'codex'},{invoke:()=>({result:piece,redacted:0,usage:{input_tokens:10,output_tokens:4},cost_usd:0.002,duration_ms:1500}),dir:tmp()}).report;
+ assert.deepEqual([written.usage,written.duration_ms],[{input_tokens:10,output_tokens:4,cost_usd:0.002},1500]);
+});
+
+test('--timeout-minutes: 전문가 호출의 시간 제한을 리드가 정하고, 범위 밖 값은 거절한다',()=>{
+ assert.equal(timeoutMsFrom(undefined),undefined);
+ assert.deepEqual(['1','45','120'].map(timeoutMsFrom),[60000,2700000,7200000]);
+ for(const bad of ['0','121','1.5','abc','-3',''])assert.throws(()=>timeoutMsFrom(bad),/--timeout-minutes는 1~120의 정수/,bad);
+ const dir=repo(),seen=[];
+ const invoke=(adapter,{timeoutMs,options})=>{seen.push([timeoutMs,options.timeout_ms]);return {result:ok,redacted:0};};
+ review({repo:dir,base:'HEAD',criteria:['AC1: x']},{invoke,dir:tmp()});
+ review({repo:dir,base:'HEAD',criteria:['AC1: x'],timeoutMs:2700000},{invoke,dir:tmp()});
+ const piece={content:'글',new_terms:[],notes:''},writer=(adapter,o)=>{seen.push([o.timeoutMs,o.options.timeout_ms]);return {result:piece,redacted:0};};
+ write({task:'대사'},{repo:dir,writer:'claude',host:'codex'},{invoke:writer,dir:tmp()});
+ write({task:'대사'},{repo:dir,writer:'claude',host:'codex',timeoutMs:3600000},{invoke:writer,dir:tmp()});
+ // 기본: 리뷰 20분, 글 30분. 리뷰의 기본에서는 CLI 쪽 옵션을 건드리지 않는다.
+ assert.deepEqual(seen,[[1200000,undefined],[2700000,2700000],[1800000,1800000],[3600000,3600000]]);
+});
+
+test('review --task: 작업 파일이 정한 검사 시간 제한을 리뷰의 검사에도 쓴다',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-')),env={HFGS_HOME:home};
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ fs.mkdirSync(path.join(home,'tasks'));
+ const plan={success_criteria:['AC1: x'],acceptance_commands:['npm test'],check_timeout_minutes:45};
+ fs.writeFileSync(path.join(home,'tasks','T3.json'),JSON.stringify({task_id:'T3',repo:'/r',head:'aaa',plan,verify:{ok:true}}));
+ assert.equal(reviewInputFromTask('T3',{env}).checkTimeoutMs,45*60*1000);
+ const dir=repo(),timeouts=[];
+ const spawn=(exe,args,opts)=>{timeouts.push(opts.timeout);return {status:0,stdout:'',stderr:''};};
+ const invoke=()=>({result:ok,redacted:0});
+ review({repo:dir,base:'HEAD',criteria:['AC1: x'],checks:[['node','-v']],checkTimeoutMs:45*60*1000},{invoke,spawn,dir:tmp()});
+ review({repo:dir,base:'HEAD',criteria:['AC1: x'],checks:[['node','-v']]},{invoke,spawn,dir:tmp()});
+ assert.deepEqual(timeouts,[2700000,600000]);
 });
 
 test('dispose: 사람이 확인할 수용 기준은 AC=confirmed|rejected로 같은 보고서에 남긴다',()=>{

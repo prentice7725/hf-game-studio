@@ -77,6 +77,10 @@ test('invoke: 프롬프트의 비밀값을 가려 보내고, 실패하면 진단
  const r=invoke(adapter,{repo:'.',prompt:'token=abc123secret 요약해줘',schema:{},probed:cli,spawn});
  assert.deepEqual(r.result,{ok:true});
  assert.equal(r.redacted,1);
+ // 걸린 시간은 CLI를 돌린 구간만 잰다.
+ let clock=0;
+ const timed=invoke(adapter,{repo:'.',prompt:'x',schema:{},probed:cli,spawn:(...a)=>{clock+=4200;return spawn(...a);},now:()=>clock});
+ assert.equal(timed.duration_ms,4200);
  assert.doesNotMatch(seen.input,/abc123secret/);
  assert.throws(()=>invoke(adapter,{repo:'.',prompt:'x',schema:{},probed:cli,spawn:()=>({status:1,stdout:'not json',stderr:'boom'})}),/fake: .*로그인 필요.*boom/);
 });

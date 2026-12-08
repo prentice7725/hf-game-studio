@@ -5,7 +5,7 @@
 //   write   글(대사, 로어, 서술)을 작가 모델(기본 Gemini Argon)에게 맡긴다. 결과 글은 리드가 파일로 쓴다.
 //   dispose 리뷰 지적마다 리드의 처분(act, consider, noted, dismissed, contract_misread)과 이유를 남긴다.
 //           사람이 확인할 수용 기준은 사용자의 확인(AC5=confirmed, "AC5=rejected:이유")을 남긴다.
-//   stats   리뷰어별로 쓸모 있는 지적 비율을 본다.
+//   stats   리뷰어별로 쓸모 있는 지적 비율과 쓴 토큰·비용·시간을 본다.
 //
 // 사용법:
 //   공통: [--host claude|codex|agy|gemini] 리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지).
@@ -16,6 +16,7 @@
 //        [--criteria "AC1: ..."]... [--criteria-file F] [--check "<명령>"]... [--model M] [--effort E]
 //   node scripts/consult.mjs write <write-brief.json> [--repo DIR] [--writer agy|claude|codex|grok|vertex] [--model M] [--effort E]
 //        vertex는 agy를 거치지 않고 Vertex AI를 직접 부른다(서비스 계정 키, --model 필수, 글쓰기 전용).
+//   review·write 공통: [--timeout-minutes N] 전문가 호출의 시간 제한(1~120분, 기본 리뷰 20분·글 30분). 큰 변경이나 긴 글이면 늘린다.
 //   node scripts/consult.mjs dispose <report.json> F1=act "F2=dismissed:이유" "AC5=confirmed:확인 내용" ...
 //   node scripts/consult.mjs stats
 // 보고서는 HFGS_HOME(기본 ~/.hf-game-studio)/reviews/에 남는다. 게임 저장소 안에 쓰지 않는다.
@@ -29,7 +30,8 @@ import {pathToFileURL} from 'node:url';
 import {ADAPTERS} from './lib/adapters/index.mjs';
 import {runChecks} from './lib/checks.mjs';
 export {runChecks};
-import {invoke as invokeCli,readOnlyOrders} from './lib/cli.mjs';
+import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
+import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {loadKinds,docDirectives,docContents,stateFile} from './task.mjs';
 import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -144,11 +146,22 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
   ...(state.verify.evidence?.length?[`Visual evidence saved by task.mjs verify (screenshots a human checks; open them if you can read images): ${state.verify.evidence.map(e=>e.file).join(', ')}`]:[])
  ];
  // 작성자는 그 작업을 시작한 리드다. 예전 기록에는 host가 없다.
- return {repo:state.repo,base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{})};
+ // 검사 시간 제한도 작업 파일에서 정한 값을 그대로 쓴다. verify에서 통과한 검사가 리뷰에서 시간 초과로 실패하지 않는다.
+ return {repo:state.repo,base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),
+  ...(state.plan.check_timeout_minutes?{checkTimeoutMs:state.plan.check_timeout_minutes*60*1000}:{})};
 }
 
 // 작성자 기본값은 리드 호스트, 리뷰어 기본값은 작성자와 계열이 다른 첫 전문가다(Claude 리드면 Codex, Codex 리드면 Claude).
-export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
+// 전문가 호출의 시간 제한(분). 리드가 변경 크기를 보고 정한다. 범위를 벗어나면 거절한다.
+export const TIMEOUT_MINUTES={min:1,max:120};
+export function timeoutMsFrom(minutes){
+ if(minutes===undefined)return undefined;
+ const n=Number(minutes);
+ if(!Number.isInteger(n)||n<TIMEOUT_MINUTES.min||n>TIMEOUT_MINUTES.max)fail(`--timeout-minutes는 ${TIMEOUT_MINUTES.min}~${TIMEOUT_MINUTES.max}의 정수: ${minutes}`);
+ return n*60*1000;
+}
+
+export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  author??=host;
  if(author===host)authorModel??=env[HOST_MODEL_ENV];
@@ -164,7 +177,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');
  const noId=criteria.find(c=>!/^AC\d+:/.test(c));
  if(noId)fail(`성공 기준은 "AC1: ..."처럼 ID로 시작해야 함: ${noId}`);
- const options={...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{})};
+ const options={...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{}),...(timeoutMs?{timeout_ms:timeoutMs}:{})};
  const reviewerModel=model??adapter.DEFAULT_MODEL??null;
  // agy는 Gemini도 Claude도 돌릴 수 있어 CLI 이름만으로는 작성자 계열을 알 수 없다.
  if(author==='agy'&&!authorModel)fail(`작성자가 agy면 작성한 모델을 적을 것(agy는 Gemini와 Claude를 모두 돌린다): --author-model <모델>${author===host?`, 리드가 agy면 ${HOST_MODEL_ENV}=<모델>을 환경에 둬도 됨`:''}`);
@@ -173,17 +186,20 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(authorFamily===familyOf(reviewer,reviewerModel))fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
  const before=changes(repo,base,git);
  if(!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
- const checks=runChecks(repo,commands,{spawn});
+ const checks=runChecks(repo,commands,{spawn,...(checkTimeoutMs?{timeoutMs:checkTimeoutMs}:{})});
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
  const {diff,changed,untracked}=commands.length?changes(repo,base,git):before;
  const prompt=reviewPrompt({criteria,base,diff,untracked,changed,checks,notes,reviewer});
- const r=guarded(repo,()=>retrying(()=>invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options})),{git});
+ const r=guarded(repo,()=>retrying(()=>invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS})),{git});
  const {verdict,advisory}=judge(r.result);
  const report={kind:'review',created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,author,author_model:authorModel??null,
   criteria,checks,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
-  findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted};
+  findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  return {report,file:saveReport(report,dir),warnings:r.warnings??[]};
 }
+
+// 보고서에 남기는 사용량. 재지 못한 값은 null이다(lib/usage.mjs).
+const metered=r=>({usage:normalizeUsage(r.usage,r.cost_usd),duration_ms:typeof r.duration_ms==='number'?r.duration_ms:null});
 
 export const WRITE_SCHEMA={type:'object',properties:{content:{type:'string'},new_terms:{type:'array',items:{type:'object',properties:{term:{type:'string'},definition:{type:'string'}},required:['term','definition'],additionalProperties:false}},notes:{type:'string'}},required:['content','new_terms','notes'],additionalProperties:false};
 const WRITE_ORDERS=[
@@ -204,7 +220,7 @@ export function checkWriteBrief(b){
 }
 
 // 작가 기본값은 Gemini Argon(agy)이다. 리드가 이미 Google 계열이면 같은 모델을 한 번 더 부를 이유가 없으므로 리드가 직접 쓴다.
-export function write(brief,{repo,writer,model,effort,host},{invoke=invokeCli,git=gitOut,dir,root,warn=()=>{},env=process.env}={}){
+export function write(brief,{repo,writer,model,effort,host,timeoutMs},{invoke=invokeCli,git=gitOut,dir,root,warn=()=>{},env=process.env}={}){
  checkWriteBrief(brief);
  host??=resolveHost({env}).host;
  if(!writer){
@@ -225,10 +241,10 @@ export function write(brief,{repo,writer,model,effort,host},{invoke=invokeCli,gi
  const prompt=JSON.stringify({task:'write',brief:{task:brief.task,...(brief.success_criteria?.length?{success_criteria:brief.success_criteria}:{}),kind:brief.kind??'prose',language:brief.language??'ko',format:brief.format??'markdown',
   ...(brief.length?{length:brief.length}:{}),...(brief.style?{style:brief.style}:{}),...(brief.structure?{structure:brief.structure}:{})},
   design_docs:reading,result_schema:WRITE_SCHEMA,instructions:[...WRITE_ORDERS,...readOnlyOrders(adapter.reader)]});
- const options={...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{}),timeout_ms:30*60*1000};
+ const options={...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{}),timeout_ms:timeoutMs??30*60*1000};
  const r=guarded(repo,()=>retrying(()=>invoke(adapter,{repo,prompt,schema:WRITE_SCHEMA,options,timeoutMs:options.timeout_ms}),{other:'다른 작가(--writer codex 등)'}),{git});
  if((brief.format??'markdown')==='json'){try{JSON.parse(r.result.content);}catch(e){fail(`작가가 낸 content가 JSON이 아님: ${e.message}`);}}
- const report={kind:'write',created_at:new Date().toISOString(),repo,adapter:writer,model:model??adapter.DEFAULT_MODEL??process.env[adapter.MODEL_ENV??'']??null,brief,...r.result,session_id:r.session_id??null,redacted:r.redacted};
+ const report={kind:'write',created_at:new Date().toISOString(),repo,adapter:writer,model:model??adapter.DEFAULT_MODEL??process.env[adapter.MODEL_ENV??'']??null,brief,...r.result,session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  return {report,file:saveReport(report,dir),warnings:r.warnings??[]};
 }
 
@@ -262,17 +278,22 @@ export function dispose(report,entries,{now=()=>new Date().toISOString()}={}){
  return report;
 }
 
-// 리뷰어(어댑터·모델)별: 보고서 수, 지적 수, 처분한 지적 중 act·consider 비율.
+// 리뷰어(어댑터·모델)별: 보고서 수, 지적 수, 처분한 지적 중 act·consider 비율, 쓴 토큰·비용·시간.
+// 사용량은 잰 보고서의 합이다. metered는 토큰을 잰 보고서 수이고, 하나도 재지 못한 항목은 null이다.
 export function stats(reports){
  const rows=new Map();
  for(const r of reports.filter(r=>r.kind==='review')){
   const key=`${r.adapter} ${r.model??'(기본)'}`;
-  const row=rows.get(key)??{reviewer:key,reports:0,findings:0,disposed:0,actionable:0};
+  const row=rows.get(key)??{reviewer:key,reports:0,findings:0,disposed:0,actionable:0,metered:0,tokens:null,cost_usd:null,minutes:null};
   row.reports++;row.findings+=r.findings.length;
+  const add=(k,v)=>{if(typeof v==='number')row[k]=(row[k]??0)+v;};
+  if(typeof r.usage?.input_tokens==='number'||typeof r.usage?.output_tokens==='number'){row.metered++;add('tokens',r.usage.input_tokens);add('tokens',r.usage.output_tokens);}
+  add('cost_usd',r.usage?.cost_usd);add('minutes',typeof r.duration_ms==='number'?r.duration_ms/60000:null);
   for(const f of r.findings){if(!f.disposition)continue;row.disposed++;if(['act','consider'].includes(f.disposition))row.actionable++;}
   rows.set(key,row);
  }
- return [...rows.values()].map(r=>({...r,actionable_rate:r.disposed?Math.round(r.actionable/r.disposed*100)/100:null}));
+ const round=(v,p)=>v===null?null:Math.round(v*p)/p;
+ return [...rows.values()].map(r=>({...r,cost_usd:round(r.cost_usd,10000),minutes:round(r.minutes,10),actionable_rate:r.disposed?Math.round(r.actionable/r.disposed*100)/100:null}));
 }
 
 function print(report,file,warnings=[]){
@@ -286,6 +307,8 @@ function print(report,file,warnings=[]){
   if(report.new_terms.length)console.error('새 용어: '+report.new_terms.map(t=>`${t.term}(${t.definition})`).join(', '));
   if(str(report.notes))console.error('작가 메모: '+report.notes);
  }
+ // 예전 보고서와 대역 호출에는 사용량이 없다. 그때는 줄을 내지 않는다.
+ if(report.usage||typeof report.duration_ms==='number')console.error(formatCallUsage(report.adapter,report.usage,report.duration_ms));
  console.error(`보고서: ${file}`);
 }
 
@@ -305,6 +328,7 @@ async function main(){
  const [cmd,...rest]=process.argv.slice(2),a=parseArgs(rest),repo=path.resolve(a.repo??process.cwd());
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='review'||cmd==='write'))console.error('경고: '+hostWarning(resolved));
+ const timeoutMs=cmd==='review'||cmd==='write'?timeoutMsFrom(a.timeout_minutes):undefined;
  if(cmd==='review'){
   let input;
   if(a.task!==undefined){
@@ -315,13 +339,13 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const {report,file,warnings}=review({...input,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model,model:a.model,effort:a.effort,host});
+  const {report,file,warnings}=review({...input,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model,model:a.model,effort:a.effort,host,timeoutMs});
   print(report,file,warnings);
   return report.verdict==='pass'?0:1;
  }
  if(cmd==='write'){
   if(!a._[0])fail('사용법: consult.mjs write <write-brief.json>');
-  const {report,file,warnings}=write(JSON.parse(fs.readFileSync(a._[0],'utf8')),{repo,writer:a.writer,model:a.model,effort:a.effort,host},{warn:m=>console.error('경고: '+m)});
+  const {report,file,warnings}=write(JSON.parse(fs.readFileSync(a._[0],'utf8')),{repo,writer:a.writer,model:a.model,effort:a.effort,host,timeoutMs},{warn:m=>console.error('경고: '+m)});
   print(report,file,warnings);
   return 0;
  }

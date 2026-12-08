@@ -40,5 +40,5 @@ export function parse(stdout,request){
  // 거부된 도구 호출이 있으면 읽으려던 것을 못 읽고 낸 답일 수 있다.
  if(e.permission_denials?.length)throw Error(`Claude가 허용되지 않은 도구를 쓰려 함(${e.permission_denials.map(d=>d.tool_name).filter(Boolean).join(', ')||'알 수 없음'}): 답을 받지 않음`);
  if(!e.structured_output||typeof e.structured_output!=='object')throw Error('Claude 응답에 결과 JSON이 없음');
- return {session_id:e.session_id,result:e.structured_output,usage:e.usage??null};
+ return {session_id:e.session_id,result:e.structured_output,usage:e.usage??null,...(typeof e.total_cost_usd==='number'?{cost_usd:e.total_cost_usd}:{})};
 }
