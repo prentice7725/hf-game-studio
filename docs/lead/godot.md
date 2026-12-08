@@ -1,0 +1,23 @@
+# Godot 본편(4.7)
+
+리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
+
+**읽을 때:** `godot-code`·`godot-scene` 작업을 할 때, Godot 에디터를 조작하거나 플레이테스트를 돌릴 때.
+
+## 규칙
+
+- **Godot 본편.** 규칙은 `scripts/rules/`의 static 함수 + gdUnit4이고 프로토타입의 공식과 같은 숫자를 내야 한다. 대사를 바꿨으면 `dialogue-to-dtl.mjs ... --out-dir dialogue`로 `.dtl`을 다시 만든다(`.dtl`은 고치지 않는다). 화자 ID와 같은 이름의 Dialogic 캐릭터(`.dch`)는 에디터에서 만든다(사람, 또는 리드가 godot-ai로). 자동 로드 싱글턴은 `godot-check.mjs syntax`(`--check-only`)가 모르므로 `get_node("/root/Dialogic")`처럼 쓴다. `godot-check.mjs shot`의 프레임은 사람이 보는 용도이고 픽셀 비교는 하지 않는다.
+
+## 에디터 조작과 플레이테스트(godot-ai MCP)
+
+- **Godot 에디터 조작과 플레이테스트는 godot-ai MCP로 한다** (hi-godot/godot-ai 4.3.1, 8단계 평가로 선택, 마일스톤 2에서 실측).
+- 준비: `uv`를 설치하고 `godot-addons.mjs`로 `addons/godot_ai/`를 깐 뒤, 사람이(또는 리드가 백그라운드로) 에디터 GUI를 `GODOT_BIN -e --path .`로 띄운다. 애드온이 Python 서버를 띄우면 에디터 로그에 `MCP | started server (PID n)`가 찍힌다. **포트는 로그에 없다.** 기본은 8000/9500이고 이미 쓰는 서버가 있으면 8001/9501로 비켜 뜨므로, `netstat -ano`에서 그 PID가 LISTEN하는 포트를 찾는다.
+- 붙이기: `uvx --link-mode copy --from godot-ai==4.3.1 godot-ai attach --port <포트> --ws-port <ws포트> --disable-telemetry`를 호스트의 MCP 서버로 붙인다(Claude Code는 `claude mcp add` 또는 `.mcp.json`, 다른 호스트는 그 호스트의 MCP 설정). 텔레메트리는 `GODOT_AI_DISABLE_TELEMETRY=true`로 끈다.
+- 편집: `scene_open`·`node_create`·`node_set_property`(경로는 현재 장면 기준 `/Main/...`, 실행 취소 가능)·`scene_save`, `resource_manage(create)`(Dialogic `.dch`도 만든다. "failed to write its uid" 오류가 와도 파일은 써지므로 무시), `project_manage(settings_set|settings_get)`, `filesystem_manage(scan)`. Dialogic 캐릭터 목록(`dialogic/directories/dch_directory`)은 scan으로 갱신되지 않으니 `settings_set`으로 쓰거나 에디터를 다시 띄운다.
+- 실행: `project_run`은 **`autosave:false`** 로 부른다(기본값은 장면을 저장해 템플릿 `.tscn`에 UID 등이 붙어 범위 밖 변경이 된다). 몇 초 안에 게임 쪽 도우미가 안 붙으면 `not_live`를 돌려주는데 실패가 아니라 기다리면 붙는다.
+- 조작: `game_manage(get_ui_elements|get_scene_tree)`는 현재 장면 아래만 본다. Dialogic 대사창은 루트에 붙으므로 **`root_path: ".."`** 로 부른다(`/root`는 not_found). Dialogic 대사는 `input_action(dialogic_default_action)`으로는 안 넘어가고 **`input_key Enter`** 로 넘어간다. 클릭은 `input_mouse`(motion → button pressed → released). `editor_screenshot(source=game)`, `logs_read(source=game|editor)`, 끝나면 `editor_manage(op=quit)`.
+- 플레이테스트는 손으로 짜지 않고 `node tools/hfgs/godot-playtest.mjs <시나리오.json>`을 쓴다(누르기, 대사 넘기기, 선택지 고르기, 라벨 확인, 보임 확인, 스크린샷은 저장소 밖). 시나리오를 `test/playtest/`에 두고 이 명령을 `acceptance_commands`에 넣으면 화면 기준이 "직접 확인" 대신 자동 검사가 된다. "초상화가 보인다" 같은 기준은 `{"visible":["Portrait"]}` 단계로 본다(보이고 크기가 0이 아닌 컨트롤, 그림 없는 TextureRect는 크기 0). 에디터가 떠 있어야 하는 검사이므로 start·verify·review 동안 에디터를 띄워 둔다.
+- **포트는 명령에 박지 않는다.** 기계마다 다르므로 `GODOT_AI_PORT`·`GODOT_AI_WS_PORT`를 환경에 두고 `task.mjs`와 `consult.mjs review`를 그 환경에서 돌린다(예: `GODOT_AI_PORT=8001 GODOT_AI_WS_PORT=9501 node $HFGS/scripts/task.mjs verify ...`). 없으면 8000/9500이다.
+- **`godot-check.mjs`는 되도록 에디터를 닫고 돌린다.** 마일스톤 2에서는 열어 둔 채 돌리면 gdUnit4가 통과해도 Godot이 종료하다 죽었다(0xC0000005, 검사 도구가 찍힌 결과를 쓴다). 마일스톤 3에서는 에디터를 띄운 채 여러 번 돌려도 재현되지 않았다. 플레이테스트와 함께 검사하는 작업이면 에디터를 띄운 채 verify하고, 실패가 이 충돌이면 에디터를 닫고 `godot-check.mjs all`만 다시 확인한다.
+- 에디터를 열기만 해도 Dialogic이 `project.godot`(`dtl_directory`)과 `.dtl.uid`를 바꾼다. 에디터를 쓰는 작업은 `project.godot`을 범위에 넣는다.
+- gdUnit4는 계속 `godot-check.mjs test`로 돌린다(godot-ai의 `test_run`은 다른 규약).

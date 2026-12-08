@@ -1,0 +1,33 @@
+# 전문가 호출(리뷰, 글쓰기)
+
+리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
+
+**읽을 때:** 리뷰어나 작가를 기본값과 다르게 부를 때, 글 작업을 할 때, 전문가 호출이 실패했을 때, Vertex AI로 글을 쓸 때.
+
+다른 계열 모델을 읽기 전용 전문가로 부른다. 전문가는 파일을 고치지 않고 결과를 JSON으로 돌려주며, 파일은 리드가 쓴다. 호출 전후로 작업 트리(추적되지 않은 파일 내용 포함)를 비교해 바뀌었으면 답을 버린다. 보고서는 `~/.hf-game-studio/reviews/`(HFGS_HOME으로 변경)에 남는다.
+
+## 리뷰
+
+verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 무관). 저장소·기준 커밋·수용 기준·정적 검사·수용 검사는 verify가 남긴 작업 기록에서 읽는다. 리뷰어(기본 Codex)는 작성자의 요약·주장 없이 diff, 바뀐 파일, 스크립트가 직접 돌린 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify → review. Argon이 쓴 글은 `--author agy --author-model gemini-4-argon-high`로 적는다(Claude가 다른 계열이므로 리드가 직접 보거나 `--reviewer codex`). 사람이 확인할 기준(소리, 보이는 모양)이 있으면 판정이 `decision`으로 끝난다. 사용자가 실행해 확인하면 같은 dispose에 `"AC5=confirmed:들어 봄"`(아니면 `"AC5=rejected:이유"`)을 남긴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 consult가 답을 버린다). 다음 작업은 이 작업의 커밋을 사용자에게 물은 뒤 start한다. 커밋하지 않은 앞 작업의 변경은 다음 리뷰 diff에 섞여, 리뷰어가 남의 변경으로 판단한다(예: 규칙만 고친 작업의 `no_visual_check`를 다음 작업의 화면 변경 때문에 틀렸다고 봄).
+
+- **리뷰:** `node $HFGS/scripts/consult.mjs review --task <task_id>`. verify가 이 명령을 출력하고, 리뷰는 verify를 통과한 작업 기록(그때의 plan과 `--base`)을 읽는다. 작업 밖에서 리뷰할 때만 `--repo $REPO --base <커밋> --criteria "AC1: ..." --check "<검사 명령>"`을 직접 쓴다. 기본 리뷰어는 작성자와 계열이 다른 첫 전문가다(Claude·Google 계열 리드면 Codex(Sol), Codex 리드면 Claude(Opus)). `--reviewer codex|claude|grok|agy`로 바꾼다. 작성자와 같은 계열의 리뷰어는 거절한다. 리드가 아닌 모델이 쓴 변경이면 `--author codex|agy|grok`, agy가 썼으면 `--author-model`까지 적는다. pass면 종료 코드 0, 아니면 1. 줄 번호 있는 blocker·major 지적이 없는 redo는 권고로만 본다. 용량 초과(`at capacity`)·과부하 같은 일시 오류는 한 번 다시 부르고, 또 실패하면 다른 계열로 바꾸라고 알린다(글쓰기도 같다).
+- **처분:** `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`(act, consider, noted, dismissed, contract_misread). 기각과 계약 오독에는 이유가 필요하다. `consult.mjs stats`가 리뷰어별로 쓸모 있는 지적 비율과 쓴 토큰·비용·시간을 보여 준다. 큰 변경의 리뷰나 긴 글은 `--timeout-minutes N`(1~120, 기본 리뷰 20·글 30)으로 호출 시간 제한을 늘린다.
+
+## 글쓰기
+
+- 글(`writer: argon`): 리드가 Google 계열(Antigravity, Gemini CLI)이면 plan이 작가 brief를 만들지 않고 리드가 직접 쓴다. 그 밖의 리드는 plan이 보여 주는 작가 brief(수용 기준 `success_criteria` 포함)를 파일로 저장해 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 Argon에게 맡긴다. 작가는 기준을 지키라는 지시를 받고, 못 지키면 메모에 적는다. 결과 글은 표준 출력으로, 새 용어(`new_terms`)와 작가 메모는 표준 오류로 나온다. 리드가 용어집·세계관과 맞는지 검수한 뒤 범위 안 파일로 쓴다. 새 용어는 사용자에게 물어 용어집에 넣을지 정한다(용어집은 검사 기준이라 이 작업 범위에서 고치지 않는다). 글을 새로 쓰지 않는 글 작업(이미 있는 대사 JSON을 `.dtl`로 변환만 하는 등)은 작업 파일에 `"writer": "none"`을 적어 brief를 뺀다. 대사 작업에 `"dtl_dir": "dialogue"`를 적으면 그 폴더의 `.dtl`이 지금 JSON의 변환 결과와 같은지도 자동 검사한다.
+- **글쓰기:** `consult.mjs write <brief.json> --repo $REPO`. 기본 작가는 Gemini Argon(high)이고 `--writer claude|codex|grok|vertex`로 바꾼다. 리드가 Google 계열이면 작가를 정하지 않은 호출은 거절한다(리드가 직접 쓴다). brief는 `task`(필수), `kind`, `language`(기본 ko), `format`(markdown|json), `length`, `style`, `structure`, `context_docs`, `context_sections`. `task.mjs plan`이 글 작업의 brief를 만들어 준다. agy는 한 번에 2분 정도 걸린다.
+- **대사는 JSON이 원본, Dialogic은 변환물.** 대사는 `design/schemas/dialogue.schema.json` 형식이다. 화자와 등장·퇴장 인물은 용어집 ID(Dialogic 캐릭터 파일 이름과 같음)이고, 화자가 없으면 서술이다. `enter`는 대사 앞, `exit`는 대사 뒤이고 `exit`는 선택지와 함께 쓸 수 없다. 대사에 Dialogic 문법 기호(`[ ] { } < >`, 선택지는 `|`도)를 쓰지 않는다. `.dtl`은 `tools/hfgs/dialogue-to-dtl.mjs`로 만들고 직접 고치지 않는다.
+
+## Vertex AI로 직접 쓰기
+
+- **글쓰기를 Vertex AI로 직접:** `consult.mjs write <brief.json> --repo $REPO --writer vertex --model <Vertex 모델 ID>`. agy를 거치지 않고 모델 API를 부른다. 구독 로그인이 아니라 서비스 계정 키로 인증하므로 요금은 Google Cloud 결제 계정(크레딧 포함)에서 나간다.
+  - 준비: `GOOGLE_APPLICATION_CREDENTIALS`에 서비스 계정 키 JSON 경로. 프로젝트는 `GOOGLE_CLOUD_PROJECT`(없으면 키 파일의 `project_id`), 리전은 `GOOGLE_CLOUD_LOCATION`(기본 `global`). 서비스 계정에 Vertex AI 사용자 역할이 있어야 한다.
+  - 모델은 기본값이 없다. `--model`이나 `HFGS_VERTEX_MODEL`로 정한다. Vertex의 모델 ID는 agy에서 쓰는 이름과 다를 수 있으니 Vertex 콘솔의 ID를 쓴다. `--effort`는 받지 않는다.
+  - 이 작가는 파일을 읽지 못한다. `context_docs`의 문서는 본문이 프롬프트에 들어가고, `context_sections`에 적은 문서는 그 섹션만 들어간다. 40KB를 넘는 문서는 섹션을 적어야 한다. `.env`와 `secrets/`는 보내지 않는다.
+  - 글쓰기 전용이다. 리뷰는 바뀐 파일을 직접 읽어야 하므로 `--reviewer vertex`는 거절한다.
+
+## 한계와 MCP
+
+- **작업 트리 비교의 한계:** 추적 파일은 git status와 diff로만 비교한다. assume-unchanged나 clean 필터로 git이 숨기는 변경은 잡지 못한다. 실수를 잡는 장치이지 의도적 우회를 막는 장치가 아니다.
+- **MCP:** Codex는 사용자 설정의 MCP 서버(asset_pipeline 등)를 모두 끄고 부른다. Claude는 읽기 도구(Read, Glob, Grep)만 주고 MCP·셸·편집을 막아 부른다. agy는 실행 단위로 끌 수 없어 켜진 서버를 경고한다. 쓰기 도구가 있는 서버는 `agy mcp disable`로 꺼 두는 편이 안전하다.
