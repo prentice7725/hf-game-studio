@@ -1,0 +1,33 @@
+# 작업 파일과 검사
+
+리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
+
+**읽을 때:** 작업 파일을 쓸 때, `start`·`verify`가 거절했을 때, 수용 검사 명령을 직접 적을 때.
+
+## 작업 파일 작성
+
+`kind`를 고르고([SKILL.md](../../SKILL.md)의 작업 종류 표) `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…), 종류별 검사 입력(`schema`, `assets_manifest`, `screenshot`, `asset_pipeline`), `acceptance_map`(`"@auto"`는 자동 검사 전부), 읽을 문서 섹션(`context_sections`)을 적는다. 타입 검사·린트처럼 작업과 상관없이 언제나 통과해야 하는 검사는 `acceptance_commands`가 아니라 `static_commands`에 적는다(아래 "시작"). 화면을 바꾸는 작업(web-prototype, godot-scene)은 화면 검사가 있어야 한다: web-prototype은 `screenshot`, godot-scene은 `acceptance_commands`의 `godot-playtest.mjs`나 `godot-check.mjs shot`. 없으면 plan이 `VISUAL_CHECK_REQUIRED`로 거절한다. 화면이 바뀌지 않는 작업(규칙 함수만 고침)은 `no_visual_check`에 이유를 적는다. 이유는 리뷰어에게 넘어간다. 예시는 `$HFGS/examples/tasks/`. 작업 파일과 작업 중 메모는 게임 저장소 밖(예: `~/.hf-game-studio/` 아래)이나 `.gitignore`된 곳에 둔다(저장소 안 문서에 적으면 범위 밖 변경이 된다). 범위 안 파일 곁에 Godot이 만드는 `.uid`·`.import`는 따로 적지 않아도 범위로 본다. Godot 작업이 데이터도 고치면 `schema`와 `expect`를 적는다. 데이터 검사(`validate-data.mjs --expect`)가 자동으로 만들어진다. 글자 값의 `--expect`를 `acceptance_commands`에 손으로 쓰면 따옴표가 셸에서 벗겨진다.
+
+## 시작(start)이 하는 일과 거절 코드
+
+`node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 작업 파일을 검증하고, 읽을 문서·규칙·검사 명령을 보여 주고, 먼저 **정적 검사**를 돌린다: 손대기 전 트리에서 모두 통과해야 하고, exit 1이면 `STATIC_BASELINE_FAILING`, 0·1이 아니면 `STATIC_BROKEN`, 검사가 파일을 바꾸면(`--fix` 등) `STATIC_DIRTY`로 거절한다. 원래 있던 위반은 먼저 고치는 작업을 따로 하거나 검사 대상을 좁힌다. 정적 검사는 작업 종류에 따라 자동으로도 생긴다: `design/structure.json`이 있으면 web-prototype·code·godot-code·godot-scene에 구조 검사(`check-structure.mjs`), `prototype/package.json`에 `typecheck` 스크립트가 있으면 web-prototype에 타입 검사. 끄려면 `"static_commands": []`와 `static_off`에 이유. 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, 작업 파일의 `static_config`)은 검사 기준 파일이다. 그다음 **red-first**를 한다: 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다. 모두 통과하면 `ACCEPTANCE_ALREADY_GREEN`으로 거절한다(그 검사는 맞는 결과와 엉터리 결과를 가르지 못한다). 검사가 exit 0·1이 아니게 끝나면(2: 인자·경로 오류나 Godot·에디터를 못 찾음, 시간 초과, 실행 파일 없음) 실패로 치지 않고 `ACCEPTANCE_BROKEN`으로 거절한다. 검사를 고치거나 필요한 것(GODOT_BIN, 플레이테스트면 godot-ai와 함께 띄운 에디터)을 준비하고 다시 start한다. 이미 있는 데이터를 고치는 작업은 `expect`에 바뀔 값을 적고, 처음부터 통과하는 게 맞으면(리팩터) `baseline_green`에 이유를 적는다. 작업 전 트리 상태와 검사 기준 파일의 해시가 `~/.hf-game-studio/tasks/`에 기록된다.
+
+## 작업 도중
+
+구현은 담당(`owner`)에 따라 다르다. `lead`면 리드가 직접 구현한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
+
+- 작업 도중 검사만 돌려 보려면 `task.mjs check TASK.json --repo $REPO`(정적 검사와 수용 검사를 나눠 보여 준다).
+- 검사 하나의 시간 제한은 기본 10분이다. 원래 더 걸리는 검사(긴 플레이테스트, 내보내기)가 있으면 작업 파일에 `check_timeout_minutes`(1~120)를 적는다. `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다(못 잰 값은 "미측정").
+- 외부 도구 고장이나 사용자 결정 대기로 막혔으면 `task.mjs hold TASK.json --reason "이유"`로 보류를 남긴다. 범위 안 변경은 그대로 두니 버릴 것이면 git으로 되돌린다. 다시 할 때는 `start --restart`.
+
+## 검증(verify)
+
+`node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 정적 검사와 수용 검사가 모두 통과하고(정적 검사가 실패하면 리뷰 명령을 내지 않는다), 변경이 `scope.paths`(또는 `allow_out_of_scope`) 안에 있고, 검사 기준 파일(스키마·매니페스트·용어집·참조 이미지)이 바뀌지 않았으면 통과한다. 명령이 걸리지 않은 수용 기준은 "직접 확인"으로 표시되니 리드가 눈으로 보고 리뷰어에게도 맡긴다. 화면 검사가 남긴 스크린샷·프레임의 경로와 SHA-256은 작업 기록(`verify.evidence`)에 남고 출력 끝에 보이니, 보이는 모양은 그 파일을 열어 사람이 확인한다.
+
+## 검사 규칙
+
+- **검사 기준은 범위 밖에.** `schema`, `assets_manifest`, 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, `static_config`), `glossary`(대사 검사의 용어집, 기본 `design/glossary.md`), `asset_pipeline.reference_image`는 `scope.paths`에 둘 수 없고(plan이 거절), verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
+- **규칙 코드는 구조 검사가 본다.** `setup`이 까는 `design/structure.json`대로 `tools/hfgs/check-structure.mjs`가 규칙 폴더(`prototype/src/rules/`, `scripts/rules/`)의 화면 코드·`phaser` import, 난수·시계 직접 사용, `@ts-ignore`, Godot 장면 노드 상속·장면 트리 읽기를 줄 번호와 함께 잡는다. 난수와 시각은 인자로 받는다. 정규식 검사라 실수를 잡는 장치이지 리뷰를 대신하지 않는다.
+- **문서 읽기.** 작업에 필요한 GDD·세계관 섹션을 `context_sections`에 적는다(`{"design/gdd.md": ["수치와 공식"]}`). plan이 줄 범위를 찾아 그 범위만 읽게 하고, 작가 brief에도 같은 지시가 들어간다. 40KB가 넘는 문서는 섹션을 안 적어도 통째로 읽지 않는다. 리드도 `grep -n '^#'`로 제목을 보고 필요한 섹션만 읽는다.
+- **수용 검사는 셸 없이 돈다.** 명령 문자열을 bash 따옴표 규칙대로 인자로 나눠 바로 실행하므로 Windows에서도 `&`·`%`·`"`가 든 기대값이 그대로 넘어간다. 앞에 붙인 `NAME=값`은 환경변수가 된다(`GODOT_AI_PORT=8001 node tools/hfgs/godot-playtest.mjs ...`). 셸로 도는 것은 셸 문법이 있는 명령(따옴표 밖의 파이프·리다이렉트·`&&`·줄바꿈·글롭·`$`, 큰따옴표 안이라도 이스케이프되지 않은 `$`·백틱, 따옴표 밖의 `#` 주석, 따옴표 밖 역슬래시 뒤의 공백·따옴표처럼 bash 이스케이프로 읽히는 것)과 실행 파일을 못 찾는 명령(셸 내장 명령, 진입점을 풀 수 없는 배치 래퍼)뿐이다. 상대 경로 실행 파일과 PATH의 상대 항목은 게임 저장소 기준이다. `node`·`npm`·`npx`는 지금 도는 node로 실행한다.
+- **로컬 서버 스크린샷은 `serve`.** 검사는 아무 때나 돌 수 있어야 하므로 떠 있는 서버에 기대지 않는다. `screenshot.serve`에 서버 실행 명령을 적어 검사 도구가 띄우고 종료하게 한다(없으면 plan이 거절). 빌드 결과물을 바로 열 수 있으면 `file`이 더 단순하다.

@@ -5,7 +5,8 @@
 ## 구성
 
 ```text
-SKILL.md                   리드(Claude)용 메인 스킬: 작업 절차와 규칙
+SKILL.md                   리드용 메인 스킬: 언제나 지킬 경계, 작업 흐름, 작업 종류
+docs/lead/*.md             리드가 상황에 따라 읽는 상세(준비, 작업 파일, 전문가 호출, 애셋, 프로토타입, Godot, 호스트, 구조 변경, 실험)
 game-kinds.json            게임 작업 종류: 만드는 쪽, 역할, 자동 수용 검사, 규칙
 roles/*.md                 역할 규칙(리드가 따르고, 글 작업은 작가 brief의 style로 들어감. brief에는 수용 기준도 함께 들어간다)
 scripts/

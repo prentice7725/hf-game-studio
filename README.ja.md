@@ -24,7 +24,7 @@ AI にゲームを任せると、よく二つのことが崩れます。
 
 必要なもの: Node.js 24 以上、Git、リードにするツール 1 つ(Claude Code、Codex、Antigravity、Gemini CLI)。ほかの AI は使うものだけ入れれば十分です(`codex`、`claude`、`agy`、asset-pipeline)。
 
-文章執筆は `agy` を通さず Vertex AI を直接呼ぶこともできます(`--writer vertex`)。サービスアカウントキー JSON を `GOOGLE_APPLICATION_CREDENTIALS` で指定してください。詳しくは [SKILL.md](SKILL.md) の「글쓰기를 Vertex AI로 직접」(韓国語)にあります。
+文章執筆は `agy` を通さず Vertex AI を直接呼ぶこともできます(`--writer vertex`)。サービスアカウントキー JSON を `GOOGLE_APPLICATION_CREDENTIALS` で指定してください。詳しくは [docs/lead/consult.md](docs/lead/consult.md) の「Vertex AI로 직접 쓰기」(韓国語)にあります。
 
 ```bash
 git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
@@ -94,7 +94,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 詳しいドキュメントは韓国語です。
 
 - [docs/reference.md](docs/reference.md): ファイル構成、作業ファイルの項目、作業の種類、アセット・Godot の手順、注意点
-- [SKILL.md](SKILL.md): リードが従う手順
+- [SKILL.md](SKILL.md): リードが常に従う境界と手順。状況別の詳細は [docs/lead/](docs/lead/) にあり、必要なときに読みます
 - [docs/design/game-studio-v2.md](docs/design/game-studio-v2.md)、[game-studio-v3.md](docs/design/game-studio-v3.md): 設計の背景と実測の記録
 
 ## テスト

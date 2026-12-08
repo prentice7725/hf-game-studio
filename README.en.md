@@ -24,7 +24,7 @@ When you hand a game to an AI, two things often go wrong.
 
 You need Node.js 24 or later, Git and one tool to act as the lead (Claude Code, Codex, Antigravity or Gemini CLI). Install the other models only if you use them (`codex`, `claude`, `agy`, asset-pipeline).
 
-For writing, you can call Vertex AI directly without `agy` (`--writer vertex`). Point `GOOGLE_APPLICATION_CREDENTIALS` to your service account key JSON; see "글쓰기를 Vertex AI로 직접" in [SKILL.md](SKILL.md) (Korean).
+For writing, you can call Vertex AI directly without `agy` (`--writer vertex`). Point `GOOGLE_APPLICATION_CREDENTIALS` to your service account key JSON; see "Vertex AI로 직접 쓰기" in [docs/lead/consult.md](docs/lead/consult.md) (Korean).
 
 ```bash
 git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
@@ -94,7 +94,7 @@ simulation → web prototype → Godot game
 The detailed documents are in Korean.
 
 - [docs/reference.md](docs/reference.md): file layout, task file fields, task kinds, asset and Godot procedures, caveats
-- [SKILL.md](SKILL.md): the procedure the lead follows
+- [SKILL.md](SKILL.md): the boundaries and procedure the lead always follows. Situation-specific details are in [docs/lead/](docs/lead/) and are read on demand
 - [docs/design/game-studio-v2.md](docs/design/game-studio-v2.md), [game-studio-v3.md](docs/design/game-studio-v3.md): design background and field notes
 
 ## Tests
