@@ -26,7 +26,7 @@ test('docs/lead: 문서마다 읽을 때가 적혀 있고, 안의 상대 링크�
  assert.ok(leadDocs.length>0);
  for(const f of leadDocs){
   const text=read(`docs/lead/${f}`);
-  assert.match(text,/^# .+\n/,f);
+  assert.match(text,/^# .+\r?\n/,f);
   assert.match(text,/^\*\*읽을 때:\*\* .+/m,`${f}: 읽을 때가 없음`);
   for(const l of links(text))assert.ok(fs.existsSync(path.join(STUDIO_ROOT,'docs','lead',l)),`${f}: 없는 문서를 가리킴: ${l}`);
  }
@@ -34,7 +34,7 @@ test('docs/lead: 문서마다 읽을 때가 적혀 있고, 안의 상대 링크�
 
 test('SKILL.md: 경계와 작업 흐름의 명령, 모든 작업 종류가 남아 있다',()=>{
  // 줄이면서 빠지면 안 되는 것: 리드가 지킬 경계와 작업마다 부르는 명령.
- for(const kept of [/커밋·푸시는 사용자가 시킬 때만/,/검사 기준 파일은 고치지 않는다/,/`scope\.paths` 안에서만/,/--approved`는 사용자의 승인/,/전문가는 읽기 전용/,/통째로 읽지 않는다/,/HFGS_HOST=codex\|agy\|gemini/,
+ for(const kept of [/커밋·푸시는 사용자가 시킬 때만/,/검사 기준 파일은 고치지 않는다/,/`scope\.paths` 안에서만/,/--approved`는 사용자의 승인/,/전문가는 읽기 전용/,/통째로 읽지 않는다/,/요청이 설계 문서와 어긋나면 사용자가 정한다/,/HFGS_HOST=codex\|agy\|gemini/,
   /setup\.mjs \$REPO/,/task\.mjs start TASK\.json/,/task\.mjs verify TASK\.json/,/task\.mjs check/,/task\.mjs hold/,/consult\.mjs write/,/consult\.mjs review --task/,/consult\.mjs dispose/,/assets\.mjs generate/])
   assert.match(skill,kept);
  for(const kind of Object.keys(loadKinds().kinds))assert.match(skill,new RegExp(`^\\| ${kind} \\|`,'m'),`작업 종류 표에 ${kind}가 없음`);

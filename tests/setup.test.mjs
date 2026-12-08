@@ -58,3 +58,21 @@ test('--godot: installGodot은 godot-tools.test.mjs에서 본다. 여기서는 p
  assert.ok(!done.some(f=>f==='project.godot'||f.startsWith('scenes/')));
  assert.ok(done.includes('tools/hfgs/godot-check.mjs')&&done.includes('tools/hfgs/godot-addons.mjs'),'검사 도구는 기본 설치');
 });
+
+test('toolDrift: setup 직후에는 없고, 옛 도구·빠진 도구는 알리며, 줄 끝 문자 차이는 같은 것으로 본다',async()=>{
+ const {toolDrift,toolDriftWarning}=await import('../scripts/task.mjs');
+ const repo=gitRepo();
+ assert.deepEqual(toolDrift(repo),[],'도구 폴더가 없으면(setup 전) 알리지 않는다');
+ install(repo,{log:()=>{}});
+ assert.deepEqual(toolDrift(repo),[]);
+ const f=path.join(repo,'tools','hfgs','validate-data.mjs');
+ fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/\r?\n/g,'\r\n'));
+ assert.deepEqual(toolDrift(repo),[],'CRLF로만 다르면 같다');
+ fs.writeFileSync(f,'old');
+ fs.rmSync(path.join(repo,'tools','hfgs','screenshot.mjs'));
+ const drift=toolDrift(repo);
+ assert.deepEqual(drift.sort(),['tools/hfgs/screenshot.mjs','tools/hfgs/validate-data.mjs']);
+ assert.match(toolDriftWarning(drift),/2개가 스킬과 다름.*setup\.mjs <게임 저장소> --force/);
+ install(repo,{force:true,log:()=>{}});
+ assert.deepEqual(toolDrift(repo),[],'--force로 갱신하면 사라진다');
+});
