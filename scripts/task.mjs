@@ -18,7 +18,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {runChecks,passed,broken,checkEntry,displayCheck,quote} from './lib/checks.mjs';
+import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS} from './lib/checks.mjs';
+import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertLeadModel} from './lib/host.mjs';
 import {changeReport,describeChanges,validChangeProfile,CHANGE_PROFILES} from './lib/change-report.mjs';
 
@@ -48,6 +49,11 @@ export const slashPath=s=>s.replace(/\\/g,'/');
 
 function fail(m){throw Error(m);}
 const str=v=>typeof v==='string'&&v.trim().length>0;
+
+// 검사 하나의 시간 제한(분). 작업 파일의 check_timeout_minutes로 리드가 작업마다 정한다(없으면 10분).
+// 긴 플레이테스트나 내보내기처럼 원래 오래 걸리는 검사는 늘리고, 금방 끝나야 할 검사는 줄여 멈춘 검사를 일찍 드러낸다.
+export const CHECK_TIMEOUT_MINUTES={min:1,max:120,default:CHECK_TIMEOUT_MS/60000};
+const checkOptions=p=>({timeoutMs:(p.check_timeout_minutes??CHECK_TIMEOUT_MINUTES.default)*60*1000});
 
 // 마크다운 제목과 그 섹션의 줄 범위(1부터, 끝 포함). 코드 블록 안의 #은 제목으로 보지 않는다.
 // 섹션은 다음에 오는 같은 단계 이상의 제목 직전까지다(하위 섹션 포함).
@@ -290,6 +296,9 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  // 글을 새로 쓰지 않는 작업(이미 있는 대사를 변환만 하는 등)은 writer: "none"으로 작가 brief를 뺀다.
  // 작업 유형(lib/change-report.mjs): 이 작업이 들일 수 있는 변경의 종류. 지금은 verify가 알려 주는 데만 쓰고, 없으면 PATCH로 본다.
  if(!validChangeProfile(input.change_profile))fail(`change_profile은 ${CHANGE_PROFILES.join(', ')} 중 하나`);
+ const limit=input.check_timeout_minutes;
+ if(limit!==undefined&&(!Number.isInteger(limit)||limit<CHECK_TIMEOUT_MINUTES.min||limit>CHECK_TIMEOUT_MINUTES.max))
+  fail(`check_timeout_minutes는 ${CHECK_TIMEOUT_MINUTES.min}~${CHECK_TIMEOUT_MINUTES.max}의 정수(검사 하나의 시간 제한, 기본 ${CHECK_TIMEOUT_MINUTES.default}분)`);
  if(input.writer!==undefined&&input.writer!=='none')fail('작업 파일의 writer는 "none"만 쓸 수 있음(작가를 부르지 않는 글 작업)');
  // 작가(Gemini Argon)는 리드와 다른 모델일 때만 따로 부른다. 리드가 Google 계열이면 리드가 직접 쓴다.
  const leadWrites=!!kind.writer&&input.writer!=='none'&&hostFamily(host)==='google';
@@ -375,7 +384,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  return {task_id:input.task_id,kind:input.kind,owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
-  ...(input.change_profile?{change_profile:input.change_profile}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
+  ...(input.change_profile?{change_profile:input.change_profile}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
 }
 
 // ── 작업 전후 비교 ──
@@ -436,7 +445,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  else if(dirty.length)warn(`작업 전에 바뀐 파일 ${dirty.length}개가 있음(내용을 기록해 두고 verify에서 더 바뀌었는지만 봄): ${list(dirty)}`);
  const dirtyBefore=hashFiles(repo,dirty);
  // 정적 검사는 수용 검사보다 먼저, 손대기 전 트리에서 모두 통과해야 한다. 원래 있던 위반을 눈감아 주는 기준선은 두지 않는다.
- const staticBase=checks(repo,p.static_commands);
+ const staticBase=checks(repo,p.static_commands,checkOptions(p));
  const tail=r=>r.output_tail.split('\n').slice(-5).join('\n    ');
  const staticBad=staticBase.filter(broken);
  if(staticBad.length)fail(`STATIC_BROKEN: 정적 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${staticBad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${tail(r)}`).join('\n')}`);
@@ -448,7 +457,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   const touched=[...new Set([...after,...dirty])].filter(f=>(dirtyBefore[f]??undefined)!==(afterHash[f]??undefined));
   if(touched.length)fail(`STATIC_DIRTY: 정적 검사가 파일을 바꿈(${list(touched)}). 자동 수정(--fix 등)이 아니라 확인만 하는 명령을 적을 것`);
  }
- const baseline=checks(repo,p.acceptance_commands);
+ const baseline=checks(repo,p.acceptance_commands,checkOptions(p));
  // 돌릴 수 없는 검사(exit 2 등)는 작업 결과와 상관없이 실패하므로 red가 아니다. 작업 전에 고칠 것.
  const bad=baseline.filter(broken);
  if(bad.length)fail(`ACCEPTANCE_BROKEN: 수용 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${bad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${r.output_tail.split('\n').slice(-3).join('\n    ')}`).join('\n')}`);
@@ -480,8 +489,8 @@ export function hold(input,{reason,env=process.env}={}){
 export function check(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},checks=runChecks,host=resolveHost().host}={}){
  const p=plan(input,{repo,root,warn,baselineWarning:false,host});
  // 정적 검사가 실패해도 수용 검사는 돌려 결과를 함께 보여 준다.
- const static_results=checks(repo,p.static_commands),results=checks(repo,p.acceptance_commands);
- return {plan:p,static_results,results,ok:static_results.every(passed)&&results.every(passed)};
+ const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ return {plan:p,static_results,results,usage:{checks_ms:checksDuration([...static_results,...results])},ok:static_results.every(passed)&&results.every(passed)};
 }
 
 // 화면 증거: 통과한 화면 검사가 출력한 스크린샷·프레임 경로와 SHA-256. 스크린샷은 저장소 밖(또는 검사 도구가 정한 곳)에 그대로 둔다.
@@ -527,7 +536,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   try{git(repo,['merge-base','--is-ancestor',state.head,base]);}
   catch{fail(`--base ${base}가 시작 커밋(${state.head.slice(0,7)})에서 이어진 커밋이 아님`);}
  }
- const static_results=checks(repo,p.static_commands),results=checks(repo,p.acceptance_commands);
+ const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
  const static_failed=static_results.filter(r=>!passed(r)).map(r=>r.command);
  const failed=results.filter(r=>!passed(r)).map(r=>r.command);
  const errors=[];
@@ -551,9 +560,12 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  // 리뷰는 이 plan(지금 작업 파일 기준)과 base를 읽는다. start 뒤에 작업 파일의 기준·검사를 고쳤어도 리뷰가 verify와 같은 것을 본다.
  // base는 기본으로 start 때의 HEAD다. 작업 도중 준비 변경(도구 갱신 등)을 따로 커밋했으면 verify --base로 그 커밋을 준다.
  state.plan=p;
- state.verify={at:new Date().toISOString(),ok,static_failed,failed,errors,changed,ac,evidence,structure,base:base??state.head,review_command:review};
+ // 사용량(알림 전용): 검사 실행에 든 시간과 start부터 지금까지의 경과. 통과 여부와 무관하고, 재지 못한 값은 null이다.
+ const at=new Date(),since=at.getTime()-Date.parse(state.started_at);
+ const usage={checks_ms:checksDuration([...static_results,...results]),since_start_ms:Number.isFinite(since)&&since>=0?since:null};
+ state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,ac,evidence,structure,usage,base:base??state.head,review_command:review};
  writeState(state,env);
- return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,ok,review_command:review};
+ return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review};
 }
 
 // ── CLI ──
@@ -568,6 +580,7 @@ function printPlan(p){
  if(p.static_commands.length){console.log('정적 검사(언제나 통과해야 함):');for(const c of p.static_commands)console.log('  $ '+displayCheck(c));}
  else if(p.static_off)console.log(`정적 검사: 끔(${p.static_off})`);
  console.log(p.acceptance_commands.length?'수용 검사:':'수용 검사: (없음)');for(const c of p.acceptance_commands)console.log('  $ '+displayCheck(c));
+ if(p.check_timeout_minutes)console.log(`검사 시간 제한: 검사마다 ${p.check_timeout_minutes}분`);
  if(p.no_visual_check)console.log(`화면 검사 없음: ${p.no_visual_check}`);
  if(p.write_brief)console.log(`작가 brief(consult.mjs write에 넘길 것):\n${JSON.stringify(p.write_brief,null,2)}`);
 }
@@ -616,8 +629,9 @@ function main(){
   return 0;
  }
  if(cmd==='check'){
-  const {static_results,results,ok}=check(input,{repo,warn,host});
+  const {static_results,results,usage,ok}=check(input,{repo,warn,host});
   printResults(static_results,'정적 검사');printResults(results,'수용 검사');
+  console.log(formatTaskUsage(usage));
   return ok?0:1;
  }
  if(cmd==='hold'){
@@ -634,6 +648,7 @@ function main(){
  // 구조 변경은 알려 주기만 한다(통과 여부와 무관). 아키텍처 변경·무관한 리팩터링·요청하지 않은 기능은 기계로 보지 못한다.
  const structural=r.structure?.judgement?describeChanges(r.structure):[];
  if(structural.length){console.log('구조 변경(알림, 통과 여부와 무관):');for(const line of structural)console.log('  '+line);}
+ console.log(formatTaskUsage(r.usage));
  if(r.ok){
   console.log('\nverify 통과. 다음은 다른 계열 리뷰(직접 확인 항목은 리뷰어에게도 보인다):');
   console.log('  $ '+r.review_command);

@@ -120,3 +120,19 @@ test('passed·broken: 0 통과, 1 결과가 틀림, 그 밖은 검사를 돌릴 
  assert.deepEqual([0,1,2,127,null,'timeout'].map(c=>[passed(at(c)),broken(at(c))]),
   [[true,false],[false,false],[false,true],[false,true],[false,true],[false,true]]);
 });
+
+test('runChecks: 검사마다 걸린 시간을 재고, 시간 제한을 넘기면 제한 값을 출력에 적는다',()=>{
+ let clock=1000;
+ const now=()=>clock,spawn=()=>{clock+=250;return {status:0,stdout:'ok',stderr:''};};
+ const [a,b]=runChecks(process.cwd(),[['node','-v'],['node','-v']],{spawn,now});
+ assert.deepEqual([a.duration_ms,b.duration_ms],[250,250]);
+ const timedOut=(exe,args,opts)=>({status:null,stdout:'half',stderr:'',error:Object.assign(Error('spawnSync ETIMEDOUT'),{code:'ETIMEDOUT'}),seen:opts.timeout});
+ const [t]=runChecks(process.cwd(),[['node','-v']],{spawn:timedOut,timeoutMs:90000});
+ assert.equal(t.exit_code,'timeout');
+ assert.equal(t.output_tail,'half\n(시간 제한 90초를 넘겨 중단함)');
+ // 실제 프로세스: 제한보다 오래 도는 검사는 timeout으로 끝난다.
+ const [real]=runChecks(process.cwd(),[['node','-e','setTimeout(()=>{},30000)']],{timeoutMs:1000});
+ assert.equal(real.exit_code,'timeout');
+ assert.match(real.output_tail,/시간 제한 1초를 넘겨 중단함/);
+ assert.ok(real.duration_ms>=900&&real.duration_ms<20000,String(real.duration_ms));
+});

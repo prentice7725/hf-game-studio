@@ -108,21 +108,24 @@ export const SECRET_READ_PATHS=['./.env','./.env.*','**/.env','**/.env.*','./sec
 
 // 전문가 하나를 부른다. adapter는 adapters/*.mjs의 객체다.
 // prompt는 보내기 전에 비밀값을 가린다. schema는 결과 JSON의 모양이다.
-// 반환: {result, session_id, usage, redacted}. 실패하면 CLI 출력에서 원인을 알아본 문구를 붙여 던진다.
-export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=20*60*1000,spawn=spawnSync,probed}={}){
+// 반환: {result, session_id, usage, duration_ms, redacted}. 실패하면 CLI 출력에서 원인을 알아본 문구를 붙여 던진다.
+export const INVOKE_TIMEOUT_MS=20*60*1000;
+export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_TIMEOUT_MS,spawn=spawnSync,probed,now=Date.now}={}){
  const counts={},masked=redactText(prompt,counts);
  const cli=probed??adapter.probe(options);
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-cli-'));
  try{
   const request=adapter.command({repo,prompt:masked,schema,options,cli,dir});
   for(const f of request.files??[])fs.writeFileSync(f.path,f.content);
+  const began=now();
   const r=spawn(cli.executable,[...cli.prefix_args,...request.args],{cwd:repo,input:request.stdin,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,
    stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:cliEnv(adapter.auth)});
+  const duration_ms=Math.max(0,now()-began);
   const why=()=>adapter.diagnose?.(r.stdout,r.stderr);
   if(r.error)throw Error(`${adapter.name} 실행 실패: ${r.error.code==='ETIMEDOUT'?`${Math.round(timeoutMs/1000)}초 시간 초과`:r.error.message}${why()?'. '+why():''}`);
   let parsed;
   try{parsed=adapter.parse(r.stdout??'',request);}
   catch(e){throw Error(`${adapter.name}: ${e.message}${why()?'. '+why():''} (종료 코드 ${r.status}, stderr 끝: ${String(r.stderr??'').trim().slice(-300)})`);}
-  return {...parsed,redacted:Object.values(counts).reduce((a,b)=>a+b,0),warnings:cli.warnings??[]};
+  return {...parsed,duration_ms,redacted:Object.values(counts).reduce((a,b)=>a+b,0),warnings:cli.warnings??[]};
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }

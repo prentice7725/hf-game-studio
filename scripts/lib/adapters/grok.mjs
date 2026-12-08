@@ -28,5 +28,5 @@ export function parse(stdout,request){
  if(!e||e.type==='error')throw Error('Grok 오류 응답: '+(e?.message??'알 수 없음'));
  if(request?.session&&e.sessionId!==request.session)throw Error('Grok 세션이 요청과 다름');
  if(e.stopReason!=='end_turn')throw Error('Grok이 끝내지 못하고 멈춤: '+e.stopReason);
- return {session_id:e.sessionId,result:extractResult(e.text),usage:e.usage??null};
+ return {session_id:e.sessionId,result:extractResult(e.text),usage:e.usage??null,...(typeof e.total_cost_usd==='number'?{cost_usd:e.total_cost_usd}:{})};
 }

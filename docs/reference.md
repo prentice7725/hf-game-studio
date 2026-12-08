@@ -88,6 +88,10 @@ node ~/.claude/skills/hf-game-studio/scripts/task.mjs verify tasks/merc-data.jso
 
 verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 출력합니다. 리뷰는 저장소·기준 커밋·수용 기준·수용 검사를 verify가 남긴 작업 기록에서 읽으므로 bash와 PowerShell 어디서 돌려도 같습니다. 작업 도중 준비 변경을 따로 커밋했으면 `verify --base <준비 커밋>`으로 리뷰 기준을 옮깁니다(시작 커밋에서 이어진 커밋만 받습니다). 작업 상태는 `~/.hf-game-studio/tasks/<task_id>.json`(`HFGS_HOME`으로 변경)에 남고, 게임 저장소 안에는 쓰지 않습니다.
 
+`check`와 `verify`는 출력 끝에 사용량 한 줄을 붙입니다(`사용량: 검사 실행 12.3초 | 시작 후 1시간 5분`). `consult.mjs review`·`write`도 전문가 호출이 쓴 토큰·비용·시간을 한 줄로 알려 주고(`사용량: codex 입력 12,345 · 출력 678 토큰, 비용 미측정, 42.0초`) 보고서에 `usage`와 `duration_ms`로 남깁니다. 알려 주기만 하고 한도를 정하거나 통과 여부를 바꾸지 않습니다. CLI가 알려 주지 않은 값은 0으로 채우지 않고 "미측정"으로 둡니다(구독 로그인으로 도는 CLI는 대개 비용을 알려 주지 않습니다). `consult.mjs stats`는 리뷰어별로 잰 토큰·비용·시간의 합을 함께 보여 줍니다(`metered`는 토큰을 잰 보고서 수).
+
+전문가 호출의 시간 제한은 `consult.mjs review|write --timeout-minutes N`(1~120)으로 호출마다 정합니다. 기본은 리뷰 20분, 글 30분입니다.
+
 ### 작업 파일
 
 ```json
@@ -109,6 +113,7 @@ verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 �
 | `task_id`, `objective`, `scope.paths`, `success_criteria` | 필수. 수용 기준은 `AC1: ...`처럼 ID로 시작 |
 | `acceptance_commands`, `acceptance_map` | 직접 적는 검사(명령 문자열, 또는 셸 없이 그대로 도는 인자 배열 `["node","-e","..."]`)와 기준↔검사 연결. map은 검사를 표시 문자열이나 같은 배열로 가리키고, `"@auto"`는 자동으로 만든 검사 전부 |
 | `static_commands`, `static_config`, `static_off` | 정적 검사: 작업과 상관없이 언제나 통과해야 하는 검사(타입 검사, 린트). 형식은 `acceptance_commands`와 같고 자동 정적 검사에 더해진다. `static_config`는 그 설정 파일(검사 기준 파일이 됨). `"static_commands": []`는 자동 정적 검사를 끄고, 그때는 `static_off`에 이유가 필요 |
+| `check_timeout_minutes` | 검사 하나의 시간 제한(분, 1~120의 정수, 기본 10). 정적 검사와 수용 검사 모두에 적용되고 `start`·`check`·`verify`와 리뷰가 돌리는 검사가 같은 값을 쓴다. 긴 플레이테스트나 내보내기처럼 원래 오래 걸리는 검사가 있는 작업은 늘리고, 금방 끝나야 하는 검사만 있는 작업은 줄여 멈춘 검사를 일찍 드러낸다. 제한을 넘긴 검사는 `ERR(timeout)`으로 나오고 출력 끝에 제한 값이 적힌다 |
 | `no_visual_check` | web-prototype·godot-scene에서 화면 검사를 건너뛰는 이유(규칙 함수만 고침 등). 리뷰어에게 넘어감 |
 | `allow_out_of_scope` | 범위 밖이지만 바뀌어도 되는 파일 |
 | `baseline_green` | 처음부터 검사가 통과하는 게 맞는 이유(리팩터 등). 적으면 red-first를 건너뜀 |
