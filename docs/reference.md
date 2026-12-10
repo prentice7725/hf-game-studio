@@ -6,13 +6,15 @@
 
 ```text
 SKILL.md                   리드용 메인 스킬: 언제나 지킬 경계, 작업 흐름, 작업 종류
-docs/lead/*.md             리드가 상황에 따라 읽는 상세(준비, 작업 파일, 전문가 호출, 애셋, 프로토타입, Godot, 호스트, 구조 변경, 실험)
+docs/lead/*.md             리드가 상황에 따라 읽는 상세(준비, 작업 파일, 전문가 호출, 애셋, 프로토타입, Godot, 호스트, 구조 변경, 실험, 웨이브)
 game-kinds.json            게임 작업 종류: 만드는 쪽, 역할, 자동 수용 검사, 규칙
 roles/*.md                 역할 규칙(리드가 따르고, 글 작업은 작가 brief의 style로 들어감. brief에는 수용 기준도 함께 들어간다)
 scripts/
   task.mjs                 작업 컨트롤러: plan(검증·읽을 문서·규칙·검사), start(red-first·작업 전 기록),
                            check(검사만), verify(검사·범위·기준 파일 불변 + 리뷰 명령), hold(막힌 작업 보류)
   consult.mjs              다른 계열 전문가 호출: review, write(Argon), dispose(지적 처분 + 사람 확인), stats
+  wave.mjs                 (v4 초안) 독립인 작업을 동시에: plan(웨이브 나누기), open(작업마다 워크트리),
+                           land(본 트리로 들이고 통합 검사), close(워크트리 지우기)
   assets.mjs               이미지·효과음: asset-pipeline MCP 서버를 직접 띄워 generate(후보 여러 개) → 사람이 고르면 pick
   experiment.mjs           (v3 P0) 실험 카드·조사 노트 lint: 반증 조건, 측정, GDD에 건 섹션, 칸과 측정의 짝, 범위
   setup.mjs                게임 저장소에 설치
@@ -93,6 +95,20 @@ verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 �
 
 전문가 호출의 시간 제한은 `consult.mjs review|write --timeout-minutes N`(1~120)으로 호출마다 정합니다. 기본은 리뷰 20분, 글 30분입니다.
 
+### 여러 작업을 동시에(웨이브, 시험 중)
+
+서로 기다릴 것이 없고 범위가 겹치지 않는 작업은 작업마다 다른 git 워크트리에서 워커(리드와 같은 모델의 서브에이전트)가 동시에 할 수 있습니다. 작업 하나하나의 명령은 위와 같고 `--repo`만 그 작업의 워크트리입니다.
+
+```text
+wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 파일로 웨이브를 나눔
+  → wave.mjs open <한 웨이브>        본 트리가 깨끗할 때 작업마다 워크트리(~/.hf-game-studio/worktrees/ 아래)
+  → 워커마다 start → 구현 → verify → review → dispose
+  → wave.mjs land <작업들>           verify·리뷰가 끝난 변경을 본 트리로 복사(커밋 안 함) + 합친 트리에서 검사를 다시 돌림
+  → 사용자에게 커밋을 물음 → wave.mjs close <작업들> → 다음 웨이브
+```
+
+그림·소리 생성, Godot 플레이테스트, 개발 서버를 띄우는 스크린샷 검사는 한 웨이브 안에서도 차례로 합니다. 토큰이 워커 수만큼 들므로 쓸지는 사용자가 정합니다. 절차와 거절 코드는 [docs/lead/waves.md](lead/waves.md), 설계와 아직 확인하지 않은 것은 [docs/design/game-studio-v4-waves.md](design/game-studio-v4-waves.md)에 있습니다.
+
 ### 작업 파일
 
 ```json
@@ -117,6 +133,7 @@ verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 �
 | `check_timeout_minutes` | 검사 하나의 시간 제한(분, 1~120의 정수, 기본 10). 정적 검사와 수용 검사 모두에 적용되고 `start`·`check`·`verify`와 리뷰가 돌리는 검사가 같은 값을 쓴다. 긴 플레이테스트나 내보내기처럼 원래 오래 걸리는 검사가 있는 작업은 늘리고, 금방 끝나야 하는 검사만 있는 작업은 줄여 멈춘 검사를 일찍 드러낸다. 제한을 넘긴 검사는 `ERR(timeout)`으로 나오고 출력 끝에 제한 값이 적힌다 |
 | `no_visual_check` | web-prototype·godot-scene에서 화면 검사를 건너뛰는 이유(규칙 함수만 고침 등). 리뷰어에게 넘어감 |
 | `allow_out_of_scope` | 범위 밖이지만 바뀌어도 되는 파일 |
+| `after` | 이 작업보다 먼저 끝나 커밋돼 있어야 하는 작업의 `task_id` 배열. `wave.mjs`가 웨이브를 나눌 때 읽는다 |
 | `baseline_green` | 처음부터 검사가 통과하는 게 맞는 이유(리팩터 등). 적으면 red-first를 건너뜀 |
 | `role` | 역할 덮어쓰기. `null`이면 역할 규칙을 넣지 않음 |
 | `context_docs`, `context_sections` | 읽을 단일 원본 문서와 섹션. 기본은 `design/` 네 문서 중 있는 것 |

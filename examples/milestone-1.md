@@ -14,6 +14,8 @@
 | 6 | `tasks/sword-swing-sfx.json` | sfx | asset-pipeline | WAV 매니페스트 + 사람 청취 |
 | 7 | `tasks/contract-board-ui.json` | web-prototype | Claude (Phaser) | 스크린샷 + Vitest |
 
+**의존:** 2번은 1번 뒤(같은 공식으로 50%를 맞춘다), 7번은 1·2번 뒤(화면이 두 데이터 파일을 읽는다). 작업 파일의 `after`에 적혀 있다. 웨이브로 돌리면(`wave.mjs plan`, 시험 중) 1·3번과 애셋 4~6번(차례로)이 첫 웨이브, 2번이 둘째, 7번이 셋째다. 이 크기에서는 한 작업씩 해도 차이가 작다.
+
 **체크포인트(사용자가 확인):**
 - `data/*.json`이 모두 스키마 검사를 통과
 - 초상화와 효과음이 매니페스트 규격을 통과하고 사람이 보고 들어 승인

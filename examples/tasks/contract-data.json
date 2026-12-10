@@ -1,6 +1,7 @@
 {
   "task_id": "M1-T1b-contract-data",
   "kind": "balance-data",
+  "after": ["M1-T1-merc-data"],
   "objective": "Create the first contract, the grain cart escort (id grain-cart, title 곡물 수레 호위, difficulty 3, check might, intro_dialogue contract-grain-cart), in data/contracts.json following design/gdd.md and the contracts schema.",
   "scope": {
     "paths": [

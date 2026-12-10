@@ -55,7 +55,7 @@ hyperfusion은 Claude 토큰을 아끼려는 위임 엔진이라 라운드, 리�
 | 수용 검사 무결성: 검사 기준 파일은 작업 범위 밖, 시작 전에 이미 통과하면 거절(red-first) | `acceptance-integrity.mjs`, `acceptance.mjs` | 검사를 느슨하게 고쳐 통과하는 길을 막는다. 지금 `brief.mjs`에도 일부 있다 |
 | 비밀 읽기 차단, 출력 마스킹 | `bash-policy.mjs`(`secretReadDeny`), `redaction.mjs` | 외부 CLI에 키나 토큰이 새지 않게 한다 |
 
-가져오지 않는 것: 라운드와 리스(`fusion-state`, `writer-lease`), 워크트리 관리, 메모리 시스템, 자동 조종, 사용량 계산, 팀 구성. 대량 병렬 구현이 꼭 필요해지면 그때 hyperfusion을 따로 쓴다.
+가져오지 않는 것: 라운드와 리스(`fusion-state`, `writer-lease`), 워크트리 관리, 메모리 시스템, 자동 조종, 사용량 계산, 팀 구성. 대량 병렬 구현이 꼭 필요해지면 그때 hyperfusion을 따로 쓴다. (2026-12-10 덧붙임: 독립인 작업을 워크트리에서 동시에 돌리는 작은 장치를 시험한다. 라운드·리스·자동 조종은 여전히 가져오지 않는다. [game-studio-v4-waves.md](game-studio-v4-waves.md).)
 
 ## 전문가 호출
 

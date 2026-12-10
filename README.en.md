@@ -67,6 +67,10 @@ The lead follows these steps on its own:
 define the task → confirm the checks fail first → build → confirm the checks pass → another model reviews → (images and sound) a person approves
 ```
 
+### Several tasks at once (v4 draft, being trialled)
+
+When several tasks do not depend on each other, ask the lead to "run them as a wave". The lead splits the tasks into waves, workers on the same model as the lead build each task in its own working folder (a git worktree) at the same time, and only work that passed its checks and review is brought into the main repository. Work a person has to choose, such as images and sound, still runs one at a time. It costs more tokens, one worker's worth per task, and has not been run in a real session yet. See [docs/lead/waves.md](docs/lead/waves.md) (Korean).
+
 ### Experiments (v3, being trialled)
 
 | Skill | What it does |
