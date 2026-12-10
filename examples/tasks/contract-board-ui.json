@@ -1,6 +1,7 @@
 {
   "task_id": "M1-T7-contract-board",
   "kind": "web-prototype",
+  "after": ["M1-T1-merc-data", "M1-T1b-contract-data"],
   "difficulty": "medium",
   "objective": "Implement the GDD rule 계약 해결 in the Phaser prototype: when a contract is picked in the #hud panel, offer a 받기 button that resolves the contract immediately with one random roll using resolveContract from src/rules/contract.ts, adds the reward to the guild gold on success, and shows the result and the gold total (금화) in the #hud panel. Keep the gold ledger as a pure function in src/rules/guild.ts with Vitest tests. The template already lists contracts and shows the success chance; do not redo that.",
   "scope": {

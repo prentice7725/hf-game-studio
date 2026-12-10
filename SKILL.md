@@ -42,6 +42,10 @@ description: 멀티 모델 게임 개발 스튜디오. 이 스킬을 읽는 호�
 
 `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다.
 
+## 여러 작업을 동시에(웨이브, 시험 중)
+
+서로 기다릴 것이 없고 범위가 겹치지 않는 작업이 여럿이면, 사용자가 동의할 때 작업마다 다른 워크트리에서 워커(리드와 같은 모델)가 동시에 할 수 있다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
+
 ## 작업 종류(kind)
 
 | kind | 만드는 쪽 | 역할 규칙 | 자동 수용 검사 | 필수 입력 |
@@ -79,3 +83,4 @@ setup이 게임 저장소에 까는 리드용 스킬이다. 읽기 전용이고 
 | Claude Code가 아닌 호스트가 리드다, 리뷰가 작성자 계열을 못 정해 멈췄다 | [docs/lead/hosts.md](docs/lead/hosts.md) |
 | verify가 구조 변경을 알렸다, `change_profile`을 정한다 | [docs/lead/change-profile.md](docs/lead/change-profile.md) |
 | 무엇을 만들지 정해지지 않아 실험으로 정한다 | [docs/lead/experiments.md](docs/lead/experiments.md) |
+| 독립인 작업 여럿을 동시에 돌린다, `wave.mjs`가 거절했다 | [docs/lead/waves.md](docs/lead/waves.md) |

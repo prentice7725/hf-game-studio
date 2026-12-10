@@ -13,6 +13,7 @@
 // 사용법: node scripts/task.mjs <plan|start|check|verify|hold> <TASK.json> [--repo DIR] [--host claude|codex|agy|gemini] [--restart] [--base REV] [--reason TEXT] [--json]
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
+// 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,6 +70,7 @@ export function roleDirectives(role,root=STUDIO_ROOT){
 export const slashPath=s=>s.replace(/\\/g,'/');
 
 function fail(m){throw Error(m);}
+const TASK_ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const str=v=>typeof v==='string'&&v.trim().length>0;
 
 // 검사 하나의 시간 제한(분). 작업 파일의 check_timeout_minutes로 리드가 작업마다 정한다(없으면 10분).
@@ -318,7 +320,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  if(!input||typeof input!=='object')fail('작업 파일이 객체가 아님');
  const kind=table.kinds[input.kind];
  if(!kind)fail(`알 수 없는 kind: ${input.kind} (가능: ${Object.keys(table.kinds).join(', ')})`);
- if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(input.task_id??''))fail('task_id는 영문·숫자·_-로 80자 이내');
+ if(!TASK_ID.test(input.task_id??''))fail('task_id는 영문·숫자·_-로 80자 이내');
  if(!str(input.objective))fail('objective 필요');
  if(!Array.isArray(input.scope?.paths)||!input.scope.paths.length)fail('scope.paths 필요');
  if(!Array.isArray(input.success_criteria)||!input.success_criteria.length)fail('success_criteria 필요');
@@ -332,6 +334,10 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  if(limit!==undefined&&(!Number.isInteger(limit)||limit<CHECK_TIMEOUT_MINUTES.min||limit>CHECK_TIMEOUT_MINUTES.max))
   fail(`check_timeout_minutes는 ${CHECK_TIMEOUT_MINUTES.min}~${CHECK_TIMEOUT_MINUTES.max}의 정수(검사 하나의 시간 제한, 기본 ${CHECK_TIMEOUT_MINUTES.default}분)`);
  if(input.writer!==undefined&&input.writer!=='none')fail('작업 파일의 writer는 "none"만 쓸 수 있음(작가를 부르지 않는 글 작업)');
+ // after: 이 작업보다 먼저 끝나 커밋돼 있어야 하는 작업. wave.mjs가 웨이브를 나눌 때 읽고, 한 작업씩 할 때는 순서를 알려 주는 기록일 뿐이다.
+ const after=input.after;
+ if(after!==undefined&&(!Array.isArray(after)||!after.every(a=>typeof a==='string'&&TASK_ID.test(a))||after.includes(input.task_id)||new Set(after).size!==after.length))
+  fail('after는 먼저 끝나야 하는 다른 작업의 task_id 배열(예: ["M1-T1-merc-data"])');
  // 작가(Gemini Argon)는 리드와 다른 모델일 때만 따로 부른다. 리드가 Google 계열이면 리드가 직접 쓴다.
  const leadWrites=!!kind.writer&&input.writer!=='none'&&hostFamily(host)==='google';
  const writer=input.writer==='none'||leadWrites?null:kind.writer;
@@ -420,7 +426,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  return {task_id:input.task_id,kind:input.kind,owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
-  ...(input.change_profile?{change_profile:input.change_profile}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
+  ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
 }
 
 // ── 작업 전후 비교 ──
@@ -453,11 +459,11 @@ export function hashFiles(repo,paths){
 }
 const head=(repo,git)=>git(repo,['rev-parse','HEAD']).trim();
 
-function readState(taskId,env){
+export function readState(taskId,env=process.env){
  const file=stateFile(taskId,env);
  return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 }
-function writeState(state,env){
+export function writeState(state,env=process.env){
  const file=stateFile(state.task_id,env);
  fs.mkdirSync(path.dirname(file),{recursive:true});
  fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n');
@@ -599,7 +605,8 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  // 사용량(알림 전용): 검사 실행에 든 시간과 start부터 지금까지의 경과. 통과 여부와 무관하고, 재지 못한 값은 null이다.
  const at=new Date(),since=at.getTime()-Date.parse(state.started_at);
  const usage={checks_ms:checksDuration([...static_results,...results]),since_start_ms:Number.isFinite(since)&&since>=0?since:null};
- state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
+ state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
  writeState(state,env);
  return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review};
 }
