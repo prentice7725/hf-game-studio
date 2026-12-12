@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {install,installPhaser} from '../scripts/setup.mjs';
+import {compileTokens} from '../tools/design-tokens.mjs';
+import {install,installPhaser,installUI} from '../scripts/setup.mjs';
 
 function gitRepo(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-setup-'));
@@ -19,7 +20,8 @@ test('Git 저장소가 아니면 거절',()=>{
 test('처음 설치는 도구·문서·스킬을 깔고 hyperfusion 설정은 만들지 않는다',()=>{
  const repo=gitRepo(),done=install(repo,{log:()=>{}});
  for(const f of ['tools/hfgs/validate-data.mjs','tools/hfgs/check-assets.mjs','tools/hfgs/dialogue-to-dtl.mjs','tools/hfgs/screenshot.mjs',
-  'tools/hfgs/check-structure.mjs','design/structure.json','design/glossary.md','design/schemas/dialogue.schema.json','design/asset-manifest.json','.claude/skills/gs-balance-check/SKILL.md'])
+  'tools/hfgs/geometry.mjs','tools/hfgs/playwright.mjs','tools/hfgs/simulation-runner.mjs','tools/hfgs/design-tokens.mjs',
+  '.claude/skills/gs-art-direction/SKILL.md','design/visual/tokens.json','tools/hfgs/check-structure.mjs','design/structure.json','design/glossary.md','design/schemas/dialogue.schema.json','design/asset-manifest.json','.claude/skills/gs-balance-check/SKILL.md'])
   assert.ok(done.includes(f),f);
  assert.ok(!fs.existsSync(path.join(repo,'hyperfusion.config.json')));
 });
@@ -51,6 +53,28 @@ test('--phaser: 템플릿을 prototype/에 깔고, 있는 파일은 절대 덮�
  const pkg=JSON.parse(fs.readFileSync(path.join(repo,'prototype','package.json'),'utf8'));
  assert.match(pkg.dependencies.phaser,/^4\.2\./);
  assert.match(pkg.scripts.shot,/\.\.\/tools\/hfgs\/screenshot\.mjs/);
+});
+
+test('--ui: 프로젝트 토큰으로 생성하고 사용자 변경을 보존한다',t=>{
+ const repo=gitRepo(),log=()=>{};
+ t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ install(repo,{log});
+ const css=path.join(repo,'ui','tokens.css');
+ assert.equal(fs.existsSync(css),false);
+ const file=path.join(repo,'design','visual','tokens.json');
+ const tokens=JSON.parse(fs.readFileSync(file,'utf8'));
+ const sample=fs.readFileSync(new URL('../templates/ui/tokens.css',import.meta.url),'utf8');
+ assert.equal(sample.replaceAll('\r\n','\n'),compileTokens(tokens)['tokens.css']);
+ tokens.colors.accent='#ABCDEF';
+ fs.writeFileSync(file,JSON.stringify(tokens));
+ const done=installUI(repo,{log});
+ for(const f of ['index.html','showcase.css','showcase.js','components.css','components.js','tokens.css'])
+  assert.ok(done.includes('ui/'+f));
+ assert.match(fs.readFileSync(css,'utf8'),/--colors-accent: #ABCDEF/);
+ fs.writeFileSync(css,'custom');
+ install(repo,{log,force:true});
+ assert.deepEqual(installUI(repo,{log}),[]);
+ assert.equal(fs.readFileSync(css,'utf8'),'custom');
 });
 
 test('--godot: installGodot은 godot-tools.test.mjs에서 본다. 여기서는 plan()이 templates/godot을 기본 설치에 넣지 않는지만 확인',()=>{

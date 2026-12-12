@@ -8,7 +8,7 @@ test('normalizeUsage: CLI마다 다른 필드를 입력·출력 토큰으로 맞
  assert.deepEqual(normalizeUsage({input_tokens:10,cache_creation_input_tokens:200,cache_read_input_tokens:3000,output_tokens:40},0.0123),{input_tokens:3210,output_tokens:40,cost_usd:0.0123});
  // Codex: cached_input_tokens는 input_tokens에 이미 들어 있어 더하지 않는다.
  assert.deepEqual(normalizeUsage({input_tokens:5000,cached_input_tokens:4000,output_tokens:70}),{input_tokens:5000,output_tokens:70,cost_usd:null});
- // Vertex(Gemini): 생각 토큰은 출력으로 센다.
+ // Gemini API: 생각 토큰은 출력으로 센다.
  assert.deepEqual(normalizeUsage({promptTokenCount:100,candidatesTokenCount:20,thoughtsTokenCount:5,totalTokenCount:125}),{input_tokens:100,output_tokens:25,cost_usd:null});
 });
 

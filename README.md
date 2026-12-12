@@ -2,11 +2,11 @@
 
 [English](README.en.md) · [日本語](README.ja.md)
 
-**AI 코딩 도구로 게임을 만들 때 쓰는 스킬입니다.** 지금 쓰는 도구(Claude Code, Codex, Antigravity, Gemini CLI)의 모델이 리드가 되어 기획과 코드를 직접 맡고, 다른 AI는 잘하는 일에만 부릅니다.
+**AI 코딩 도구로 게임을 만들 때 쓰는 스킬입니다.** 자격을 갖춘 호출 모델이 총괄 디렉터를 맡습니다. 목표에 따라 Codex·Claude·Grok·Gemini 전문가를 배정하고 필요하면 통합과 품질을 담당할 부책임자를 1~2명 둡니다. 총괄이 결과를 통합하고 검증까지 책임집니다. [팀 운영과 설정](docs/lead/studio.md)을 참고하세요.
 
 | 일 | 맡는 쪽 |
 |---|---|
-| 기획, 코드, 수치, 검수 | 리드(지금 쓰는 도구의 모델) |
+| 기획, 코드, 수치, 검수 | 총괄이 지휘하는 직무별 전문가 |
 | 시나리오, 대사 | Gemini (Argon, Google 계열 리드면 직접 작성) |
 | 이미지, 효과음 | [asset-pipeline](https://github.com/prentice7725/asset-pipeline) (ComfyUI 등) |
 | 코드 리뷰 | 다른 회사 모델 (기본 Codex, Codex 리드면 Claude) |
@@ -24,7 +24,7 @@ AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
 
 필요한 것: Node.js 24 이상, Git, 리드로 쓸 도구 하나(Claude Code, Codex, Antigravity, Gemini CLI). 다른 AI는 쓸 것만 깔면 됩니다(`codex`, `claude`, `agy`, asset-pipeline).
 
-글쓰기는 `agy` 없이 Vertex AI를 직접 불러도 됩니다(`--writer vertex`). 서비스 계정 키 JSON을 `GOOGLE_APPLICATION_CREDENTIALS`로 가리키면 되고, 자세한 것은 [docs/lead/consult.md](docs/lead/consult.md)의 "Vertex AI로 직접 쓰기"에 있습니다.
+Gemini 전문가는 `agy` CLI 또는 Gemini API로 호출합니다. 스킬에 “이번 작업은 Gemini API로 진행해 줘”라고 요청하거나 `HFGS_GEMINI_BACKEND=api`로 지정합니다. 기본값은 `agy`입니다. [경로별 설정](docs/lead/consult.md#gemini-호출-경로)을 참고하세요.
 
 ```bash
 git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
@@ -38,6 +38,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 설계 문서 뼈대(`design/`), 검사 도구(`tools/hfgs/`), 보조 스킬(기본 `.claude/skills/gs-*`, `--host`에 따라 달라짐)이 생깁니다. 있는 파일은 덮어쓰지 않습니다.
 
+- [UI 컴포넌트와 Showcase](docs/lead/visual.md#ui-showcase)를 설치하려면 `--ui`. 설치 후 `ui/index.html`을 연다.
 - 웹 프로토타입(Phaser 4)도 깔려면 `--phaser`
 - Godot 4.7 본편도 깔려면 `--godot`
 
@@ -51,11 +52,23 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`, `HFGS_HOST_MODEL=<모델 ID>` | `setup.mjs <게임 저장소> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <게임 저장소> --host=gemini` |
 
-리드에 따라 리뷰어와 글 담당이 달라집니다. Codex가 리드면 Claude가 리뷰하고, Antigravity나 Gemini CLI가 리드면 글을 리드가 직접 씁니다. `HFGS_HOST_MODEL`을 지정하면 호스트별 최상위 모델(Claude Opus·Codex Sol·Gemini Neon 이상) 미만은 작업 시작을 거절합니다. 자세한 것은 [SKILL.md](SKILL.md)의 "호스트"에 있습니다. 실제 세션으로 돌려 본 것은 Claude Code 리드뿐입니다.
+리드에 따라 리뷰어와 글 담당이 달라집니다. Codex가 리드면 Claude가 리뷰하고, Antigravity나 Gemini CLI가 리드면 글을 리드가 직접 씁니다. `HFGS_HOST_MODEL`에 실제 모델을 지정해야 합니다. Claude Opus·Fable, GPT Sol·Astra, Gemini Neon·Carbon만 총괄할 수 있습니다. 자세한 것은 [SKILL.md](SKILL.md)의 "호스트"에 있습니다. 실제 세션으로 돌려 본 것은 Claude Code 리드뿐입니다.
 
 ## 쓰는 법
 
-게임 저장소에서 리드 도구(Claude Code 등)를 열고 말로 시키면 됩니다. 예:
+설치된 메인 스킬을 대화에서 호출합니다. Codex에서 다음처럼 요청할 수 있습니다.
+
+- `$hf-game-studio 인벤토리 개편을 맡아 줘. UI와 시스템 설계, 구현, QA를 나눠 맡기고 최종 결과까지 검증해 줘.`
+- `$hf-game-studio UI 쇼케이스 보여줘` — 게임 저장소 없이 기본 예시를 볼 수 있습니다.
+- `$hf-game-studio 현재 웹 목업에 게이지와 다이얼을 붙여 줘` — 리드가 필요한 라이브러리를 연결하고 조작을 확인합니다.
+- `$hf-game-studio 이 프로젝트에 UI 쇼케이스를 추가해 줘` — 현재 프로젝트에 예시 화면도 포함합니다.
+
+- `$hf-game-studio 셰이더, VFX, 모션 샘플의 진행 과정을 보여줘` — Godot으로 효과별 5개 시점을 렌더링합니다.
+- `$hf-game-studio 수치 모델 두 개를 같은 벡터로 비교하고 실패한 사례를 재현해 줘` — 케이스별 결과와 오차를 확인합니다.
+
+메인 스킬이 [UI](skills/gs-ui/SKILL.md), [셰이더](skills/gs-shader/SKILL.md), [VFX](skills/gs-vfx/SKILL.md), [모션](skills/gs-motion/SKILL.md), [시뮬레이션](skills/gs-simulation/SKILL.md) 중 요청에 맞는 절차를 읽습니다. 게임 저장소에 보조 스킬이 설치된 경우 `$gs-ui`로 호출할 수도 있습니다. 위 설치 명령은 수동으로 준비할 때 사용합니다.
+
+다른 게임 작업도 말로 요청할 수 있습니다.
 
 - "용병 데이터 첫 항목 만들어 줘"
 - "계약 게시판 화면 프로토타입 만들어 줘"

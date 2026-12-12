@@ -2,7 +2,7 @@
 
 [한국어](README.md) · [日本語](README.ja.md)
 
-**A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it does the design and the code itself and calls other AI models only for what they do best.
+**A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it assigns specialists from Codex, Claude, Grok and Gemini, appoints zero to two deputies and owns integration and verification.
 
 | Work | Done by |
 |---|---|
@@ -24,7 +24,7 @@ When you hand a game to an AI, two things often go wrong.
 
 You need Node.js 24 or later, Git and one tool to act as the lead (Claude Code, Codex, Antigravity or Gemini CLI). Install the other models only if you use them (`codex`, `claude`, `agy`, asset-pipeline).
 
-For writing, you can call Vertex AI directly without `agy` (`--writer vertex`). Point `GOOGLE_APPLICATION_CREDENTIALS` to your service account key JSON; see "Vertex AI로 직접 쓰기" in [docs/lead/consult.md](docs/lead/consult.md) (Korean).
+Select the Gemini route with `HFGS_GEMINI_BACKEND=agy` (default) or `api`. Direct API calls use `GEMINI_API_KEY` and `HFGS_GEMINI_MODEL`.
 
 ```bash
 git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
@@ -51,7 +51,7 @@ Clone the skill into that tool's skill folder and set `HFGS_HOST` so the scripts
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`, `HFGS_HOST_MODEL=<model ID>` | `setup.mjs <game repo> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <game repo> --host=gemini` |
 
-The reviewer and the writer depend on the lead. With Codex as the lead, Claude reviews. With Antigravity or Gemini CLI as the lead, the lead writes the text itself. When `HFGS_HOST_MODEL` is set, `task.mjs start` rejects models below the host's frontier tier (Claude Opus, Codex Sol, or Gemini Neon). See "호스트" in [SKILL.md](SKILL.md) (Korean). Only the Claude Code lead has been run in real sessions.
+The reviewer and the writer depend on the lead. With Codex as the lead, Claude reviews. With Antigravity or Gemini CLI as the lead, the lead writes the text itself. The director must declare its actual `HFGS_HOST_MODEL` (Claude Opus/Fable, GPT Sol/Astra or Gemini Neon/Carbon). See "호스트" in [SKILL.md](SKILL.md) (Korean). Only the Claude Code lead has been run in real sessions.
 
 ## How to use
 

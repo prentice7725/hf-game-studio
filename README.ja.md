@@ -2,7 +2,7 @@
 
 [한국어](README.md) · [English](README.en.md)
 
-**AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、企画とコードを自分で担当し、ほかの AI は得意な仕事にだけ呼びます。
+**AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、Codex・Claude・Grok・Gemini の専門家と最大2名の副責任者を編成し、統合と検証を担当します。
 
 | 仕事 | 担当 |
 |---|---|
@@ -24,7 +24,7 @@ AI にゲームを任せると、よく二つのことが崩れます。
 
 必要なもの: Node.js 24 以上、Git、リードにするツール 1 つ(Claude Code、Codex、Antigravity、Gemini CLI)。ほかの AI は使うものだけ入れれば十分です(`codex`、`claude`、`agy`、asset-pipeline)。
 
-文章執筆は `agy` を通さず Vertex AI を直接呼ぶこともできます(`--writer vertex`)。サービスアカウントキー JSON を `GOOGLE_APPLICATION_CREDENTIALS` で指定してください。詳しくは [docs/lead/consult.md](docs/lead/consult.md) の「Vertex AI로 직접 쓰기」(韓国語)にあります。
+Gemini の呼び出し方法は `HFGS_GEMINI_BACKEND=agy`（既定）または `api` で選べます。API には `GEMINI_API_KEY` と `HFGS_GEMINI_MODEL` を指定します。
 
 ```bash
 git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
@@ -51,7 +51,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`、`HFGS_HOST_MODEL=<モデル ID>` | `setup.mjs <ゲームのリポジトリ> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <ゲームのリポジトリ> --host=gemini` |
 
-リードによってレビュアーと文章の担当が変わります。Codex がリードなら Claude がレビューし、Antigravity や Gemini CLI がリードなら文章はリードが自分で書きます。`HFGS_HOST_MODEL` を指定すると、ホストごとの最上位モデル(Claude Opus・Codex Sol・Gemini Neon 以上)未満は `task.mjs start` が拒否します。詳しくは [SKILL.md](SKILL.md) の「호스트」(韓国語)にあります。実際のセッションで動かしたのは Claude Code リードだけです。
+リードによってレビュアーと文章の担当が変わります。Codex がリードなら Claude がレビューし、Antigravity や Gemini CLI がリードなら文章はリードが自分で書きます。総責任者は実際の `HFGS_HOST_MODEL` (Claude Opus・Fable、GPT Sol・Astra、Gemini Neon・Carbon) を指定する必要があります。詳しくは [SKILL.md](SKILL.md) の「호스트」(韓国語)にあります。実際のセッションで動かしたのは Claude Code リードだけです。
 
 ## 使い方
 

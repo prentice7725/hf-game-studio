@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Studio UI"
+  short_description: "게임 UI 상태를 비교하고 웹 목업에 컴포넌트를 적용합니다"
+  default_prompt: "$gs-ui UI 쇼케이스에서 컴포넌트 상태를 비교해 줘."

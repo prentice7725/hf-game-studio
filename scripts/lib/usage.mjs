@@ -8,7 +8,7 @@ const first=(o,keys)=>keys.map(k=>count(o?.[k])).find(v=>v!==null)??null;
 // CLI마다 다른 usage를 {input_tokens, output_tokens, cost_usd}로 맞춘다.
 //   Claude: input_tokens에 캐시 읽기·쓰기가 빠져 있어 cache_creation_input_tokens와 cache_read_input_tokens를 더한다.
 //   Codex: cached_input_tokens는 input_tokens에 이미 들어 있어 더하지 않는다.
-//   Vertex(Gemini): promptTokenCount, candidatesTokenCount에 생각 토큰(thoughtsTokenCount)을 더한다.
+//   Gemini API: promptTokenCount, candidatesTokenCount에 생각 토큰(thoughtsTokenCount)을 더한다.
 // 비용은 CLI가 직접 알려 준 값만 쓴다(단가표로 계산하지 않는다).
 export function normalizeUsage(usage,cost){
  const u=usage&&typeof usage==='object'?usage:null;

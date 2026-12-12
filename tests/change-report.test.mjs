@@ -16,7 +16,7 @@ function gameRepo(t,files={}){
  git('init','-q');git('config','user.email','t@example.invalid');git('config','user.name','t');
  write(dir,{'src/character.mjs':'export function createCharacter(name){\n  return {name,level:1};\n}\n','package.json':'{"dependencies":{}}\n',...files});
  git('add','.');git('commit','-q','-m','init');
- const env={...process.env,HFGS_HOME:fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-'))};
+ const env={...process.env,HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5',HFGS_HOME:fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-'))};
  t.after(()=>{fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(env.HFGS_HOME,{recursive:true,force:true});});
  return {dir,git,env};
 }

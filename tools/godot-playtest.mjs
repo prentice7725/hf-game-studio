@@ -6,6 +6,9 @@
 //   --port·--ws-port 기본은 GODOT_AI_PORT·GODOT_AI_WS_PORT, 없으면 8000·9500.
 //   --shots 스크린샷 폴더. 기본 HFGS_HOME(~/.hf-game-studio)/playtest. 저장소 안에 쓰면 에디터가 .import를 만들고 범위 밖 변경이 된다.
 // 시나리오: {"name":"accept","steps":[...]} 단계는 차례로 돈다.
+//   {"drag_from_to":{"from":"Item","to":"Slot"}}  drag·pan은 이름 또는 {x,y} 캔버스 좌표
+//   {"hover":"Item"}, {"key":"Enter"}, {"wheel":{"at":"List","direction":"down"}}
+//   {"wait_until":{"Status":"완료"}}  보이는 컨트롤의 글자가 맞을 때까지 기다린다
 //   {"click":"이야기하기"}               글자나 노드 이름이 같은, 보이고 눌리는 컨트롤을 누른다
 //   {"dialogue":["보수부터 듣는다","받는다"]}  대사가 끝날 때까지 Enter로 넘기고, 선택지가 나오면 이 목록을 차례로 고른다
 //   {"expect":{"GoldLabel":"금화 60","ResultLabel":{"match":"성공"}}}  노드 이름별 글자. 배열이면 그중 하나가 맞으면 통과
@@ -58,12 +61,71 @@ export function attach({port,wsPort,version=GODOT_AI_VERSION}){
  return {call,close:()=>child.kill()};
 }
 
+const name=v=>typeof v==='string'&&v.trim().length>0;
+const point=v=>Number.isFinite(v?.x)&&Number.isFinite(v?.y);
+const target=v=>name(v)||point(v);
+const gesture=v=>target(v?.from)&&target(v?.to)&&
+ (v.steps===undefined||(Number.isInteger(v.steps)&&v.steps>=1&&v.steps<=120));
+const inputs={
+ hover:target,key:name,drag:gesture,pan:gesture,
+ drag_from_to:v=>gesture(v)&&name(v.from)&&name(v.to),
+ wheel:v=>target(v?.at)&&['up','down'].includes(v.direction)
+};
+
+async function playInput(step,elements,transform,call,sleep){
+ const send=async(op,params)=>{
+  const reply=JSON.parse((await call('game_manage',{op,params})).text);
+  if(reply.sent===false)throw Error(reply.error??'입력 실패');
+ };
+ const mouse=params=>send('input_mouse',params);
+ const move=position=>mouse({event:'motion',position});
+ const resolve=value=>{
+  if(point(value))return transform(value);
+  const hits=elements.filter(e=>e.name===value&&judgeVisible(value,[e]).ok);
+  return hits.length===1?transform(center(hits[0])):null;
+ };
+ if(step.key){
+  await send('input_key',{key:step.key,pressed:true});
+  await send('input_key',{key:step.key,pressed:false});
+  return;
+ }
+ const drag=step.drag??step.drag_from_to??step.pan;
+ const start=resolve(drag?.from??step.hover??step.wheel?.at);
+ const end=drag?resolve(drag.to):start;
+ if(!start||!end)return '입력 대상이 없거나 중복됨: '+JSON.stringify(step);
+ await move(start);
+ if(step.hover)return;
+ const button=step.wheel?'wheel_'+step.wheel.direction:step.pan?'middle':'left';
+ let position=start;
+ await mouse({event:'button',button,position,pressed:true});
+ try{
+  if(drag){
+   const count=drag.steps??12;
+   for(let i=1;i<=count;i++){
+    position={x:start.x+(end.x-start.x)*i/count,y:start.y+(end.y-start.y)*i/count};
+    await move(position);
+    await sleep(16);
+   }
+  }
+ }finally{await mouse({event:'button',button,position,pressed:false});}
+}
+
 export function checkScenario(s){
  if(!s||typeof s!=='object'||!Array.isArray(s.steps)||!s.steps.length)throw Error('시나리오는 {"name":..., "steps":[...]} 형식');
  if(!/^[A-Za-z0-9_-]+$/.test(s.name??''))throw Error('시나리오 name은 영문·숫자·_-');
  for(const [i,st] of s.steps.entries()){
   const keys=Object.keys(st??{});
-  if(keys.length!==1||!['click','dialogue','expect','visible','shot'].includes(keys[0]))throw Error(`steps[${i}]: click, dialogue, expect, visible, shot 중 하나만`);
+  const actions=['click','dialogue','expect','visible','shot','wait_until','expect_state','expect_value',...Object.keys(inputs)];
+  if(keys.length!==1||!actions.includes(keys[0]))throw Error(`steps[${i}]: ${actions.join(', ')} 중 하나만`);
+  if(Object.hasOwn(inputs,keys[0])&&!inputs[keys[0]](st[keys[0]]))throw Error(`steps[${i}]: ${keys[0]} 형식 오류`);
+  if(keys[0]==='expect_state'||keys[0]==='expect_value'){
+   const {path,properties,tolerance=0}=st[keys[0]]??{};
+   const numeric=keys[0]==='expect_value';
+   if(!name(path)||!properties||typeof properties!=='object'||Array.isArray(properties)||!Object.keys(properties).length||
+    !Number.isFinite(tolerance)||tolerance<0||(!numeric&&tolerance!==0)||
+    !Object.entries(properties).every(([key,v])=>name(key)&&(Number.isFinite(v)||!numeric&&['string','boolean'].includes(typeof v))))
+    throw Error(`steps[${i}]: ${keys[0]} path, properties 또는 tolerance 오류`);
+  }
   if(keys[0]==='visible'){
    const names=[st.visible].flat();
    if(!names.length||!names.every(n=>typeof n==='string'&&n.trim()))throw Error(`steps[${i}]: visible은 노드 이름이나 이름 배열(비어 있지 않음)`);
@@ -72,8 +134,9 @@ export function checkScenario(s){
   if((keys[0]==='click'||keys[0]==='shot')&&!(typeof st[keys[0]]==='string'&&st[keys[0]].trim()))throw Error(`steps[${i}]: ${keys[0]}은 비어 있지 않은 글자`);
   if(keys[0]==='shot'&&!/^[A-Za-z0-9_-]+$/.test(st.shot))throw Error(`steps[${i}]: shot 이름은 영문·숫자·_-`);
   // 빈 기대값은 아무것도 확인하지 않고 통과하므로 막는다.
-  if(keys[0]==='expect'){
-   const options=Array.isArray(st.expect)?st.expect:[st.expect];
+  if(keys[0]==='expect'||keys[0]==='wait_until'){
+   const value=st[keys[0]];
+   const options=Array.isArray(value)?value:[value];
    const okOption=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length&&Object.values(o).every(v=>typeof v==='string'||(v&&typeof v.match==='string'&&Object.keys(v).length===1));
    if(!options.length||!options.every(okOption))throw Error(`steps[${i}]: expect는 {"노드 이름":"글자"|{"match":"정규식"}} 객체(비어 있지 않음)나 그런 객체의 배열`);
    for(const o of options)for(const v of Object.values(o))if(typeof v!=='string')new RegExp(v.match);
@@ -148,13 +211,36 @@ export async function runScenario(scenario,{call,log=console.log,sleep=sleepMs,s
  };
  const problems=[];
  await call('project_manage',{op:'stop'}).catch(()=>{});
+ try{
  await call('project_run',{mode:'main',autosave:false});
  // project_run은 게임 쪽 도우미가 몇 초 안에 안 붙으면 not_live를 돌려준다. 실패가 아니라 기다리면 붙으므로 UI가 보일 때까지 다시 묻는다.
  let els=[];
  for(let i=0;i<40&&!els.some(e=>!outside(e));i++){await sleep(wait);try{els=await ui();}catch{}}
  if(!els.length)return {ok:false,problems:['게임 UI를 읽지 못함(게임이 뜨지 않았거나 godot-ai 게임 도우미가 붙지 않음)']};
  for(const step of scenario.steps){
-  if(step.click!==undefined){
+  if(Object.hasOwn(inputs,Object.keys(step)[0])){
+   const problem=await playInput(step,await ui(),await toWindow(),call,sleep);
+   if(problem){problems.push(problem);break;}
+   log('입력: '+JSON.stringify(step));
+  }else if(step.expect_state||step.expect_value){
+   const {path,properties,tolerance=0}=step.expect_state??step.expect_value;
+   const info=JSON.parse((await call('game_manage',{op:'get_node_info',params:{path,include_properties:true}})).text);
+   if(!info.found||!info.properties){problems.push('노드 또는 속성 없음: '+path);break;}
+   for(const [key,want] of Object.entries(properties)){
+    const actual=info.properties[key];
+    const ok=step.expect_value?Number.isFinite(actual)&&Math.abs(actual-want)<=tolerance:actual===want;
+    if(!ok)problems.push(`${path}.${key}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(actual)}`);
+   }
+   if(problems.length)break;
+  }else if(step.wait_until){
+   let result;
+   for(let i=0;i<maxSteps;i++){
+    result=judgeExpect(step.wait_until,(await ui()).filter(e=>e.visible!==false));
+    if(result.ok)break;
+    await sleep(wait);
+   }
+   if(!result?.ok){problems.push('wait_until 시간 초과: '+JSON.stringify(result?.seen));break;}
+  }else if(step.click!==undefined){
    els=await ui();
    const target=els.find(e=>e.visible!==false&&!e.disabled&&(e.text===step.click||e.name===step.click));
    if(!target){problems.push(`누를 컨트롤 없음: ${step.click}`);break;}
@@ -214,8 +300,8 @@ export async function runScenario(scenario,{call,log=console.log,sleep=sleepMs,s
   const bad=(logs.lines??[]).filter(l=>l.level&&l.level!=='info').map(l=>`${l.level}: ${String(l.text).slice(0,160)}`);
   if(bad.length)log(`게임 로그 경고·오류 ${bad.length}개:\n  ${bad.slice(0,8).join('\n  ')}`);
  }catch{}
- await call('project_manage',{op:'stop'}).catch(()=>{});
  return {ok:!problems.length,problems};
+ }finally{await call('project_manage',{op:'stop'}).catch(()=>{});}
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){

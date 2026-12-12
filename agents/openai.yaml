@@ -1,0 +1,4 @@
+interface:
+  display_name: "HF Game Studio"
+  short_description: "총괄 디렉터가 게임 개발 전문가를 구성하고 결과를 통합합니다"
+  default_prompt: "$hf-game-studio 이 게임의 목표를 검토하고 적합한 전문가 팀을 구성해 작업을 진행해 줘."

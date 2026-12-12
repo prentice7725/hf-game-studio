@@ -14,7 +14,6 @@
 | Gemini CLI | `gemini` | Google | `.gemini/skills` | Codex | 리드가 직접 |
 
 - **작성자 기록.** `task.mjs start`가 호스트를 작업 기록에 남기고, 리뷰는 그 값을 작성자로 쓴다. 검증과 리뷰를 다른 셸에서 돌려도 시작한 호스트를 따른다.
-- **Antigravity는 리드 모델을 적는다.** agy는 Gemini도 Claude도 돌리므로 `HFGS_HOST_MODEL=<모델 ID>`를 함께 둔다. 없으면 리뷰가 작성자 계열을 정하지 못해 멈춘다. 다른 호스트에서도 이 값을 두면 호스트 이름보다 먼저 본다.
-- **리드 모델 하한.** `HFGS_HOST_MODEL`이 지정돼 있으면 `task.mjs start`가 호스트별 최상위 모델(Claude Opus 이상·Codex Sol 이상·Gemini Neon 이상) 미만은 `LEAD_MODEL_BELOW_MINIMUM`으로 거절한다.
-- **구글 개인 요금제에서 agy를 전문가로 부르지 않는다.** 구글 측 답변에 따르면 다른 에이전트가 개인 로그인으로 `agy`를 구동하는 것은 약관 6조 위반이다. Claude·Codex 리드에서 Gemini의 글이 필요하면 `--writer vertex`(서비스 계정 키)를 쓴다. 리뷰어 기본값이 agy를 마지막에 고르는 것도 이 때문이다.
+- **총괄 자격.** 모든 호스트가 실제 `HFGS_HOST_MODEL`을 지정한다. Claude Fable·Opus, GPT Astra·Sol, Gemini Neon·Carbon을 허용한다. Antigravity는 여러 계열을 지원한다. 모델을 확인할 수 없거나 등급이 낮으면 작업을 시작하지 않는다. [팀 운영](studio.md)을 따른다.
+- Gemini 전문가는 [agy CLI 또는 Gemini API](consult.md#gemini-호출-경로)로 호출한다. 개인 구독으로 agy 자동 호출을 하지 않는다. API는 GEMINI_API_KEY를 사용한다.
 - **실측 범위.** 마일스톤 실측은 모두 Claude Code 리드에서 했다. Codex·Antigravity·Gemini CLI 리드는 스크립트와 기본값만 맞춰 두었고 실제 세션으로 돌려 보지는 않았다. 스킬 폴더 위치는 CraftHelm이 쓰는 경로를 따랐다.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Studio VFX"
+  short_description: "Godot 2D 입자 효과의 수명과 반복 재생을 검증한다"
+  default_prompt: "$gs-vfx 방사형 입자 효과가 사라지는 과정을 보여줘."

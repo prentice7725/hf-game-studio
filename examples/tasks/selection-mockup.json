@@ -1,0 +1,12 @@
+{
+  "task_id": "M0-selection-mockup",
+  "kind": "ui-mockup",
+  "objective": "항목 하나를 선택하면 결과 패널에 이름을 표시하는 독립 웹 목업을 만든다.",
+  "scope": {"paths": ["prototype/mockup.html"]},
+  "screenshot": [
+    {"file":"prototype/mockup.html","width":1280,"height":720,"name":"initial","selector":"#result","expect_text":"선택 대기","layout":"[data-panel]"},
+    {"file":"prototype/mockup.html","width":1440,"height":850,"name":"selected","click":"#first","selector":"#result","expect_text":"첫 항목 선택됨","layout":"[data-panel]"}
+  ],
+  "success_criteria": ["AC1: 두 화면에서 패널이 겹치지 않고 초기 안내와 클릭 후 결과가 각각 보인다."],
+  "acceptance_map": {"AC1":["@auto"]}
+}

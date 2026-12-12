@@ -44,7 +44,7 @@ test('계열: 호스트 이름으로 알고, 리드 모델을 적었으면 그�
  assert.equal(hostFamily('agy',{}),'google');
  assert.equal(hostFamily('gemini',{}),'google');
  assert.equal(hostFamily('agy',{HFGS_HOST_MODEL:'claude-opus-5-5'}),'anthropic','agy는 Claude 모델도 돌린다');
- assert.equal(familyOf('vertex'),'google');
+ assert.equal(familyOf('gemini-api'),'google');
 });
 
 test('리뷰어 기본값은 작성자와 다른 계열이고, agy는 마지막에 고른다',()=>{
@@ -112,7 +112,7 @@ test('글 작업: Claude·Codex 리드는 작가 brief를 받고, Google 계열 
 });
 
 test('작업 기록에 호스트가 남고, 검증은 다른 셸에서 돌려도 시작한 호스트의 계획을 쓴다',()=>{
- const dir=gameRepo(),env={HFGS_HOME:tmp()};
+ const dir=gameRepo(),env={HFGS_HOME:tmp(),HFGS_HOST_MODEL:'gpt-6.1-sol'};
  const task={task_id:'H1',kind:'code',objective:'a.txt를 고친다',scope:{paths:['a.txt']},success_criteria:['AC1: a.txt가 two다'],context_docs:[],
   acceptance_commands:[`node -e "process.exit(require('fs').readFileSync('a.txt','utf8').trim()==='two'?0:1)"`]};
  const {state}=start(task,{repo:dir,env,host:'codex'});
@@ -174,14 +174,14 @@ test('설치: 리드 스킬은 호스트의 스킬 폴더에 깔고, 나머지 �
  assert.equal(fs.existsSync(path.join(dir,'.claude')),false);
 });
 
-test('리드 모델 하한: Opus·Sol·Neon 이상만 통과하고 하한 미만은 start에서 차단',()=>{
- for(const ok of ['claude-opus-5-5','claude-fable-5-2','gpt-6.1-sol','gpt-6.1-astra','gemini-4-neon-xhigh','Orchestrator (Neon)','future-model-9']){
+test('총괄은 허용된 모델만 맡고 Luna와 미확인 모델은 거절한다',()=>{
+ for(const ok of ['claude-opus-5-5','claude-fable-5-2','gpt-6.1-sol','gpt-6.1-astra','gemini-4-neon-xhigh','Orchestrator (Neon)','Gemini Carbon','gemini-4-carbon','Orchestrator (Carbon)']){
   assert.equal(leadEligibility(ok).eligible,true,ok);
   assert.doesNotThrow(()=>assertLeadModel(ok));
  }
- for(const bad of ['claude-sonnet-5-5','claude-haiku-5-5','gpt-6.1-terra','gpt-6-luna','gemini-4-argon-high','Orchestrator (Argon)','gemini-4-hydrogen','gemini-3.8-flash','gpt-oss-120b']){
-  assert.equal(leadEligibility(bad).eligible,false,bad);
-  assert.throws(()=>assertLeadModel(bad),/LEAD_MODEL_BELOW_MINIMUM/);
+ for(const model of [undefined,'','auto','future-model-9','gpt-6.1-sol-luna','claude-sonnet-5-5','claude-haiku-5-5','gpt-6.1-terra','gpt-6-luna','gemini-4-argon-high','Orchestrator (Argon)','gemini-4-hydrogen','gemini-3.8-flash','gpt-oss-120b']){
+  assert.equal(leadEligibility(model).eligible,false,model);
+  assert.throws(()=>assertLeadModel(model),/LEAD_MODEL_BELOW_MINIMUM/);
  }
  const dir=gameRepo(),env={HFGS_HOME:tmp(),HFGS_HOST_MODEL:'gemini-4-argon-high'};
  const task={task_id:'M1',kind:'code',objective:'a.txt를 고친다',scope:{paths:['a.txt']},success_criteria:['AC1: a.txt가 two다'],context_docs:[],

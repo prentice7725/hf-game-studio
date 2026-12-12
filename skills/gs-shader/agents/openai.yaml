@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Studio Shader"
+  short_description: "Godot 2D 셰이더를 미리 보고 게임 재질에 적용한다"
+  default_prompt: "$gs-shader Godot UI에 빛이 지나가는 효과를 미리 보여줘."

@@ -119,6 +119,41 @@
         "Save only the files listed in the asset manifest, at exactly those paths."
       ]
     },
+    "art-vector": {
+      "owner": "lead",
+      "role": "technical-artist",
+      "verify": "assets",
+      "require": ["assets_manifest"],
+      "rules": ["Create standalone static SVGs with explicit dimensions and viewBox. Check them at display size."]
+    },
+    "art-procedural": {
+      "owner": "lead",
+      "role": "technical-artist",
+      "verify": "assets",
+      "require": ["assets_manifest"],
+      "rules": ["Generate reproducible SVG geometry. Keep the recipe in the approved manifest and verify the output against it."]
+    },
+    "art-direction": {
+      "owner": "lead",
+      "role": "art-director",
+      "rules": ["Track visual decisions and rejected alternatives in the art bible. Validate tokens before handoff."]
+    },
+    "ui-component": {
+      "owner": "lead",
+      "role": "ui-designer",
+      "verify": "screenshot",
+      "static": ["typecheck", "structure"],
+      "visual_check": "screenshot",
+      "rules": ["Keep web controls independent of game rules. Use design tokens, accessible names and keyboard controls. Show the changed state in the showcase."]
+    },
+    "ui-mockup": {
+      "owner": "lead",
+      "role": "ui-designer",
+      "verify": "screenshot",
+      "static": ["typecheck", "structure"],
+      "visual_check": "screenshot",
+      "rules": ["Use fixture data and approved tokens. Capture the visible result of a real interaction."]
+    },
     "web-prototype": {
       "$comment": "버리는 웹 프로토타입(Phaser 4). 재미 확인용. 코드는 버리고 데이터·대사·설계 수정만 남긴다.",
       "owner": "lead",
@@ -141,6 +176,30 @@
         "Rules live in static functions under scripts/rules/ with gdUnit4 tests; scenes only draw and forward input.",
         "Read numbers, text and dialogue from data/ and dialogue/; never hard-code them. When the web prototype implements the same rule, keep formulas identical to the web prototype's rules; a rule the prototype does not have follows the GDD alone."
       ]
+    },
+    "shader": {
+      "owner": "lead",
+      "role": "technical-artist",
+      "verify": "godot",
+      "static": ["structure"],
+      "visual_check": "godot",
+      "rules": ["Expose material parameters. Check the shader on the target renderer and avoid shared uniform changes across instances."]
+    },
+    "vfx": {
+      "owner": "lead",
+      "role": "technical-artist",
+      "verify": "godot",
+      "static": ["structure"],
+      "visual_check": "godot",
+      "rules": ["Bound particle counts and lifetimes. Verify cleanup and repeated triggers."]
+    },
+    "motion": {
+      "owner": "lead",
+      "role": "motion-designer",
+      "verify": "godot",
+      "static": ["structure"],
+      "visual_check": "godot",
+      "rules": ["Check interruption, final state and reduced motion. Keep gameplay timing independent."]
     },
     "godot-scene": {
       "$comment": "Godot 장면·UI 작업. 문법·테스트·부팅 검사는 같고, 화면은 godot-check.mjs shot의 프레임을 사람이 본다.",
