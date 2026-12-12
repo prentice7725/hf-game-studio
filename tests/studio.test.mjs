@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {plan,start} from '../scripts/task.mjs';
-import {dispatch,main} from '../scripts/studio.mjs';
+import {plan,start,verify} from '../scripts/task.mjs';
+import {dispatch,main,doctor,smoke} from '../scripts/studio.mjs';
+import {resolveReport} from '../scripts/lib/studio-report.mjs';
 
 const env={HFGS_HOST:'codex',HFGS_HOST_MODEL:'gpt-6.1-astra',HFGS_GEMINI_BACKEND:'api',HFGS_GEMINI_MODEL:'gemini-test'};
 const task={task_id:'staff',kind:'code',objective:'Implement capacity',scope:{paths:['bag.js']},success_criteria:['AC1: limit'],context_docs:[]};
@@ -101,11 +102,65 @@ test('실제 워커와 모의 CLI로 start → 배정 → 보고서 저장을 �
  process.env.HFGS_CLAUDE_BIN=bin;
  t.after(()=>{if(prev===undefined)delete process.env.HFGS_CLAUDE_BIN;else process.env.HFGS_CLAUDE_BIN=prev;});
  const e={...env,HFGS_HOME:home};
- start({...task,team:{pool:['claude'],deputies:1},acceptance_commands:[['node','-e','process.exit(1)']]},{repo,env:e,host:'codex'});
+ const input={...task,team:{pool:['claude'],deputies:1},acceptance_commands:[['node','-e','process.exit(1)']]};
+ start(input,{repo,env:e,host:'codex'});
  assert.equal((await main(['plan','staff'],e)).model,env.HFGS_HOST_MODEL);
  const {file}=await main(['run','staff'],e);
  const report=JSON.parse(fs.readFileSync(file,'utf8'));
  assert.equal(report.status,'integration_required',JSON.stringify(report));
  assert.equal(report.specialists[0].result.deliverable,'gameplay-programmer');
  assert.equal(report.deputies[0].result.deliverable,'integration-deputy');
+ const check=()=>verify(input,{repo,env:e,checks:()=>[]});
+ assert.throws(check,/STUDIO_UNRESOLVED/);
+ await assert.rejects(main(['run','staff'],e),/이미 실행/);
+ await assert.rejects(main(['resolve','staff','S1=accept:반영'],e),/모든 제출/);
+ await main(['resolve','staff','S1=accept:상한 반영','D1=revise:오류 조건 추가'],e);
+ assert.equal((await main(['status','staff'],e)).status,'resolved');
+ assert.throws(()=>verify(input,{repo,env:{...e,HFGS_HOST_MODEL:'gpt-6.1-sol'}}),/DIRECTOR_CHANGED/);
+ assert.doesNotThrow(check);
+ fs.appendFileSync(file,' ');
+ assert.throws(check,/STUDIO_REPORT_CHANGED/);
+});
+
+test('진단은 인증을 단정하지 않고 실호출 점검은 지정한 경로와 빈 저장소만 사용한다',async()=>{
+ const rows=doctor(undefined,env,id=>{if(id==='grok')throw Error('offline');return {};});
+ assert.equal(rows.find(r=>r.provider==='grok').ready,false);
+ assert.ok(rows.every(r=>r.authentication==='unverified'));
+ let temp;
+ const invoke=async(id,{repo,prompt})=>{
+  temp=repo;
+  assert.equal(id,'gemini-api');
+  assert.deepEqual(fs.readdirSync(repo),['.git']);
+  assert.ok(!prompt.includes(task.objective));
+  return {result:{...result,deliverable:'OK'},usage:{promptTokenCount:10}};
+ };
+ assert.equal((await smoke('gemini-api',env,{...mock,invoke})).usage.input_tokens,10);
+ assert.equal(fs.existsSync(temp),false);
+ await assert.rejects(smoke('grok',{...env,HFGS_HOST_MODEL:'luna'}),/LEAD_/);
+});
+
+test('재배정은 지정한 실패 역할과 영향받는 부책임자만 다시 호출하며 사용량을 누적한다',async()=>{
+ const s=state({specialists:[{role:'writer',provider:'claude'},{role:'gameplay-programmer'}],deputies:1});
+ const calls=[];
+ const invoke=async(id,{prompt})=>{
+  calls.push(JSON.parse(prompt).role);
+  return id==='codex'?{result:{},cost_usd:0.25}:{result,usage:{input_tokens:8}};
+ };
+ const previous=await dispatch(s,{...mock,invoke});
+ assert.deepEqual(previous.pending,['S2']);
+ assert.throws(()=>resolveReport(previous,['S1=accept:a','S2=accept:b','D1=accept:c']));
+ assert.ok(resolveReport(previous,['S1=accept:a','S2=handled:b','D1=reject:c']));
+ const retry=['S2=grok'];
+ const opts={...mock,previous,invoke,retry};
+ calls.length=0;
+ await assert.rejects(dispatch(s,{...opts,retry:['S1=grok']}),/재배정/);
+ await assert.rejects(dispatch(s,{...opts,revision:()=>2}),/STUDIO_CHANGED/);
+ await assert.rejects(dispatch(s,{...opts,env:{...env,HFGS_GEMINI_BACKEND:'agy'}}),/STUDIO_CHANGED/);
+ const r=await dispatch(s,opts);
+ assert.deepEqual(calls,['gameplay-programmer','integration-deputy']);
+ assert.equal(r.usage.calls,5);
+ assert.equal(r.usage.cost_usd,0.25);
+ assert.equal(r.usage.missing.cost_usd,4);
+ assert.equal(r.usage.input_tokens,32);
+ assert.deepEqual(r.pending,[]);
 });

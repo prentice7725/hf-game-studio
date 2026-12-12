@@ -18,3 +18,7 @@ description: HF Game Studio의 웹 UI 컴포넌트를 미리 보거나 상태를
 - 웹에서 필요한 파일이 없으면 메인 스킬의 작업 범위에 추가한다. 라이브러리는 ui/components.js, ui/components.css, ui/tokens.css 세 파일이다. 쇼케이스 설치를 명시한 경우에만 ui/index.html, ui/showcase.js, ui/showcase.css도 포함한다.
 - 준비 또는 구현 단계에서 `node "$HFGS/scripts/ui.mjs" library "$REPO"`를 실행한다. 예시 화면까지 설치할 때는 library 대신 showcase를 사용한다. 기존 파일은 유지되므로 이름이 충돌하면 먼저 호환성을 검토한다. 기본 토큰은 미승인 샘플이다.
 - 메인 스킬 docs/lead/visual.md의 UI Showcase 절을 읽고 HFUI.create로 요청한 컴포넌트를 실제 화면에 연결한다. ui-component 또는 ui-mockup 작업으로 클릭 전후와 키보드 조작을 검증한다. 추가한 파일과 확인한 동작을 보고한다.
+
+## 수량과 선택
+
+HFUI.create의 quantity는 정수 min, max, value를 받아 경계에서 버튼을 비활성화한다. choice와 inventory는 items 문자열 배열과 selected 인덱스(기본 −1)를 받는다. 좌우 방향키로 이동하고 Enter 또는 Space로 선택한다. hf-change 이벤트의 detail은 수량 또는 선택한 0부터 시작하는 인덱스다. 게임 데이터 갱신은 호출부가 담당한다.

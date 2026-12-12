@@ -38,3 +38,5 @@ article:has([data-state=error]) h3 span{color:var(--colors-danger)}
 }
 @media(max-width:940px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.grid{grid-template-columns:minmax(0,1fr)}.crumb{display:none}.title{margin-top:20px}h1{font-size:24px}#swatches span{width:15px;height:15px}#states button{padding:0 10px}.toolbar{gap:8px}header button{padding:0 6px}}
+
+@media(min-width:1240px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.stage{padding-inline:12px}}

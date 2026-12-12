@@ -19,7 +19,7 @@ node tools/hfgs/design-tokens.mjs design/visual/tokens.json ui/generated
 
 [Showcase](../../templates/ui/index.html)는 웹 목업용이다. 대화에서는 `$hf-game-studio UI 쇼케이스 보여줘`처럼 요청한다. 리드는 [gs-ui](../../skills/gs-ui/SKILL.md)의 미리보기, 라이브러리 적용, 예시 설치 절차를 구분한다. 다운로드한 템플릿은 index.html을 직접 열면 된다. 게임 저장소에는 스튜디오 루트에서 `node scripts/setup.mjs <게임 저장소> --ui`로 설치한다. 처음 설치할 때 게임의 design/visual/tokens.json에서 ui/tokens.css를 생성한다. 재설치와 --force 모두 기존 ui 파일을 유지한다. 토큰을 수정했다면 게임 루트에서 `node tools/hfgs/design-tokens.mjs design/visual/tokens.json ui`를 실행한다. ui/tokens.css와 ui/studio.tres가 갱신된다. Godot 본편에서는 Theme을 사용하며 웹 컴포넌트를 그대로 가져올 수 없다.
 
-상태 버튼은 모든 예시의 미리보기를 바꾼다. **상태 비교**는 9종 × 7개 상태를 한 페이지에 펼친다. 다이얼은 가로로 끌거나 방향키로 조절한다. 소켓과 연결선은 누르면 전환되고 패널 제목은 내용을 접는다. 도움말은 포커스나 호버로 열고 Esc로 닫는다. **초기화**는 샘플 값을 복원한다.
+상태 버튼은 모든 예시의 미리보기를 바꾼다. **상태 비교**는 12종 × 7개 상태를 한 페이지에 펼친다. 다이얼은 가로로 끌거나 방향키로 조절한다. 소켓과 연결선은 누르면 전환되고 패널 제목은 내용을 접는다. 도움말은 포커스나 호버로 열고 Esc로 닫는다. **초기화**는 샘플 값을 복원한다.
 
 게임 루트의 HTML에서 필요한 구성 요소만 만든다. 텍스트는 일반 문자열로 전달한다.
 

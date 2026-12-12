@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HF Game Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#edf4ed;background:#101e26;font:16px/1.55 system-ui,sans-serif}
+main{width:min(92%,760px);margin:5vh auto 32px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #4f6369;padding-bottom:14px}
+header strong{font:700 13px monospace;letter-spacing:.18em;color:#91e3c9}
+button,input{font:inherit;border-radius:9px;color:inherit;border:1px solid #587078;background:transparent;padding:9px 14px}
+button{cursor:pointer;min-height:44px}button:hover:not(:disabled),button:focus-visible{border-color:#95f0ce;background:#244a48}
+button:disabled{opacity:.48;cursor:not-allowed}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.04em;margin:24px 0 4px}
+p,small,label,li{color:#bfd1d3;margin:0}small{display:block}
+section{background:#1a303b;border:1px solid #34505c;border-radius:18px;padding:24px;margin:24px 0}
+#stats{display:flex;gap:32px;margin-top:22px;flex-wrap:wrap}
+#stats strong{font-size:24px}
+progress{width:100%;height:10px;accent-color:#86e6c5}
+h2{font-size:21px;color:#ffe1a5;margin:18px 0 12px}
+#actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px}
+#actions button{padding:18px 12px;text-align:left;font-weight:bold;background:#102832}
+#actions button:hover:not(:disabled){background:#23504c}
+#actions small{margin-top:8px;font-size:14px;font-weight:400}
+input{width:118px}ol{padding-left:24px;font-size:14px}
+</style>
+<main>
+ <header><strong id="genre"></strong><span id="round"></span></header>
+ <h1></h1><p id="intro"></p>
+ <section aria-live="polite">
+  <div class="row"><strong id="score"></strong><span id="goal"></span></div>
+  <progress aria-label="목표 달성도"></progress><div id="stats"></div>
+  <h2 id="event"></h2><div id="actions"></div>
+ </section>
+ <footer><label>시드 <input id="seed" type="number" min="0" max="4294967295" value="1" required></label>
+ <button id="restart">이 시드로 다시 시작</button></footer>
+ <ol id="history" reversed></ol>
+</main>
+<script src="rules.js"></script><script src="engine.js"></script><script src="play.js"></script>
+</html>

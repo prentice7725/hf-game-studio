@@ -1,0 +1,4 @@
+interface:
+  display_name: "핵심 루프 플레이테스트"
+  short_description: "게임 빌드의 첫 플레이, 선택과 결과, 실패 후 복귀를 재현하고 재미 가설을 검토한다."
+  default_prompt: "$gs-playtest 첫 플레이에서 선택이 결과를 바꾸는지 시험해 줘."

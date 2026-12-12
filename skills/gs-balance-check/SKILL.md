@@ -39,3 +39,7 @@ Claude-Code-Game-Studios의 `balance-check` 스킬을 hf-game-studio용으로 �
 |---|---|---|---|
 
 문제가 있으면 작업 파일에 넣을 수 있게 "AC1: ..." 형식의 수용 기준 초안을 함께 적는다.
+
+## 전략별 분포
+
+실행 가능한 모델과 실험 설정이 있으면 메인 스킬의 docs/lead/genres.md에 따라 balance-sweep.mjs로 동일 시드에서 전략별 분포를 비교한다. 데이터만 있을 때 추정한 결과와 측정값을 구분한다.

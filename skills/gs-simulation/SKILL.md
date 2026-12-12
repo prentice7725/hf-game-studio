@@ -8,3 +8,7 @@ description: 게임 수치 모델의 재현성과 구현 간 오차를 검사한
 2. 게임 저장소의 tools/hfgs/simulation-runner.mjs 또는 메인 스킬의 tools/simulation-runner.mjs를 RUNNER로 사용한다. 게임 루트에서 `node "$RUNNER" --summary VECTORS MODEL [OTHER ...]`를 직접 실행한다. JSON 결과 파일은 값 비교용이다. 실행할 모듈은 사용자가 지정한 프로젝트에서 가져온다.
 3. 실패 시 `node "$RUNNER" --case ID VECTORS MODEL [OTHER ...]`로 같은 시드와 입력을 다시 검사한다. 재현되지 않으면 순서 의존성 또는 비결정성을 확인한다. 사용자에게 모델별 케이스 수, 실패 수, ID, 시드, 기대값과 실제값 또는 모델 간 차이를 보고한다. 요약에는 첫 10개 오류만 나온다.
 4. 검증 요청만으로 벡터, 허용 오차, 모델을 수정하지 않는다. 개선 요청 시 메인 스킬의 작업 절차에 simulation 필드를 넣고 전체 벡터를 다시 실행한다. 수치 계약은 docs/lead/visual.md의 공통 수치 검증 절을 따른다.
+
+## 전략 비교
+
+여러 시드의 전략·파라미터 비교에는 메인 스킬의 docs/lead/genres.md 절차와 tools/balance-sweep.mjs를 사용한다. 평균 목표 이탈과 시드별 차이를 구분하고 max_abs_seed를 --seed로 재현한다. 고정 기대값 회귀는 기존 simulation-runner를 유지한다.

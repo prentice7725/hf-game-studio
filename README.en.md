@@ -1,5 +1,7 @@
 # hf-game-studio
 
+[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.2.0`.
+
 [한국어](README.md) · [日本語](README.ja.md)
 
 **A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it assigns specialists from Codex, Claude, Grok and Gemini, appoints zero to two deputies and owns integration and verification.
@@ -76,6 +78,11 @@ When several tasks do not depend on each other, ask the lead to "run them as a w
 | Skill | What it does |
 |---|---|
 | `/gs-inspect` | Compares the design documents with the code and lists gaps and the next questions to test |
+| `/gs-visual-review` | Scene readability and visual hierarchy |
+| `/gs-ui-review` | Input flow and recovery |
+| `/gs-playtest` | Player choices and retry behavior |
+| `/gs-consistency` | Trace rules from design to runtime |
+| `/gs-asset-audit` | Asset specs, references and provenance |
 | `/gs-research` | Looks up, with sources, how similar games solved the problem |
 | `/gs-experiment` | Turns one question into an experiment card: hypothesis, what would prove it wrong, and measures, all written before building |
 

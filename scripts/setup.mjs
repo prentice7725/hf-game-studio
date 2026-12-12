@@ -25,6 +25,7 @@ export function plan(root=STUDIO_ROOT,{host='claude'}={}){
  const files=[];
  const dir=(src,dst,update)=>{
   for(const e of fs.readdirSync(path.join(root,src),{withFileTypes:true})){
+   if(src==='skills'&&e.name==='hf-game-studio')continue; // Plugin entry point stays with the runtime.
    if(e.isDirectory())dir(`${src}/${e.name}`,`${dst}/${e.name}`,update);
    else files.push([`${src}/${e.name}`,`${dst}/${e.name}`,update]);
   }

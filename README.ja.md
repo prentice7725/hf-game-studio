@@ -1,5 +1,7 @@
 # hf-game-studio
 
+[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.2.0` でビルドできます。
+
 [한국어](README.md) · [English](README.en.md)
 
 **AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、Codex・Claude・Grok・Gemini の専門家と最大2名の副責任者を編成し、統合と検証を担当します。
@@ -76,6 +78,11 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 | スキル | すること |
 |---|---|
 | `/gs-inspect` | 設計ドキュメントとコードを突き合わせ、食い違いと次に確かめる問いを出す |
+| `/gs-visual-review` | 画面の視線誘導と視認性 |
+| `/gs-ui-review` | 操作導線とエラー復帰 |
+| `/gs-playtest` | 選択と再挑戦の再現 |
+| `/gs-consistency` | 仕様・データ・実装・実行結果の照合 |
+| `/gs-asset-audit` | 素材の規格・参照先・出所の監査 |
 | `/gs-research` | 似たゲームがその問題をどう解いたかを出典付きで調べる |
 | `/gs-experiment` | 一つの問いを実験カードにする: 仮説、間違いとみなす条件、測定を作る前に書く |
 

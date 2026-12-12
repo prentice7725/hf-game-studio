@@ -2,6 +2,7 @@
 (() => {
  const states={default:'기본',hover:'호버',selected:'선택',disabled:'비활성',error:'오류',success:'성공',running:'실행 중'};
  const icons={
+  quantity:'M4 12h16M12 4v16',choice:'M4 12l5 5L20 6',inventory:'M3 7h18v14H3zM7 7V3h10v4M9 12h6',
   button:'M6 4l13 8-13 8z',panel:'M3 4h18v16H3zM3 9h18M9 9v11',
   tooltip:'M3 4h18v13h-8l-5 4v-4H3zM8 10h8',
   result:'M4 12l5 5L20 6',gauge:'M4 18v-5m5 5V9m5 9V6m5 12V3',
@@ -23,7 +24,50 @@
   const put=(selector,text)=>{root.querySelector(selector).textContent=text;};
   const emit=(name,detail)=>root.dispatchEvent(new CustomEvent('hf-'+name,{detail,bubbles:true}));
   const id='hf-tip-'+(++serial);
-  if(kind==='dial'){
+  if(kind==='quantity'){
+   const {min=0,max=99}=options;
+   if(![min,max,value].every(Number.isSafeInteger)||min>max)throw Error('Invalid quantity');
+   root.innerHTML='<span></span><div><button type="button">−</button><output></output><button type="button">+</button></div>';
+   put('span',label);
+   const [down,up]=root.querySelectorAll('button');
+   down.setAttribute('aria-label',label+' 감소');
+   up.setAttribute('aria-label',label+' 증가');
+   let current;
+   function update(n){
+    current=Math.min(max,Math.max(min,n));
+    put('output',current);
+    down.disabled=current===min;
+    up.disabled=current===max;
+   }
+   update(options.value??min);
+   for(const button of [down,up])button.onclick=()=>{
+    update(current+(button===down?-1:1));
+    emit('change',current);
+   };
+  }else if(kind==='choice'||kind==='inventory'){
+   const {items,selected=-1}=options;
+   if(!Array.isArray(items)||!items.length||items.some(s=>typeof s!=='string'||!s.trim())||
+     !Number.isInteger(selected)||selected< -1||selected>=items.length)throw Error('Invalid item selection');
+   root.setAttribute('role','group');
+   root.setAttribute('aria-label',label);
+   const buttons=items.map((text,i)=>{
+    const b=document.createElement('button');
+    b.type='button';
+    if(kind==='inventory')b.innerHTML=icon(kind);
+    b.append(text);
+    b.setAttribute('aria-pressed',String(i===selected));
+    b.onclick=()=>{
+     buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
+     emit('change',i);
+    };
+    b.onkeydown=e=>{
+     const delta={ArrowLeft:-1,ArrowRight:1}[e.key];
+     if(delta){e.preventDefault();buttons[(i+delta+items.length)%items.length].focus();}
+    };
+    root.append(b);
+    return b;
+   });
+  }else if(kind==='dial'){
    root.innerHTML=`<div class="hf-wheel">
     <svg viewBox="0 0 120 120" aria-hidden="true">
      <g transform="rotate(135 60 60)"><circle cx="60" cy="60" r="54" pathLength="100" stroke-dasharray=".55 1.45" stroke-width="6"/>
