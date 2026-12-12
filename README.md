@@ -13,6 +13,12 @@
 
 다른 AI는 파일을 고치지 못하고 결과만 돌려줍니다. 그림과 소리는 사람이 보고 들어야 채택됩니다.
 
+## 문샷 기획
+
+`$gs-moonshot 가방이 가득 찼을 때 버릴 물건을 고르는 재미를 세 가지 방식으로 바꿔 줘`처럼 요청합니다. 기존 선택을 깊게 만드는 **10X**, 핵심 규칙을 뒤집는 **Moonshot**, 제작 제약 하나를 풀어 보는 **Impossible**을 비교합니다.
+
+[팀 배정](docs/lead/studio.md#문샷-기획과-반론)에서는 `moonshot-director`가 먼저 제안하고 `devils-advocate`가 각 안의 반례와 판단을 바꿀 증거를 제시합니다. 반론만 실패하면 기존 제안을 재사용합니다. 단독 검토에서는 한 모델이 두 관점을 비교합니다. 실험까지 요청하면 총괄이 검증할 가설을 고르고 `gs-experiment`로 연결합니다.
+
 ## 왜 쓰나
 
 AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
@@ -38,7 +44,7 @@ claude plugin marketplace add .
 claude plugin install hf-game-studio@hf-studio
 ```
 
-새 세션에서 총괄 스킬과 보조 스킬 17개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
+새 세션에서 총괄 스킬과 보조 스킬 18개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
 
 **독립 스킬**
 
@@ -113,11 +119,31 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 서로 기다릴 것이 없는 작업이 여럿이면 "웨이브로 돌려 줘"라고 하면 됩니다. 리드가 작업을 웨이브로 나누고, 작업마다 따로 둔 작업 폴더(git 워크트리)에서 리드와 같은 모델의 워커가 동시에 만든 뒤, 검사와 리뷰가 끝난 것만 본 저장소로 들입니다. 그림·소리처럼 사람이 골라야 하는 일은 차례로 합니다. 토큰이 워커 수만큼 더 들고, 실제 세션으로는 아직 돌려 보지 않았습니다. 자세한 것은 [docs/lead/waves.md](docs/lead/waves.md)에 있습니다.
 
+### 이미지·효과음 후보 생성과 반입
+
+예를 들어 `$hf-game-studio 초상화 후보 두 장을 만들고 내가 고를 때까지 게임에 넣지 마`라고 요청합니다. 총괄은 [애셋 도구](scripts/assets.mjs)로 후보를 만들고 사용자가 그림을 보거나 소리를 들은 뒤 고른 파일만 반입합니다.
+
+1. **요청** — 후보 수는 기본 1개, 최대 8개입니다. `PIXEL_STATIC`에서 `krea2_pixel64`를 명시하면 생성 해상도는 `[64,64]`이고, 미지정이면 `resolution: null`을 유지합니다. 게임의 납품 크기 128을 생성 크기로 쓰지 않습니다. 워크플로 ID는 실험 동의가 아닙니다. 현재 작업 형식으로 동의 출처를 검증할 수 없는 실험 경로는 차단됩니다.
+2. **중단과 복구** — 제출 전 `HFGS_HOME/assets/<task_id>.json`에 의도를 기록합니다. 중단되면 `generate`를 반복하지 말고 `status`로 기존 실행을 확인합니다. `run_id` 수신 전에 응답이 끊기면 `UNKNOWN`으로 멈춥니다. 해당 의도 ID, 시드, 워크플로와 제출 시각을 서버 기록과 수동 대조하세요. 서버 전체에서 정확히 한 번 실행됐다고 보장할 수 없습니다.
+3. **선택** — `result_v1`의 QA와 납품 역할을 확인합니다. 투명 이미지는 `TRANSPARENT_DELIVERY`, 효과음은 `AUDIO_WAV`만 허용합니다. 실패한 원본은 진단용입니다. Pixel64는 마스터 승인과 해당 투명 납품본의 승인 근거도 필요합니다.
+4. **반입** — 사용자가 확인한 후보의 SHA-256과 실행 기록을 다시 대조합니다. 대상 경로나 기존 파일, 매니페스트 규격이 바뀌면 중단합니다. 반입 후에도 엔진의 `game_ready`는 자동으로 바뀌지 않습니다.
+
+직접 실행할 때는 스튜디오 루트에서 아래 명령을 사용합니다. 마지막 명령은 사용자가 해당 후보를 승인한 경우에만 실행합니다.
+
+```bash
+node scripts/assets.mjs generate TASK.json --repo GAME --candidates 2 --seed 42
+node scripts/assets.mjs status TASK.json --repo GAME
+node scripts/assets.mjs pick TASK.json 1 --repo GAME --approved --sha256 CANDIDATE_SHA256
+```
+
+일반 PNG를 같은 비율로 최근접 축소했다면 `--from FILE --conversion RECORD.json`을 함께 지정합니다. 변환본은 게임 저장소 밖에 두고, 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`, 사용자의 실제 확인을 나타내는 `approved_by_user`가 필요합니다. Pixel64와 효과음에는 이 경로를 사용할 수 없습니다.
+
 ### 실험 (v3, 시험 중)
 
 | 스킬 | 하는 일 |
 |---|---|
 | `/gs-inspect` | 설계 문서와 코드를 대조해 어긋난 곳과 다음에 확인할 질문을 냄 |
+| `/gs-moonshot` | 핵심 규칙을 바꿀 세 가지 제안과 반례, 최소 실험을 비교 |
 | `/gs-visual-review` | 화면의 시선 유도와 장면 판독성 |
 | `/gs-ui-review` | 입력 동선과 오류 복구 |
 | `/gs-playtest` | 선택과 실패 후 복귀 재현 |

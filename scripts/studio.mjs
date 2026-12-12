@@ -14,6 +14,8 @@ import {readOnlyOrders} from './lib/cli.mjs';
 import {redactText,redactValue} from './lib/redaction.mjs';
 
 import {normalizeUsage} from './lib/usage.mjs';
+import {familyOf} from './lib/host.mjs';
+import {planner,critic,eligiblePlanner,moonshotSchema,validateIdeas} from './lib/moonshot.mjs';
 import {isReview,reviewSchema,summarize} from '../tools/quality-review.mjs';
 import {digest,jobs,loadReport,resolveReport,totals} from './lib/studio-report.mjs';
 
@@ -97,14 +99,23 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   for(const arg of retry){
    const [id,provider,...extra]=arg.split('=');
    const job=jobs(p.team).find(j=>j.id===id);
+   if(old.get(id)?.blocked)throw Error('문샷 기획자를 먼저 재시도하면 반론이 이어짐');
    if(extra.length||assignments.has(id)||!previous.pending.includes(id)||!job?.candidates.includes(provider))
     throw Error('재배정 불가: 실패한 역할과 허용된 후보만 지정 가능');
    assignments.set(id,provider);
   }
  }
+ let proposal;
  function select(job){
   const pinned=assignments.get(job.id)??old.get(job.id)?.provider;
-  for(const provider of pinned?[pinned]:job.candidates){
+  const candidates=pinned?[pinned]:[...job.candidates];
+  const avoid=job.role===planner?familyOf(host,state.host_model):job.role===critic?familyOf(proposal.provider):null;
+  if(avoid)candidates.sort((a,b)=>Number(familyOf(a)===avoid)-Number(familyOf(b)===avoid));
+  for(const provider of candidates){
+   if(job.role===planner&&!eligiblePlanner(provider,route(provider,p.team,env).model,env)){
+    unavailable.push({provider,role:planner,reason:'문샷 기획 모델 자격 미달 또는 미확인'});
+    continue;
+   }
    if(!checks.has(provider)){
     const target=route(provider,p.team,env);
     try{
@@ -121,7 +132,7 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   if(!selected)return {...info,status:'director_required',reason:'사용 가능한 공급자 없음'};
   const {provider,id,model,options,probed}=selected;
   const reader=ADAPTERS[id].reader;
-  const contract=reviewSchema(job.role,schema);
+  const contract=moonshotSchema(job.role,reviewSchema(job.role,schema));
   const prompt=JSON.stringify(redactValue({task_id:p.task_id,kind:p.kind,objective:p.objective,scope:p.scope,
    success_criteria:p.success_criteria,assignment:job.assignment,role:job.role,role_rules:job.rules,
    task_rules:p.rules,context:p.team.context,design_docs:reader==='inline'?[]:p.reading,
@@ -137,6 +148,7 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
    const response=await invoke(id,{repo,prompt,schema:contract,options,probed});
    Object.assign(attempt,normalizeUsage(response.usage,response.cost_usd),{model_version:response.model_version??null,duration_ms:response.duration_ms});
    const result=redactValue(validate(response.result,contract));
+   validateIdeas(job.role,result);
    if(isReview(job.role))info.review=summarize(job.role,result.checks);
    attempt.status='submitted';
    return {...info,provider,adapter:id,model,cost_usd:attempt.cost_usd,status:'submitted',result,usage:response.usage,duration_ms:response.duration_ms,warnings:response.warnings};
@@ -146,7 +158,7 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   }finally{attempt.duration_ms??=Date.now()-began;}
  };
  const phase=async(all,reports,refresh=false)=>{
-  const jobs=all.filter(j=>!old.has(j.id)||assignments.has(j.id)||(refresh&&old.get(j.id).status==='submitted'));
+  const jobs=all.filter(j=>!old.has(j.id)||assignments.has(j.id)||(refresh&&(old.get(j.id).status==='submitted'||old.get(j.id).blocked)));
   const output=[];
   for(let i=0;i<jobs.length;i+=3){
    const batch=await Promise.all(jobs.slice(i,i+3).map(j=>perform(j,reports)));
@@ -155,7 +167,21 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   }
   return all.map(j=>output.find(o=>o.id===j.id)??old.get(j.id));
  };
- const specialists=await phase(p.team.specialists);
+ const challenge=p.team.specialists.find(j=>j.role===critic);
+ const specialists=await phase(p.team.specialists.filter(j=>j.role!==critic));
+ if(challenge){
+  proposal=specialists.find(j=>j.role===planner);
+  let reply;
+  if(proposal.status==='submitted'){
+   const {id,role,status,result}=proposal;
+   [reply]=await phase([challenge],[{id,role,status,result}],old.get(challenge.id)?.blocked===true);
+   reply.source_id=id;
+  }else{
+   reply={id:challenge.id,role:critic,assignment:challenge.assignment,status:'director_required',
+    blocked:true,reason:'문샷 제안 대기',source_id:proposal.id};
+  }
+  specialists.splice(p.team.specialists.indexOf(challenge),0,reply);
+ }
  const changed=specialists.some(j=>assignments.has(j.id)&&j.status==='submitted');
  const deputies=specialists.some(s=>s.status==='submitted')
   ?await phase(p.team.deputies,specialists.map(({id,role,status,result})=>({id,role,status,result})),changed):[];

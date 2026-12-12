@@ -58,3 +58,24 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 - `status TASK_ID`로 최근 보고서 경로와 pending, usage를 읽는다. attempts는 재시도를 포함한 호출별 기록이다. usage는 측정된 값의 합이며 missing에 미측정 건수가 있다. duration_ms는 병렬 호출 시간도 더한다.
 - 통합하기 전에 `retry TASK_ID S2=grok`처럼 실패한 역할과 허용 후보를 명시한다. 성공한 전문가는 유지한다. 전문가 결과가 추가되면 이미 검토한 부책임자는 같은 공급자에서 다시 검토한다. 실패한 부책임자는 따로 지정한다. 저장소나 Gemini 경로가 바뀌면 재시도하지 않는다. 실행 중 강제 종료됐다면 프로세스 종료와 변경 내역을 확인하고 start --restart로 다시 시작한다.
 - 통합 후 예를 들어 `resolve TASK_ID "S1=accept:재고 상한 반영" "S2=handled:총괄이 초과 수량 테스트 작성" "D1=revise:중복 검사를 합침"`을 실행한다. 보고서의 모든 역할을 한 번씩 포함한다. 제출 건은 accept, revise, reject 중 하나와 구체적인 근거를 쓴다. 실패 건은 총괄이 직접 처리한 뒤 handled로 기록한다. 보고서가 바뀌거나 결정이 빠지면 verify가 차단된다. resolved 뒤에도 검증과 독립 리뷰가 남는다.
+
+## 문샷 기획과 반론
+
+[gs-moonshot](../../skills/gs-moonshot/SKILL.md)은 자문 역할이다. 사용자가 아이디어만 원하면 단독으로 검토한다. 실제 팀에서 두 세션을 쓸 때는 다음 예시처럼 승인된 공급자만 지정한다.
+
+```json
+{
+  "team": {
+    "pool": ["claude", "codex"],
+    "specialists": [
+      {"role": "moonshot-director"},
+      {"role": "devils-advocate"}
+    ],
+    "deputies": 0
+  }
+}
+```
+
+기획자는 총괄과 다른 계열, 반론자는 기획자와 다른 계열을 우선한다. 고정 provider가 있으면 우선하며 같은 계열일 수도 있다. 기획자에게는 총괄 허용 모델의 계열과 등급을 적용한다. Grok 기획자를 쓰려면 운영자가 승인한 상위 추론 모델 ID를 HFGS_MOONSHOT_GROK_MODELS에 쉼표로 구분해 지정하고 team.models.grok에도 실제 ID를 넣는다. 총괄 권한은 부여하지 않는다. Gemini는 선택한 경로의 적격 모델을 team.models.gemini에 지정한다.
+
+기획자의 result.ideas에 10X, Moonshot, Impossible 세 안이 모두 있어야 반론자를 호출한다. 반론자는 기획안만 추가로 받고 같은 세 키로 반례와 반증 방법을 돌려준다. 이후 부책임자가 양쪽을 검토한다. 기획 실패 시 기획자만 retry하면 대기한 반론이 이어진다. 반론만 실패하면 해당 역할만 retry한다. 총괄은 resolve 이유에 등급별 판단과 재검토 조건을 기록한다. 아이디어 채택만으로 구현하거나 GDD를 수정하지 않는다.

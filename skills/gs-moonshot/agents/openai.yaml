@@ -1,0 +1,4 @@
+interface:
+  display_name: "문샷 기획과 반론"
+  short_description: "게임의 핵심 전제를 뒤집고 반례와 최소 실험을 설계합니다"
+  default_prompt: "$gs-moonshot 핵심 재미를 바꿀 세 가지 제안과 반론, 가장 싼 실험을 정리해 줘."

@@ -15,7 +15,7 @@ test('배포본의 두 마켓과 네 호스트 설치·갱신·사용자 파일 
  const out=path.join(home,'bundle');
  const {portable:root,plugin,version,skills}=build(out);
  assert.throws(()=>build(out),/EEXIST/);
- assert.equal(skills,18);
+ assert.equal(skills,19);
  for(const manifest of ['.claude-plugin/plugin.json','.codex-plugin/plugin.json']){
   assert.equal(read(path.join(plugin,manifest)).version,version);
  }

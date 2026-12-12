@@ -76,6 +76,8 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 ## 검토 스킬
 
+차별화·전제 전환은 [문샷 기획과 반론](skills/gs-moonshot/SKILL.md)을 쓴다.
+
 필요한 부분만 읽는다. `gs-balance-check` 수치·전략, `gs-design-review` GDD 구현성, `gs-scope-check` 범위, `gs-inspect` 문서·코드·작업 기록·실험 차이. `gs-research`와 `gs-experiment`는 조사 노트와 실험 카드를 design/에 쓴다.
 
 ## 필요할 때 읽는 문서
