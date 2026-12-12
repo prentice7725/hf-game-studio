@@ -1,0 +1,4 @@
+interface:
+  display_name: "화면 연출 검토"
+  short_description: "게임 스크린샷이나 연속 프레임에서 시선 유도, 아트 방향 일치, 전투 판독성을 검토한다."
+  default_prompt: "$gs-visual-review 전투 화면에서 먼저 보이는 것과 놓치기 쉬운 신호를 검토해 줘."

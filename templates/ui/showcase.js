@@ -4,6 +4,9 @@
  const samples={
   dial:{label:'출력',value:65},
   gauge:{label:'에너지',value:75},
+  quantity:{label:'제작 수량',min:1,max:10,value:3},
+  choice:{label:'속도',items:['1배','2배','4배'],selected:0},
+  inventory:{label:'가방',items:['약초 ×3','광석 ×5','목재 ×2']},
   graph:{label:'최근 측정값',data:[22,31,25,40,38,54,46,32,43,35,47,72,65,86,68,72,50,59,52,70,62,83]},
   button:{label:'실행하기'},
   socket:{label:'슬롯 추가',activeLabel:'장착됨'},
@@ -51,7 +54,7 @@
      if(e.detail!==null)badge.textContent=e.detail?states.selected:states.default;
      announce(label+' · '+(e.detail===null?'실행됨':e.detail?'선택됨':'해제됨'));
     });
-    widget.addEventListener('hf-change',e=>announce(label+' · '+e.detail+'%'));
+    widget.addEventListener('hf-change',e=>announce(label+' · '+(options.items?.[e.detail]??e.detail)+(kind==='dial'?'%':'')));
     stage.append(widget);
     article.append(name,stage);
     grid.append(article);

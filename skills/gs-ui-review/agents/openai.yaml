@@ -1,0 +1,4 @@
+interface:
+  display_name: "게임 UI 사용성 검토"
+  short_description: "구현된 게임 UI에서 목표 달성 경로, 해상도 대응, 입력과 오류 복구를 점검한다."
+  default_prompt: "$gs-ui-review 인벤토리에서 장비 교체와 취소 흐름을 검토해 줘."

@@ -25,8 +25,8 @@ func run() -> void:
   label.size = Vector2(188, 28)
   label.position = center + Vector2(-94, 96)
   root.add_child(label)
-  if kind == "vfx":
-   var burst = load("res://burst.gd").new()
+  if kind in ["vfx", "ripple"]:
+   var burst = load("res://burst.gd" if kind == "vfx" else "res://ripple.gd").new()
    root.add_child(burst)
    burst.position = center
    burst.trigger()
@@ -40,6 +40,20 @@ func run() -> void:
     quit(1)
     return
    burst.seek(t)
+  elif kind == "pop":
+   var pop = load("res://pop.gd").new()
+   root.add_child(pop)
+   var badge := ColorRect.new()
+   badge.size = Vector2(110, 72)
+   badge.position = center - badge.size * 0.5
+   badge.color = Color("78e8db")
+   root.add_child(badge)
+   pop.play(badge)
+   pop.play(badge, true)
+   if badge.scale != Vector2.ONE or pop.active.is_valid() or not is_equal_approx(pop.sample(1.0), 1.0):
+    quit(1)
+    return
+   badge.scale = Vector2.ONE * pop.sample(t)
   elif kind == "motion":
    var slide = load("res://slide.gd").new()
    root.add_child(slide)
@@ -60,7 +74,7 @@ func run() -> void:
     return
   else:
    var material := ShaderMaterial.new()
-   material.shader = load("res://shimmer.gdshader")
+   material.shader = load("res://shimmer.gdshader" if kind == "shader" else "res://iris.gdshader")
    material.set_shader_parameter("progress", t)
    if material.shader == null or material.get_shader_parameter("progress") != t:
     quit(1)

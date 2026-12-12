@@ -9,6 +9,11 @@ HFGS는 메인 스킬 루트다. 리드가 내부 도구를 직접 실행한다.
 | 표면의 빛과 광택 | shader | [shimmer.gdshader](../../templates/effects/shimmer.gdshader) |
 | 방사형 입자 | vfx | [burst.gd](../../templates/effects/burst.gd) |
 | UI 위치 전환 | motion | [slide.gd](../../templates/effects/slide.gd) |
+| 원형 화면 전환 | iris | [iris.gdshader](../../templates/effects/iris.gdshader) |
+| 위치 파동 | ripple | [ripple.gd](../../templates/effects/ripple.gd) |
+| 배지 확대 | pop | [pop.gd](../../templates/effects/pop.gd) |
+
+iris, ripple, pop은 효과 도구에 전달할 이름이다. 작업 종류는 각각 shader, vfx, motion을 유지한다.
 
 ## 미리보기
 

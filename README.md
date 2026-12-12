@@ -22,6 +22,35 @@ AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
 
 ## 설치
 
+### 배포본으로 설치하거나 업데이트하기
+
+Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.2.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
+
+**Codex와 Claude Code의 로컬 플러그인**
+
+```bash
+codex plugin marketplace add .
+codex plugin add hf-game-studio@hf-studio
+```
+
+```bash
+claude plugin marketplace add .
+claude plugin install hf-game-studio@hf-studio
+```
+
+새 세션에서 총괄 스킬과 보조 스킬 17개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
+
+**독립 스킬**
+
+```bash
+node portable/hf-game-studio/scripts/install.mjs status codex
+node portable/hf-game-studio/scripts/install.mjs install codex
+```
+
+마지막 인수는 `codex`, `claude`, `agy`, `gemini` 중 하나입니다. 새 배포본에서 같은 명령의 install을 update로 바꾸면 이전 설치를 `~/.hf-game-studio/backups/<호스트>/`에 보관하고 교체합니다. SHA-256 목록과 일치하지 않는 파일, Git 복제본, 연결 폴더는 교체하지 않습니다. 해시는 손상 확인용이므로 신뢰하는 출처의 배포본을 사용하세요. 프로젝트에 복사한 검사 도구 갱신은 [게임 저장소 준비](docs/lead/setup.md)를 따릅니다. 설치 과정은 모델 자격을 설정하거나 외부 모델을 호출하지 않습니다.
+
+### 소스에서 직접 사용
+
 필요한 것: Node.js 24 이상, Git, 리드로 쓸 도구 하나(Claude Code, Codex, Antigravity, Gemini CLI). 다른 AI는 쓸 것만 깔면 됩니다(`codex`, `claude`, `agy`, asset-pipeline).
 
 Gemini 전문가는 `agy` CLI 또는 Gemini API로 호출합니다. 스킬에 “이번 작업은 Gemini API로 진행해 줘”라고 요청하거나 `HFGS_GEMINI_BACKEND=api`로 지정합니다. 기본값은 `agy`입니다. [경로별 설정](docs/lead/consult.md#gemini-호출-경로)을 참고하세요.
@@ -89,6 +118,11 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 | 스킬 | 하는 일 |
 |---|---|
 | `/gs-inspect` | 설계 문서와 코드를 대조해 어긋난 곳과 다음에 확인할 질문을 냄 |
+| `/gs-visual-review` | 화면의 시선 유도와 장면 판독성 |
+| `/gs-ui-review` | 입력 동선과 오류 복구 |
+| `/gs-playtest` | 선택과 실패 후 복귀 재현 |
+| `/gs-consistency` | 규칙별 문서·데이터·구현·실행 대조 |
+| `/gs-asset-audit` | 파일 규격·사용처·출처 감사 |
 | `/gs-research` | 비슷한 게임이 그 문제를 어떻게 풀었는지 출처와 함께 조사 |
 | `/gs-experiment` | 질문 하나를 실험 카드로 만들고, 가설·틀렸다고 볼 조건·측정을 구현 전에 적음 |
 
@@ -121,3 +155,7 @@ npm test
 ## 라이선스
 
 MIT. 가져온 부분의 출처는 [NOTICE.md](NOTICE.md)에 있습니다.
+
+## 장르별 프로토타입
+
+`$hf-game-studio 꽃시장 경영 프로토타입을 만들고 두 판매 전략을 비교해 줘`처럼 요청합니다. [탐험·경영·카드 조합 템플릿](docs/lead/genres.md)은 설치 없이 브라우저에서 플레이하며 같은 규칙으로 시드별 결과를 비교합니다. [UI 쇼케이스](templates/ui/index.html)에는 12종, [Godot 효과](docs/lead/effects.md)에는 6종이 있습니다.

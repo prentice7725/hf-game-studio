@@ -23,6 +23,16 @@ jobs:
       - name: 테스트
         run: npm test
 
+      - name: 플러그인과 독립 스킬 패키지
+        run: |
+          npm run distribute -- "$RUNNER_TEMP/hf-game-studio"
+          tar -czf "$RUNNER_TEMP/hf-game-studio.tar.gz" -C "$RUNNER_TEMP" hf-game-studio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hf-game-studio
+          path: ${{ runner.temp }}/hf-game-studio.tar.gz
+          if-no-files-found: error
+
   # 웹 프로토타입 템플릿을 실제로 깔아 설치·테스트·타입 검사·빌드·스크린샷 검사까지 돈다.
   # 템플릿이 Phaser·Vite 새 버전에서 깨지면 여기서 드러난다. 저장소 밖 임시 폴더에 깐다.
   phaser-template:
@@ -59,6 +69,9 @@ jobs:
       - name: Playwright 설치
         working-directory: ${{ runner.temp }}/game
         run: npm i -D --no-audit --no-fund playwright && npx playwright install --with-deps chromium
+
+      - name: UI와 장르별 브라우저 테스트
+        run: NODE_PATH="$RUNNER_TEMP/game/node_modules" node --test tests/*.browser.mjs
 
       - name: 스크린샷 검사
         working-directory: ${{ runner.temp }}/game/prototype

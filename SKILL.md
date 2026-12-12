@@ -37,7 +37,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 읽을 문서·규칙·검사 명령을 보여 주고, 정적 검사가 손대기 전 트리에서 통과하는지와 수용 검사가 적어도 하나 실패하는지(red-first)를 확인한다. 거절하면 메시지의 코드와 안내대로 작업 파일이나 환경을 고친다.
-3. **위임·통합.** `node $HFGS/scripts/studio.mjs run TASK_ID`로 팀을 가동한다. 보고서를 읽고 미해결 항목을 처리해 통합한다. 별도 글이 필요하면 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
+3. **위임·통합.** `node $HFGS/scripts/studio.mjs run TASK_ID`로 팀을 가동한다. 보고서를 읽고 실패한 배정은 필요시 `retry`로 복구한다. 통합 후 `studio.mjs resolve`로 역할별 결정과 근거를 기록해야 검증할 수 있다. 별도 글이 필요하면 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 검사 통과, 범위 안 변경, 검사 기준 파일 불변을 확인한다. "직접 확인"으로 나온 수용 기준은 리드가 눈으로 본다.
 5. **리뷰.** verify가 출력한 `consult.mjs review --task <task_id>`를 돌린다. 리뷰어는 작성자의 주장 없이 diff와 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
 6. **사람 확인.** 소리와 보이는 모양은 사용자가 확인하고, 결과를 dispose에 `"AC5=confirmed:확인 내용"`(아니면 `"AC5=rejected:이유"`)으로 남긴다.
@@ -76,14 +76,16 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 ## 검토 스킬
 
-검토 시에는 필요한 섹션만 읽는다(`gs-research`·`gs-experiment`는 `design/` 아래에 노트와 카드를 쓴다). `/gs-balance-check <데이터 파일>`(수치 이상치, 지배 전략), `/gs-design-review <문서>`(GDD가 구현 가능한 규칙인지), `/gs-scope-check`(마일스톤 범위), `/gs-inspect`(설계 문서·코드·작업 기록·실험의 차이), `/gs-research <질문>`(웹 조사 노트), `/gs-experiment <질문>`(실험 카드).
+필요한 부분만 읽는다. `gs-balance-check` 수치·전략, `gs-design-review` GDD 구현성, `gs-scope-check` 범위, `gs-inspect` 문서·코드·작업 기록·실험 차이. `gs-research`와 `gs-experiment`는 조사 노트와 실험 카드를 design/에 쓴다.
 
 ## 필요할 때 읽는 문서
 
-해당하는 상황이 됐을 때 그 문서만 읽는다. 미리 다 읽지 않는다.
+해당 문서만 읽는다.
 
 | 상황 | 문서 |
 |---|---|
+| 화면·UI·플레이테스트·규칙 정합성·에셋 감사 | [docs/lead/quality.md](docs/lead/quality.md) |
+| 장르 템플릿·전략 비교 | [docs/lead/genres.md](docs/lead/genres.md) |
 | 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
 | 저장소를 처음 준비한다, 새 단계나 새 마일스톤을 시작한다, plan·start가 검사 도구가 스킬과 다르다고 경고했다 | [docs/lead/setup.md](docs/lead/setup.md) |
 | 작업 파일을 쓴다, start·verify가 거절했다, 수용 검사 명령을 직접 적는다 | [docs/lead/task.md](docs/lead/task.md) |

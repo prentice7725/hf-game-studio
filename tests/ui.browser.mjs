@@ -17,10 +17,10 @@ test('Showcase 화면과 조작',async t=>{
  const state=s=>$('#states [data-state="'+s+'"]').click();
  for(const [width,height] of [[1280,720],[1366,768],[1920,1080],[2560,1440],[3440,1440],[768,1024],[360,740],[320,640]]){
   await page.setViewportSize({width,height});
-  assert.equal(await $('article').count(),9);
+  assert.equal(await $('article').count(),12);
   for(const mode of ['default','hover','selected','disabled','error','success','running']){
    await state(mode);
-   assert.equal(await $('.hf-ui[data-state="'+mode+'"]').count(),9);
+   assert.equal(await $('.hf-ui[data-state="'+mode+'"]').count(),12);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+' '+mode);
    if(width>=1280)assert.deepEqual(await $('article').evaluateAll(checkLayout),[],width+' '+mode);
    assert.equal(await $('.hf-button button').isDisabled(),['disabled','running'].includes(mode));
@@ -51,8 +51,19 @@ test('Showcase 화면과 조작',async t=>{
  assert.equal(await $('[role=tooltip]').isVisible(),true);
  await page.keyboard.press('Escape');
  assert.equal(await $('[role=tooltip]').isVisible(),false);
+ for(const kind of ['inventory','choice']){
+  const buttons=$('.hf-'+kind+' button');
+  await buttons.first().press('ArrowRight');
+  await page.keyboard.press('Enter');
+  assert.equal(await buttons.nth(1).getAttribute('aria-pressed'),'true');
+  assert.equal(await buttons.first().getAttribute('aria-pressed'),'false');
+ }
+ const down=$('.hf-quantity button').first();
+ await down.click();await down.click();
+ assert.equal(await down.isDisabled(),true);
+ assert.equal(await $('.hf-quantity output').textContent(),'1');
  await $('#compare').click();
- assert.equal(await $('article').count(),63);
+ assert.equal(await $('article').count(),84);
  assert.equal(await page.evaluate(()=>new Set([...document.querySelectorAll('[id]')].map(e=>e.id)).size===document.querySelectorAll('[id]').length),true);
  await $('#reset').click();
  assert.equal(await $('.hf-dial input').inputValue(),'65');

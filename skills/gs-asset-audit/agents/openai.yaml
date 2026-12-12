@@ -1,0 +1,4 @@
+interface:
+  display_name: "게임 에셋 감사"
+  short_description: "게임 이미지와 음원의 매니페스트, 실제 파일, 사용처와 출처를 감사한다."
+  default_prompt: "$gs-asset-audit 출시 대상 에셋의 규격, 연결, 출처를 확인해 줘."

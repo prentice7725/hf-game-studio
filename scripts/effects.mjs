@@ -5,13 +5,13 @@ import {pathToFileURL} from 'node:url';
 import {godot} from '../tools/godot-check.mjs';
 import {STUDIO_ROOT} from './task.mjs';
 
-const assets={shader:'shimmer.gdshader',vfx:'burst.gd',motion:'slide.gd'};
+const assets={iris:'iris.gdshader',ripple:'ripple.gd',pop:'pop.gd',shader:'shimmer.gdshader',vfx:'burst.gd',motion:'slide.gd'};
 const template=path.join(STUDIO_ROOT,'templates','effects');
 
 export function effect(mode,kind,project){
  if(!Object.hasOwn(assets,kind)||!['check','preview','apply'].includes(mode)||
     (mode==='apply'?!project:project!==undefined))
-  throw Error('effects.mjs check|preview shader|vfx|motion 또는 apply shader|vfx|motion GODOT_PROJECT');
+  throw Error('effects.mjs check|preview shader|vfx|motion|iris|ripple|pop 또는 apply shader|vfx|motion|iris|ripple|pop GODOT_PROJECT');
  const file=assets[kind],source=path.join(template,file);
  if(mode==='apply'){
   const root=fs.realpathSync(project);

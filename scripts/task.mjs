@@ -24,6 +24,8 @@ import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS} 
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
+import {assertIntegrated} from './lib/studio-report.mjs';
+import {isReview} from '../tools/quality-review.mjs';
 import {changeReport,describeChanges,validChangeProfile,CHANGE_PROFILES} from './lib/change-report.mjs';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +64,7 @@ export function loadKinds(root=STUDIO_ROOT){
 
 // 역할 파일에서 '- '로 시작하는 줄만 지시문으로 쓴다(머리말과 주석은 사람용).
 export function roleDirectives(role,root=STUDIO_ROOT){
- const file=path.join(root,'roles',`${role}.md`);
+ const file=isReview(role)?path.join(root,'skills',role,'SKILL.md'):path.join(root,'roles',`${role}.md`);
  if(!fs.existsSync(file))throw Error(`역할 파일 없음: roles/${role}.md`);
  return fs.readFileSync(file,'utf8').split(/\r?\n/).filter(l=>l.startsWith('- ')).map(l=>l.slice(2).trim());
 }
@@ -615,7 +617,9 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const state=readState(p.task_id,env);
  if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env)})`);
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
- assertDirector(env[HOST_MODEL_ENV],state.host);
+ const lead=assertDirector(env[HOST_MODEL_ENV],state.host);
+ if(lead.base!==assertDirector(state.host_model,state.host).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
+ assertIntegrated(state);
  if(state.held)fail(`보류한 작업(${state.held.reason}): 다시 하려면 start --restart`);
  // 리뷰 기준 커밋은 start 때의 HEAD에서 이어진 커밋이어야 한다(엉뚱한 커밋이면 리뷰 diff가 작업과 무관해진다).
  if(base!==undefined){
