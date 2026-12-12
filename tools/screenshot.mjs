@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
+import {loadPlaywright} from './playwright.mjs';
 import {pathToFileURL} from 'node:url';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -21,7 +21,12 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function parseArgs(argv){
  const o={timeout:15000,serveTimeout:60000};
  const keys={'--url':'url','--file':'file','--electron':'electron','--serve':'serve','--serve-timeout':'serveTimeout','--selector':'selector','--expect-text':'expectText','--name':'name','--timeout':'timeout','--width':'width','--height':'height'};
+ Object.assign(keys,{'--layout':'layout','--baseline':'baseline','--max-diff':'maxDiff'});
  for(let i=0;i<argv.length;i++){
+  if(argv[i]==='--click'&&argv[i+1]?.trim()){
+   (o.clicks??=[]).push(argv[++i]);
+   continue;
+  }
   const k=keys[argv[i]];
   if(!k||argv[i+1]===undefined)throw Error(`알 수 없는 인자이거나 값이 없음: ${argv[i]}`);
   o[k]=argv[++i];
@@ -30,6 +35,13 @@ export function parseArgs(argv){
  if([o.url,o.file,o.electron].filter(Boolean).length!==1)throw Error('--url, --file, --electron 중 하나만 지정');
  if(o.serve&&!o.url)throw Error('--serve에는 서버 주소(--url)가 필요');
  if(!o.selector)throw Error('--selector 필요');
+ for(const k of ['width','height'])if(o[k]!==undefined&&(o.electron||!Number.isSafeInteger(o[k])||o[k]<1))
+  throw Error(`--${k}는 웹 전용 양의 정수`);
+ if(o.maxDiff!==undefined){
+  if(!o.baseline||!o.maxDiff.trim()||!(Number(o.maxDiff)>=0&&Number(o.maxDiff)<=1))throw Error('--max-diff는 기준 이미지와 함께 0~1');
+  o.maxDiff=Number(o.maxDiff);
+ }
+ if(o.baseline!==undefined&&(!o.baseline.trim()||o.electron))throw Error('--baseline은 웹 전용 PNG');
  return o;
 }
 
@@ -86,14 +98,6 @@ async function killTree(child){
  if(groupAlive(child.pid))throw Error(`서버 프로세스 그룹(${child.pid})을 종료하지 못함`);
 }
 
-async function loadPlaywright(){
- // 대상 저장소의 node_modules를 먼저 보고, 없으면 전역 설치를 찾는다.
- const require=createRequire(path.join(process.cwd(),'noop.js'));
- try{return require('playwright');}catch{}
- try{return await import('playwright');}catch{}
- throw Error('playwright를 찾을 수 없음: 대상 저장소에 npm i -D playwright');
-}
-
 async function capture(o){
  // 찍을 파일이 아직 없는 것은 작업 결과가 틀린 것(exit 1)이지 검사를 못 돌린 것(exit 2)이 아니다.
  if(o.file&&!fs.existsSync(o.file))return [`파일 없음: ${o.file}`];
@@ -114,22 +118,79 @@ async function capture(o){
    const target=o.url??pathToFileURL(path.resolve(o.file)).href;
    await page.goto(target,{waitUntil:'load',timeout:o.timeout});
   }
+  for(const selector of o.clicks??[]){
+   try{await page.locator(selector).click({timeout:o.timeout});}
+   catch(e){problems.push(`클릭 실패: ${selector} ${e.message}`);break;}
+  }
+  if(o.clicks&&o.expectText)await page.locator(o.selector).filter({hasText:o.expectText}).first().waitFor({state:'visible',timeout:o.timeout}).catch(()=>{});
   const el=await page.waitForSelector(o.selector,{state:'visible',timeout:o.timeout}).catch(()=>null);
   if(!el)problems.push(`선택자가 보이지 않음: ${o.selector}`);
   else if(o.expectText){
    const text=await el.innerText();
    if(!text.includes(o.expectText))problems.push(`기대 문구 없음: ${JSON.stringify(o.expectText)}`);
   }
+  if(o.layout){
+   await page.evaluate(()=>document.fonts.ready.then(()=>true));
+   problems.push(...await page.locator(o.layout).evaluateAll(checkLayout));
+  }
   const dir=process.env.HFGS_SCREENSHOT_DIR??path.join(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'screenshots');
   fs.mkdirSync(dir,{recursive:true});
   const name=(o.name??o.selector).replace(/[^\w.-]+/g,'_').slice(0,60)||'screen';
   const out=path.join(dir,`${name}-${Date.now()}.png`);
-  await page.screenshot({path:out,fullPage:!o.electron});
+  const actual=await page.screenshot({path:out,fullPage:!o.electron,...(o.baseline?{animations:'disabled',caret:'hide'}:{})});
   console.log(`스크린샷: ${out}`);
+  if(o.baseline){
+   // 게임이 변경한 DOM과 분리된 빈 페이지에서 두 PNG를 디코딩한다.
+   const clean=await browser.newPage();
+   const result=await clean.evaluate(compareScreens,[fs.readFileSync(o.baseline),actual].map(b=>b.toString('base64')));
+   console.log('화면 비교: '+JSON.stringify(result));
+   if(result.error)problems.push(result.error);
+   else if(result.ratio>(o.maxDiff??0))problems.push('변경 픽셀 비율 초과: '+result.ratio);
+  }
  }finally{
   await (app??browser).close();
  }
  return problems;
+}
+
+// Playwright가 브라우저에서 실행한다. 겹치면 안 되는 동등한 UI 요소만 지정한다.
+export function checkLayout(nodes,width=innerWidth,height=innerHeight){
+ if(!nodes.length)return ['레이아웃 검사 대상 없음'];
+ const errors=[],boxes=[];
+ for(const [i,node] of nodes.entries()){
+  const r=node.getBoundingClientRect(),name=node.id||`요소[${i}]`;
+  if(!r.width||!r.height||r.left<0||r.top<0||r.right>width||r.bottom>height)
+   errors.push(`화면 이탈 또는 크기 없음: ${name}`);
+  if(node.scrollWidth>node.clientWidth||node.scrollHeight>node.clientHeight)
+   errors.push(`내용 넘침: ${name}`);
+  for(const [other,b] of boxes)if(r.left<b.right&&r.right>b.left&&r.top<b.bottom&&r.bottom>b.top)
+   errors.push(`겹침: ${other}, ${name}`);
+  boxes.push([name,r]);
+ }
+ return errors;
+}
+
+async function compareScreens(images){
+ const read=async data=>{
+  const image=new Image();
+  image.src='data:image/png;base64,'+data;
+  await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=image.width;canvas.height=image.height;
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage(image,0,0);
+  return ctx.getImageData(0,0,image.width,image.height);
+ };
+ const [a,b]=await Promise.all(images.map(read));
+ const {width,height}=a;
+ if(width!==b.width||height!==b.height)return {error:`크기 불일치: ${width}×${height} → ${b.width}×${b.height}`};
+ const before=new Uint32Array(a.data.buffer),after=new Uint32Array(b.data.buffer);
+ let changed=0,left=width,top=height,right=0,bottom=0;
+ for(let i=0;i<before.length;i++)if(before[i]!==after[i]){
+  const x=i%width,y=Math.floor(i/width);
+  changed++;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=y;
+ }
+ return {changed,ratio:changed/before.length,bounds:changed?{left,top,right,bottom}:null};
 }
 
 async function main(){

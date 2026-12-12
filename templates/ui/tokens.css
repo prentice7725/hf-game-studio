@@ -1,0 +1,16 @@
+:root {
+  --colors-surface: #0A1F34;
+  --colors-text: #F3F6FA;
+  --colors-accent: #CBA66B;
+  --colors-mana: #78E8DB;
+  --colors-danger: #FF806B;
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --typography-body: 16px;
+  --typography-title: 24px;
+  --motion-hover_ms: 120ms;
+  --motion-activate_ms: 240ms;
+  --motion-transition_ms: 350ms;
+}

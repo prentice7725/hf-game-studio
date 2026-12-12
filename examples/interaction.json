@@ -1,0 +1,14 @@
+{
+  "name": "interaction",
+  "steps": [
+    {"hover":"Item"},
+    {"drag_from_to":{"from":"Item","to":"Slot","steps":12}},
+    {"wheel":{"at":"List","direction":"down"}},
+    {"pan":{"from":{"x":120,"y":140},"to":{"x":180,"y":140}}},
+    {"key":"Enter"},
+    {"wait_until":{"Status":"완료"}},
+    {"expect_state":{"path":"Panel","properties":{"visible":true}}},
+    {"expect_value":{"path":"Gauge","properties":{"value":25},"tolerance":0.01}},
+    {"shot":"result"}
+  ]
+}

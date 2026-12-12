@@ -30,12 +30,12 @@ export function resolveHost({flag,env=process.env}={}){
 export const hostWarning=({source})=>source==='default'?`호스트를 알 수 없어 claude로 봄. Codex·Antigravity·Gemini CLI에서 쓰면 ${HOST_ENV}=codex|agy|gemini 를 환경에 두거나 --host로 정할 것`:null;
 
 // 모델 계열. 리뷰 독립성은 모델을 만든 회사로 판단한다. 모델 이름을 알면 그것이 먼저다(agy는 Claude 모델도 돌린다).
-const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google',grok:'xai',vertex:'google'};
+const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google',grok:'xai','gemini-api':'google'};
 export function familyOf(who,model){
- if(/^claude-/.test(model??''))return 'anthropic';
- if(/^gpt-|^o\d/.test(model??''))return 'openai';
- if(/^gemini-/.test(model??''))return 'google';
- if(/^grok-/.test(model??''))return 'xai';
+ if(/^(claude[- ]|fable\b|opus\b)/i.test(model??''))return 'anthropic';
+ if(/^(gpt[- ]|o\d|codex\b)/i.test(model??''))return 'openai';
+ if(/^(gemini[- ]|neon\b|carbon\b|orchestrator )/i.test(model??''))return 'google';
+ if(/^grok\b/i.test(model??''))return 'xai';
  return FAMILY[who]??null;
 }
 export const hostFamily=(host,env=process.env)=>familyOf(host,env[HOST_MODEL_ENV]);
@@ -46,68 +46,27 @@ export function pickReviewer(authorFamily,available=REVIEWER_ORDER){
  return REVIEWER_ORDER.find(r=>available.includes(r)&&familyOf(r)!==authorFamily)??null;
 }
 
-// 호스트별 리드 모델 하한(Claude Opus 이상·Codex Sol 이상·Gemini Neon 이상).
-// HFGS_HOST_MODEL이 명시돼 있을 때만 검사하며, 알 수 없는 최신 모델 이름은 막지 않는다.
-const HOST_CHOSEN=new Set(['auto','default']);
-const EFFORT_SUFFIX=/-(?:low|medium|high|xhigh|max)$/i;
-const EFFORT_PARENS=/\s*\((?:low|medium|high|xhigh|max)\)$/i;
-const LEAD_MODELS={
- 'claude-fable-5-2':{family:'anthropic',lead:true,aliases:['Claude Fable 5.2']},
- 'claude-opus-5-5':{family:'anthropic',lead:true,aliases:['Claude Opus 5.5']},
- 'claude-sonnet-5-5':{family:'anthropic',lead:false,aliases:['Claude Sonnet 5.5']},
- 'claude-haiku-5-5':{family:'anthropic',lead:false,aliases:['Claude Haiku 5.5']},
- 'gpt-6.1-astra':{family:'openai',lead:true,aliases:['GPT 6.1 Astra']},
- 'gpt-6.1-sol':{family:'openai',lead:true,aliases:['GPT 6.1 Sol']},
- 'gpt-6.1-terra':{family:'openai',lead:false,aliases:['GPT 6.1 Terra']},
- 'gpt-6-luna':{family:'openai',lead:false,aliases:['GPT 6 Luna']},
- 'gemini-4-neon':{family:'google',lead:true,aliases:['Gemini 4 Neon']},
- 'gemini-pro-orchestrator-neon':{family:'google',lead:true,aliases:['Orchestrator (Neon)']},
- 'gemini-4-argon':{family:'google',lead:false,aliases:['Gemini 4 Argon']},
- 'gemini-pro-orchestrator-g1-pro':{family:'google',lead:false,aliases:['Orchestrator (Argon)']},
- 'gemini-4-hydrogen':{family:'google',lead:false,aliases:['Gemini 4 Hydrogen']},
- 'gemini-3.8-flash':{family:'google',lead:false,aliases:['Gemini 3.8 Flash']},
- 'gpt-oss-120b':{family:'unknown',lead:false,aliases:['GPT-OSS 120B']}
-};
-const LEAD_ELIGIBLE_PATTERNS=[
- /^claude-(?:opus|fable)-/i,
- /^gpt-[\d.]+-(?:sol|astra)(?:-|$)/i,
- /^gemini-(?:\d+(?:\.\d+)*-neon|pro-orchestrator-neon)(?:-|$)/i
+// 디렉터만 허용 목록을 적용한다. 전문가 모델은 역할별로 별도 지정한다.
+const DIRECTORS=[
+ ['anthropic',/^(?:claude-)?(?:opus|fable)(?:-\d+(?:[.-]\d+)*)?$/],
+ ['openai',/^(?:(?:gpt|codex)(?:-\d+(?:\.\d+)*)?-)?(?:sol|astra)$/],
+ ['google',/^(?:gemini(?:-\d+(?:\.\d+)*|-pro-orchestrator)?-)?(?:neon|carbon)$/]
 ];
-const LEAD_INELIGIBLE_PATTERNS=[
- /^claude-(?:sonnet|haiku)-/i,
- /^gpt-[\d.]+-(?:luna|terra|mini|nano)(?:-|$)/i,
- /^gemini-(?:\d+(?:\.\d+)*-(?:argon|hydrogen|flash)|pro-orchestrator-g1-pro)(?:-|$)/i,
- /^gpt-oss-/i
-];
-function matchLeadModel(candidate){
- const low=candidate.toLowerCase();
- return Object.keys(LEAD_MODELS).find(k=>k.toLowerCase()===low||LEAD_MODELS[k].aliases?.some(a=>a.toLowerCase()===low))??null;
-}
-function leadModelBase(reported){
- if(typeof reported!=='string')return null;
- const raw=reported.trim();
- if(!raw||HOST_CHOSEN.has(raw.toLowerCase()))return null;
- const exact=matchLeadModel(raw);
- if(exact)return exact;
- const stripped=raw.replace(EFFORT_SUFFIX,'').replace(EFFORT_PARENS,'').trim();
- return stripped&&stripped!==raw?matchLeadModel(stripped):null;
-}
 export function leadEligibility(model){
- if(typeof model!=='string'||!model.trim()||HOST_CHOSEN.has(model.trim().toLowerCase()))
-  return {eligible:true,known:false,base:null,family:null};
- const trimmed=model.trim(),base=leadModelBase(trimmed);
- if(base){
-  const entry=LEAD_MODELS[base];
-  return {eligible:entry.lead,known:true,base,family:entry.family==='unknown'?null:entry.family};
- }
- if(LEAD_ELIGIBLE_PATTERNS.some(re=>re.test(trimmed)))return {eligible:true,known:true,base:null,family:familyOf(null,trimmed)};
- if(LEAD_INELIGIBLE_PATTERNS.some(re=>re.test(trimmed)))return {eligible:false,known:true,base:null,family:familyOf(null,trimmed)};
- return {eligible:true,known:false,base:null,family:familyOf(null,trimmed)};
+ const base=typeof model==='string'?model.trim().toLowerCase()
+  .replace(/\s*\((low|medium|high|xhigh|max)\)$/,'')
+  .replace(/^orchestrator \((neon|carbon)\)$/,'$1')
+  .replace(/\s+/g,'-').replace(/-(low|medium|high|xhigh|max)$/,''):'';
+ const family=DIRECTORS.find(([,pattern])=>pattern.test(base))?.[0];
+ return {eligible:!!family,known:!!family,base:base||null,family:family??familyOf(null,base)};
 }
 export function assertLeadModel(model){
- if(typeof model!=='string'||!model.trim())return null;
  const r=leadEligibility(model);
- if(!r.eligible)
-  throw Error(`LEAD_MODEL_BELOW_MINIMUM: 리드 모델(${model.trim()})이 하한 미만임. 호스트별 최상위 모델(Claude Opus 이상·Codex Sol 이상·Gemini Neon 이상)만 리드가 될 수 있음`);
+ if(!r.eligible)throw Error('LEAD_MODEL_BELOW_MINIMUM: HFGS_HOST_MODEL에 실제 리드 모델이 필요함 (Claude Opus/Fable, GPT Sol/Astra, Gemini Neon/Carbon). 미확인 모델은 총괄할 수 없음');
+ return r;
+}
+export function assertDirector(model,host){
+ const r=assertLeadModel(model);
+ if(host!=='agy'&&r.family!==HOSTS[host]?.family)throw Error('LEAD_HOST_MISMATCH: 리드 호스트와 모델 계열이 다름');
  return r;
 }

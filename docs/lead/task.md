@@ -14,7 +14,7 @@
 
 ## 작업 도중
 
-구현은 담당(`owner`)에 따라 다르다. `lead`면 리드가 직접 구현한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
+구현은 담당(`owner`)에 따라 다르다. `lead`면 [총괄이 팀을 편성](studio.md)하고 전문가 산출물을 통합한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
 
 - 작업 도중 검사만 돌려 보려면 `task.mjs check TASK.json --repo $REPO`(정적 검사와 수용 검사를 나눠 보여 준다).
 - 검사 하나의 시간 제한은 기본 10분이다. 원래 더 걸리는 검사(긴 플레이테스트, 내보내기)가 있으면 작업 파일에 `check_timeout_minutes`(1~120)를 적는다. `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다(못 잰 값은 "미측정").

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Studio Motion"
+  short_description: "Godot UI 전환의 타이밍과 중단 및 모션 감소를 검증한다"
+  default_prompt: "$gs-motion UI 슬라이드 전환의 시작과 중간, 끝을 비교해 줘."

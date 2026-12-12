@@ -1,0 +1,15 @@
+{
+ "task_id": "ui-connector",
+ "kind": "ui-component",
+ "objective": "연결 후 안내에 해제 단축키를 추가한다.",
+ "scope": {"paths":["ui/components.js","ui/components.css","ui/showcase.js"]},
+ "screenshot": {
+  "file":"ui/index.html",
+  "selector":".hf-connector",
+  "click":".hf-connector button",
+  "expect_text":"연결됨 · Enter로 해제",
+  "width":1280,"height":720,"layout":"article"
+ },
+ "success_criteria":["AC1: 연결 버튼을 누르면 연결됨 · Enter로 해제가 표시된다.","AC2: Enter로 다시 해제할 수 있다."],
+ "acceptance_map":{"AC1":["@auto"]}
+}

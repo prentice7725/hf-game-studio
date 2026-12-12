@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Studio Simulation"
+  short_description: "게임 수치 모델의 재현성과 구현 간 오차를 검사한다"
+  default_prompt: "$gs-simulation 고정 시드로 수치 모델을 검증하고 실패한 케이스를 재현해 줘."

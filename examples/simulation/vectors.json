@@ -1,0 +1,8 @@
+{
+  "tolerance": 0.000001,
+  "cases": [
+    {"id":"zero","seed":0,"input":{"amount":0,"capacity":8},"expected":{"stored":0,"overflow":0}},
+    {"id":"full","seed":17,"input":{"amount":8,"capacity":8},"expected":{"stored":8,"overflow":0}},
+    {"id":"overflow","seed":17,"input":{"amount":9.5,"capacity":8},"expected":{"stored":8,"overflow":1.5}}
+  ]
+}

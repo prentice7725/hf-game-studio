@@ -1,14 +1,16 @@
 ---
 name: hf-game-studio
-description: 멀티 모델 게임 개발 스튜디오. 이 스킬을 읽는 호스트 모델(Claude Code, Codex, Antigravity, Gemini CLI)이 리드이자 주 구현자이고, Gemini Argon(시나리오·대사·로어), asset-pipeline MCP(이미지·효과음), 다른 계열 모델(코드 리뷰)을 읽기 전용 전문가로 부른다. 게임 기획·대사·애셋·밸런스·프로토타입 작업이나 hf-game-studio 요청에 쓴다.
+description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Claude·Grok·Gemini 전문가와 부책임자를 구성해 작업을 완수한다. 기획·대사·애셋·밸런스·프로토타입, UI 쇼케이스, Godot 셰이더·VFX·모션 제작, 수치 시뮬레이션과 플레이테스트에 쓴다.
 ---
 # hf-game-studio
 
-**이 스킬을 읽는 호스트 모델이 리드이자 주 구현자다.** 설계, 코드, 통합, 검수를 맡는다. 전문가 모델은 잘하는 일만 읽기 전용으로 한다: 글은 Gemini Argon, 이미지·효과음은 asset-pipeline, 리뷰는 작성자와 다른 계열. 결정과 배경은 [docs/design/game-studio-v2.md](docs/design/game-studio-v2.md)에 있다.
+**자격을 갖춘 호출 모델이 총괄 디렉터다.** [팀 운영](docs/lead/studio.md)에 따라 전문가와 부책임자 0~2명을 배정한다. 통합·검증·완료 보고는 총괄 책임이다. 미달·미확인 모델은 총괄하지 않는다.
 
 `HFGS`는 이 디렉터리, `REPO`는 게임 저장소다.
 
-이 문서에는 언제나 필요한 것만 있다: 지킬 경계, 작업 흐름, 작업 종류. 어떻게 만들지는 리드가 정한다. 스크립트가 작업마다 읽을 문서·규칙·검사 명령을 보여 주고, 거절할 때는 코드와 이유를 함께 낸다. 특정 상황의 상세는 맨 아래 "필요할 때 읽는 문서"에서 그때 읽는다.
+요청에 맞는 보조 스킬을 직접 읽고 실행한다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
+
+세부 절차는 해당 작업의 문서만 읽는다. 내부 명령은 리드가 실행한다.
 
 ## 경계
 
@@ -22,7 +24,7 @@ description: 멀티 모델 게임 개발 스튜디오. 이 스킬을 읽는 호�
 - **요청이 설계 문서와 어긋나면 사용자가 정한다.** GDD의 "범위 밖"에 있는 기능을 요청받는 등 요청과 `design/` 문서가 맞지 않으면 어느 쪽을 따를지 사용자에게 묻는다. 요청을 따르기로 하면 리드가 설계 문서를 먼저 고쳐 마일스톤 준비 변경에 넣는다(작업의 `scope.paths`에는 넣지 않는다).
 - **새 용어와 넓어지는 구조는 사용자가 정한다.** 작가가 낸 새 고유명사는 사용자에게 물어 용어집에 넣을지 정한다. verify가 구조 변경을 "차단"이나 "승인 필요"로 알리면 그 구조가 요청에 정말 필요한지 사용자에게 묻는다.
 - **설계 문서는 통째로 읽지 않는다.** 작업 파일의 `context_sections`에 적은 섹션만 읽는다.
-- **Claude Code가 아닌 호스트는 `HFGS_HOST=codex|agy|gemini`를 환경에 둔다.** Antigravity는 `HFGS_HOST_MODEL`도 둔다. 구글 개인 요금제의 `agy`는 전문가로 부르지 않는다(약관).
+- **Claude Code가 아닌 호스트는 `HFGS_HOST=codex|agy|gemini`를 환경에 둔다.** 모든 호스트는 실제 `HFGS_HOST_MODEL`을 기록한다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.
 
 ## 처음 한 번
 
@@ -35,7 +37,7 @@ description: 멀티 모델 게임 개발 스튜디오. 이 스킬을 읽는 호�
 
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 읽을 문서·규칙·검사 명령을 보여 주고, 정적 검사가 손대기 전 트리에서 통과하는지와 수용 검사가 적어도 하나 실패하는지(red-first)를 확인한다. 거절하면 메시지의 코드와 안내대로 작업 파일이나 환경을 고친다.
-3. **구현.** start가 알려 준 담당대로 한다. 리드 담당이면 직접 만든다. 글은 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
+3. **위임·통합.** `node $HFGS/scripts/studio.mjs run TASK_ID`로 팀을 가동한다. 보고서를 읽고 미해결 항목을 처리해 통합한다. 별도 글이 필요하면 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 검사 통과, 범위 안 변경, 검사 기준 파일 불변을 확인한다. "직접 확인"으로 나온 수용 기준은 리드가 눈으로 본다.
 5. **리뷰.** verify가 출력한 `consult.mjs review --task <task_id>`를 돌린다. 리뷰어는 작성자의 주장 없이 diff와 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
 6. **사람 확인.** 소리와 보이는 모양은 사용자가 확인하고, 결과를 dispose에 `"AC5=confirmed:확인 내용"`(아니면 `"AC5=rejected:이유"`)으로 남긴다.
@@ -59,14 +61,22 @@ description: 멀티 모델 게임 개발 스튜디오. 이 스킬을 읽는 호�
 | art-image | asset-pipeline | technical-artist | PNG 매니페스트 | `assets_manifest`, `asset_pipeline` |
 | art-edit | asset-pipeline(CLI provider) | technical-artist | PNG 매니페스트 | 위 + `asset_pipeline.reference_image`, `workflow_id` |
 | sfx | asset-pipeline | sound-designer | WAV 매니페스트 | `assets_manifest`, `asset_pipeline` |
+| art-vector | 리드 | technical-artist | SVG 렌더 검사 | `assets_manifest` |
+| art-procedural | 리드 | technical-artist | SVG 재현·렌더 검사 | `assets_manifest` |
+| art-direction | 리드 | art-director | 토큰 검증·사용자 선택 기록 | |
+| ui-component | 리드 | ui-designer | 웹 컴포넌트·Showcase 화면 검사 | `screenshot`(또는 `no_visual_check`) |
+| ui-mockup | 리드 | ui-designer | 클릭 후 화면 검사 | `screenshot` |
 | web-prototype | 리드 (Phaser 4, `prototype/`) | ui-programmer | 스크린샷 + `acceptance_commands`의 Vitest. 정적: 타입 검사·구조 검사 | `screenshot`(또는 `no_visual_check`) |
 | code | 리드 | gameplay-programmer | `acceptance_commands`의 테스트. 정적: 구조 검사 | |
+| shader | 리드 | technical-artist | Godot 검사 | 화면 검사 |
+| vfx | 리드 | technical-artist | Godot 검사 | 화면 검사 |
+| motion | 리드 | motion-designer | Godot 검사 | 화면 검사 |
 | godot-code | 리드 (Godot 4.7, 루트) | gameplay-programmer | `godot-check.mjs all`(문법+gdUnit4+헤드리스 부팅, `GODOT_BIN` 필요). 정적: 구조 검사 | |
 | godot-scene | 리드 (Godot 4.7) | ui-programmer | `godot-check.mjs all`; 화면 동작은 `acceptance_commands`의 `godot-playtest.mjs`, 모양은 `shot` 프레임을 사람이 봄. 정적: 구조 검사 | `godot-playtest.mjs`나 `godot-check.mjs shot` 수용 검사(또는 `no_visual_check`) |
 
 ## 검토 스킬
 
-setup이 게임 저장소에 까는 리드용 스킬이다. 읽기 전용이고 섹션 단위로 읽는다(`gs-research`·`gs-experiment`는 `design/` 아래에 노트와 카드를 쓴다). `/gs-balance-check <데이터 파일>`(수치 이상치, 지배 전략), `/gs-design-review <문서>`(GDD가 구현 가능한 규칙인지), `/gs-scope-check`(마일스톤 범위), `/gs-inspect`(설계 문서·코드·작업 기록·실험의 차이), `/gs-research <질문>`(웹 조사 노트), `/gs-experiment <질문>`(실험 카드).
+검토 시에는 필요한 섹션만 읽는다(`gs-research`·`gs-experiment`는 `design/` 아래에 노트와 카드를 쓴다). `/gs-balance-check <데이터 파일>`(수치 이상치, 지배 전략), `/gs-design-review <문서>`(GDD가 구현 가능한 규칙인지), `/gs-scope-check`(마일스톤 범위), `/gs-inspect`(설계 문서·코드·작업 기록·실험의 차이), `/gs-research <질문>`(웹 조사 노트), `/gs-experiment <질문>`(실험 카드).
 
 ## 필요할 때 읽는 문서
 
@@ -74,10 +84,13 @@ setup이 게임 저장소에 까는 리드용 스킬이다. 읽기 전용이고 
 
 | 상황 | 문서 |
 |---|---|
+| 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
 | 저장소를 처음 준비한다, 새 단계나 새 마일스톤을 시작한다, plan·start가 검사 도구가 스킬과 다르다고 경고했다 | [docs/lead/setup.md](docs/lead/setup.md) |
 | 작업 파일을 쓴다, start·verify가 거절했다, 수용 검사 명령을 직접 적는다 | [docs/lead/task.md](docs/lead/task.md) |
-| 글 작업을 한다, 리뷰어·작가를 바꾼다, 전문가 호출이 실패했다, Vertex AI로 쓴다 | [docs/lead/consult.md](docs/lead/consult.md) |
+| 글 작업을 한다, 리뷰어·작가를 바꾼다, 전문가 호출이 실패했다, Gemini API로 쓴다 | [docs/lead/consult.md](docs/lead/consult.md) |
 | `art-image`·`art-edit`·`sfx` 작업을 한다 | [docs/lead/assets.md](docs/lead/assets.md) |
+| 셰이더·VFX·모션 | [docs/lead/effects.md](docs/lead/effects.md) |
+| gs-ui, /gs-art-direction, 목업, 토큰, SVG, 화면 비교, Godot 입력, 시뮬레이션 | [docs/lead/visual.md](docs/lead/visual.md) |
 | `web-prototype` 작업을 한다 | [docs/lead/prototype.md](docs/lead/prototype.md) |
 | `godot-code`·`godot-scene` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |
 | Claude Code가 아닌 호스트가 리드다, 리뷰가 작성자 계열을 못 정해 멈췄다 | [docs/lead/hosts.md](docs/lead/hosts.md) |

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // 게임 저장소에 hf-game-studio를 깐다. 이미 있는 파일은 덮어쓰지 않는다(--force면 검사 도구와 스킬만 갱신).
-// 사용법: node scripts/setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot]
+// 사용법: node scripts/setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot] [--ui]
 //   --host=호스트             리드 스킬을 깔 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). all이면 모든 호스트 폴더에 깐다
 //   --phaser[=폴더]           웹 프로토타입 템플릿(templates/phaser)을 <저장소>/<폴더>(기본 prototype)에 깐다. 있는 파일은 건너뛴다
+//   --ui                      토큰 기반 웹 컴포넌트와 Showcase를 ui/에 설치한다
 //   --godot                   Godot 4.7 템플릿(templates/godot)을 저장소 루트에 깐다. 있는 파일은 건너뛴다
 //   tools/hfgs/*.mjs          수용 검사 도구(데이터 스키마, 애셋 규격, 대사 변환·검사, 스크린샷)
 //   design/*.md               단일 원본 문서 뼈대(용어집, 세계관, GDD, 아트 바이블)
@@ -12,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {compileTokens} from '../tools/design-tokens.mjs';
 import {STUDIO_ROOT,TOOLS_DIR} from './task.mjs';
 import {HOSTS,normalizeHost,resolveHost,hostWarning} from './lib/host.mjs';
 
@@ -59,22 +61,33 @@ export function nextSteps(repo,{force=false,root=STUDIO_ROOT}={}){
 }
 
 // 템플릿 폴더를 통째로 깐다. 절대 덮어쓰지 않는다(있는 파일은 건너뜀).
-function installTemplate(name,repo,dir,{root=STUDIO_ROOT,log=console.log}={}){
+function installTemplate(name,repo,dir,{root=STUDIO_ROOT,log=console.log,contents={},include}={}){
  const done=[],src=path.join(root,'templates',name);
  const walk=rel=>{
   for(const e of fs.readdirSync(path.join(src,rel),{withFileTypes:true})){
    const r=rel?`${rel}/${e.name}`:e.name,shown=dir?`${dir}/${r}`:r;
    if(e.isDirectory()){walk(r);continue;}
+   if(include&&!include.includes(r))continue;
    const target=path.join(repo,dir,r);
    if(fs.existsSync(target)){log(`건너뜀(이미 있음): ${shown}`);continue;}
    fs.mkdirSync(path.dirname(target),{recursive:true});
-   fs.copyFileSync(path.join(src,r),target);
+   if(Object.hasOwn(contents,r))fs.writeFileSync(target,contents[r]);
+   else fs.copyFileSync(path.join(src,r),target);
    log(`생성: ${shown}`);
    done.push(shown);
   }
  };
  walk('');
  return done;
+}
+
+// 기존 프로젝트 토큰으로 첫 설치의 CSS만 생성한다. 사용자 수정본은 유지한다.
+export function installUI(repo,{root=STUDIO_ROOT,log=console.log,libraryOnly=false}={}){
+ const source=path.join(repo,'design','visual','tokens.json');
+ const contents=!fs.existsSync(path.join(repo,'ui','tokens.css'))&&fs.existsSync(source)
+  ?compileTokens(JSON.parse(fs.readFileSync(source,'utf8'))):{};
+ const include=libraryOnly?['components.js','components.css','tokens.css']:undefined;
+ return installTemplate('ui',repo,'ui',{root,log,contents,include});
 }
 
 // 웹 프로토타입 템플릿. 무겁고(npm install) 프로젝트마다 하나라 기본 설치에 넣지 않고 --phaser로만 깐다.
@@ -115,10 +128,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
  const phaser=phaserFlag?(phaserFlag.includes('=')?phaserFlag.slice('--phaser='.length):PHASER_DIR):null;
  const godot=args.includes('--godot');
  const hostFlag=args.find(a=>a.startsWith('--host='));
- const unknown=args.find(a=>a.startsWith('--')&&a!=='--force'&&a!=='--godot'&&a!==phaserFlag&&a!==hostFlag);
+ const unknown=args.find(a=>a.startsWith('--')&&a!=='--force'&&a!=='--ui'&&a!=='--godot'&&a!==phaserFlag&&a!==hostFlag);
  if(unknown){console.error(`알 수 없는 인자: ${unknown}`);process.exit(2);}
  const repo=args.find(a=>!a.startsWith('--'));
- if(!repo||(phaser!==null&&!phaser)){console.error('사용법: setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot]');process.exit(2);}
+ if(!repo||(phaser!==null&&!phaser)){console.error('사용법: setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot] [--ui]');process.exit(2);}
  try{
   let host=hostFlag?.slice('--host='.length);
   if(host!=='all'){
@@ -128,6 +141,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   }
   console.log(`리드 스킬 위치: ${hostList(host).map(h=>`${HOSTS[h].skills} (${HOSTS[h].label})`).join(', ')}`);
   install(path.resolve(repo),{force,host});
+  if(args.includes('--ui')){
+   installUI(path.resolve(repo));
+   console.log('UI Showcase: '+path.resolve(repo,'ui','index.html'));
+  }
   if(phaser){
    installPhaser(path.resolve(repo),{dir:phaser});
    console.log(`\n프로토타입: cd ${phaser} && npm install. 스크린샷 검사에는 저장소 루트에서 npm i -D playwright && npx playwright install chromium`);

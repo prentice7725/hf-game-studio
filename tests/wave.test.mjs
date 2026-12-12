@@ -56,8 +56,7 @@ function gameRepo(t){
  fs.writeFileSync(path.join(dir,'.gitignore'),'node_modules/\n.godot/\n');
  fs.mkdirSync(path.join(dir,'src'));fs.writeFileSync(path.join(dir,'src','old.txt'),'old');
  git('add','.');git('commit','-q','-m','init');
- const home=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-')),env={...process.env,HFGS_HOME:home};
- delete env.HFGS_HOST_MODEL;
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-')),env={...process.env,HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5',HFGS_HOME:home};
  t.after(()=>{fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(home,{recursive:true,force:true});});
  // 작업 파일은 저장소 밖에 둔다. 수용 검사는 그 파일에 기대하는 글자가 있는지 본다.
  const task=(id,file,text,extra={})=>{

@@ -1,0 +1,5 @@
+{
+  "zero":{"stored":0,"overflow":0},
+  "full":{"stored":8,"overflow":0},
+  "overflow":{"stored":8,"overflow":1.5}
+}

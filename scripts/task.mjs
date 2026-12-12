@@ -22,7 +22,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS} from './lib/checks.mjs';
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
-import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertLeadModel} from './lib/host.mjs';
+import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertDirector} from './lib/host.mjs';
+import {planTeam} from './lib/team.mjs';
 import {changeReport,describeChanges,validChangeProfile,CHANGE_PROFILES} from './lib/change-report.mjs';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
@@ -188,7 +189,7 @@ export function pipelineDirectives(p,{classes=[],repo=process.cwd(),scope=[],edi
 }
 
 // 매니페스트 검사 대상: asset_files가 없으면 scope.paths 중 검사 도구가 읽을 수 있는 PNG·WAV.
-const assetFiles=input=>input.asset_files??input.scope.paths.filter(p=>/\.(png|wav)$/i.test(p));
+const assetFiles=input=>input.asset_files??input.scope.paths.filter(p=>/\.(png|wav|svg)$/i.test(p));
 const jsonFiles=input=>input.data_files??input.scope.paths.filter(p=>p.endsWith('.json'));
 // 자동 수용 검사는 인자 배열이다. 셸도 따옴표도 거치지 않으므로 expect 값에 어떤 글자가 있어도 그대로 검사된다.
 const expectArgs=input=>Object.entries(input.expect??{}).flatMap(([p,v])=>{
@@ -198,6 +199,11 @@ const expectArgs=input=>Object.entries(input.expect??{}).flatMap(([p,v])=>{
 
 export function autoAcceptance(input,kind){
  const out=[];
+ if(input.simulation!==undefined){
+  const {vectors,models}=input.simulation??{};
+  if(!str(vectors)||!Array.isArray(models)||!models.length||!models.every(str))fail('simulation.vectors와 models 배열 필요');
+  out.push(['node',`${TOOLS_DIR}/simulation-runner.mjs`,vectors,...models]);
+ }
  if(kind.verify==='schema'&&input.schema){
   const files=jsonFiles(input);
   if(!files.length)fail('schema 검사 대상 JSON이 없음: data_files를 적거나 scope.paths에 .json 파일을 넣을 것');
@@ -214,7 +220,9 @@ export function autoAcceptance(input,kind){
  }
  if(kind.verify==='assets'&&input.assets_manifest){
   const files=assetFiles(input);
-  out.push(['node',`${TOOLS_DIR}/check-assets.mjs`,input.assets_manifest,...files.flatMap(f=>['--only',f])]);
+  if(['art-vector','art-procedural'].includes(input.kind)&&(!Array.isArray(files)||!files.length||
+    !files.every(f=>/\.svg$/i.test(f)&&input.scope.paths.includes(f))))fail('작업 범위 안의 SVG 파일 필요');
+  out.push(['node',`${TOOLS_DIR}/check-assets.mjs`,input.assets_manifest,...(input.kind==='art-procedural'?['--procedural']:[]),...files.flatMap(f=>['--only',f])]);
  }
  // Godot: 문법 + gdUnit4 + 헤드리스 부팅. GODOT_BIN이 있어야 돈다(없으면 검사 도구가 종료 코드 2로 알린다).
  if(kind.verify==='godot'){
@@ -238,10 +246,22 @@ export function autoAcceptance(input,kind){
   });
   out.push(['node',`${TOOLS_DIR}/godot-check.mjs`,'all',...(input.godot_project?['--project',input.godot_project]:[]),...required.flatMap(r=>['--require',r])]);
  }
- if(kind.verify==='screenshot'&&input.screenshot){
-  const s=input.screenshot,args=['node',`${TOOLS_DIR}/screenshot.mjs`];
+ if(input.kind==='ui-mockup'&&(!input.screenshot||input.no_visual_check!==undefined))
+  fail('ui-mockup에는 상호작용을 검증하는 screenshot 필요');
+ if(kind.verify==='screenshot'&&input.screenshot!==undefined){
+  const shots=Array.isArray(input.screenshot)?input.screenshot:[input.screenshot];
+  if(!shots.length||shots.some(s=>!s||typeof s!=='object'))fail('screenshot 설정 필요');
+  if(input.kind==='ui-mockup'&&!shots.some(s=>s.click!==undefined&&str(s.expect_text)))
+   fail('ui-mockup에는 click과 결과 expect_text 필요');
+  for(const s of shots)out.push(screenshotCommand(s,input.task_id));
+ }
+ return out;
+}
+
+function screenshotCommand(s,id){
+  const args=['node',`${TOOLS_DIR}/screenshot.mjs`];
   const target=['url','file','electron'].filter(k=>s[k]!==undefined);
-  if(target.length!==1)fail('screenshot에는 url, file, electron 중 하나만 적을 것');
+  if(target.length!==1||!str(s[target[0]]))fail('screenshot에는 url, file, electron 중 하나만 적을 것');
   if(!str(s.selector))fail('screenshot.selector 필요');
   // 검사는 서버가 떠 있는 동안이 아니라 아무 때나 돌 수 있어야 한다. 서버 주소를 찍으려면 검사 도구가 직접 띄우고 끄게 serve를 적는다.
   if(s.serve!==undefined){
@@ -251,11 +271,31 @@ export function autoAcceptance(input,kind){
   }else if(s.url&&/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/.test(s.url))
    fail('screenshot.url이 로컬 서버인데 serve가 없음: 검사 도구가 서버를 띄우고 끄도록 서버 실행 명령을 serve에 적을 것');
   args.push(`--${target[0]}`,s[target[0]],'--selector',s.selector);
+  if(s.expect_text!==undefined&&!str(s.expect_text))fail('screenshot.expect_text 문구 필요');
   if(s.expect_text)args.push('--expect-text',s.expect_text);
-  args.push('--name',s.name??input.task_id);
-  out.push(args);
- }
- return out;
+  for(const k of ['width','height'])if(s[k]!==undefined){
+   if(s.electron||!Number.isSafeInteger(s[k])||s[k]<1)fail(`screenshot.${k}는 웹 전용 양의 정수`);
+   args.push('--'+k,String(s[k]));
+  }
+  if(s.click!==undefined){
+   const clicks=Array.isArray(s.click)?s.click:[s.click];
+   if(!clicks.length||!clicks.every(str))fail('screenshot.click 선택자 필요');
+   for(const selector of clicks)args.push('--click',selector);
+  }
+  if(s.layout!==undefined){
+   if(!str(s.layout))fail('screenshot.layout 선택자 필요');
+   args.push('--layout',s.layout);
+  }
+  if(s.baseline!==undefined){
+   if(!str(s.baseline)||s.electron||!s.baseline.endsWith('.png'))fail('screenshot.baseline은 웹 전용 PNG');
+   args.push('--baseline',s.baseline);
+  }
+  if(s.max_diff!==undefined){
+   if(!s.baseline||!Number.isFinite(s.max_diff)||s.max_diff<0||s.max_diff>1)fail('screenshot.max_diff는 baseline과 함께 0~1');
+   args.push('--max-diff',String(s.max_diff));
+  }
+  args.push('--name',s.name??id);
+  return args;
 }
 
 // 정적 검사: 작업과 상관없이 언제나 통과해야 하는 검사(타입 검사, 구조 검사). 수용 검사와 반대로 start 때 통과해야 한다.
@@ -297,19 +337,20 @@ export const isVisualCheck=c=>/screenshot\.mjs|godot-playtest\.mjs|godot-check\.
 // 화면을 바꾸는 작업은 화면 검사 없이 시작하지 못한다. 화면이 바뀌지 않으면(규칙 함수만 고침) no_visual_check에 이유를 적는다.
 function visualRule(input,kind,commands){
  if(input.no_visual_check!==undefined){
-  if(!kind.visual_check)fail(`no_visual_check는 화면 검사가 필요한 작업(web-prototype·godot-scene)에만 쓴다: ${input.kind}`);
+  if(!kind.visual_check)fail(`no_visual_check는 화면 검사가 필요한 작업(web-prototype·godot-scene·ui-component)에만 쓴다: ${input.kind}`);
   if(!str(input.no_visual_check))fail('no_visual_check에는 화면을 띄우지 않아도 되는 이유를 적을 것');
  }
  if(!kind.visual_check||input.no_visual_check!==undefined)return;
  const has=kind.visual_check==='screenshot'?input.screenshot!==undefined:commands.some(isVisualCheck);
  if(!has)fail(kind.visual_check==='screenshot'
-  ?'VISUAL_CHECK_REQUIRED: web-prototype 작업은 screenshot(작업이 새로 그리는 글자를 expect_text로)이 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것'
+  ?`VISUAL_CHECK_REQUIRED: ${input.kind} 작업은 screenshot(작업이 새로 그리는 글자를 expect_text로)이 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것`
   :`VISUAL_CHECK_REQUIRED: ${input.kind} 작업은 acceptance_commands에 화면 검사(node ${TOOLS_DIR}/godot-playtest.mjs ... 또는 node ${TOOLS_DIR}/godot-check.mjs shot)가 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것`);
 }
 
 // 검사 기준 파일. 작업 범위 밖에 있어야 하고 verify에서 바뀌지 않았어야 한다. extra는 정적 검사의 설정 파일.
 export function criteriaFiles(input,kind,extra=[]){
- const files=[input.schema,input.assets_manifest,input.asset_pipeline?.reference_image,...extra];
+ const files=[input.schema,input.simulation?.vectors,input.assets_manifest,input.asset_pipeline?.reference_image,...extra];
+ if(kind.verify==='screenshot')for(const shot of [input.screenshot].flat())if(shot?.baseline)files.push(shot.baseline);
  if(kind.verify==='dialogue')files.push(input.glossary??'design/glossary.md');
  return [...new Set(files.filter(Boolean))];
 }
@@ -412,18 +453,21 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
   }
  }
 
- // 글은 작가 모델(Gemini Argon)이 쓴다. consult.mjs write에 바로 넘길 수 있는 brief를 함께 만든다.
+ // 글은 선택된 작가 모델이 쓴다. consult.mjs write에 바로 넘길 수 있는 brief를 함께 만든다.
  // 수용 기준도 넘긴다. 마일스톤 1 실측에서 brief에 기준이 없어 작가가 "accept and refuse choices"를 못 보고 거절 분기 없는 대사를 썼다.
  let write;
  if(writer){
   const json=kind.verify==='dialogue';
-  write={task:input.objective,success_criteria:input.success_criteria,kind:input.kind,language:input.language??'ko',format:json?'json':'markdown',
+  write={task:input.objective,
+   ...(input.team?.gemini_backend?{gemini_backend:input.team.gemini_backend}:{}),
+   ...(input.team?.models?.gemini?{gemini_model:input.team.models.gemini}:{}),
+   success_criteria:input.success_criteria,kind:input.kind,language:input.language??'ko',format:json?'json':'markdown',
    ...(json?{structure:`Follow the JSON schema at ${input.schema} exactly; characters must be glossary IDs.`}:{}),
    ...(role?{style:roleDirectives(role,root).join(' ')}:{}),
    context_docs:docs,...(Object.keys(picked).length?{context_sections:picked}:{})};
  }
  // 예전 표기(owner: claude)는 리드를 뜻한다.
- return {task_id:input.task_id,kind:input.kind,owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
+ return {task_id:input.task_id,kind:input.kind,team:planTeam(input,role,r=>roleDirectives(r,root)),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
   ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
@@ -473,7 +517,7 @@ export function writeState(state,env=process.env){
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
 export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
- assertLeadModel(env[HOST_MODEL_ENV]);
+ assertDirector(env[HOST_MODEL_ENV],host);
  const p=plan(input,{repo,root,warn,host});
  const old=readState(p.task_id,env);
  if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
@@ -511,7 +555,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const green=baseline.filter(passed).map(r=>r.command);
  if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
- const state={task_id:p.task_id,kind:p.kind,host:p.host,repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
+ const state={task_id:p.task_id,kind:p.kind,host:p.host,host_model:env[HOST_MODEL_ENV],repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:hashFiles(repo,dirty),criteria_before:hashFiles(repo,p.criteria_files),plan:p};
  return {plan:p,state,file:writeState(state,env)};
@@ -571,6 +615,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const state=readState(p.task_id,env);
  if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env)})`);
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
+ assertDirector(env[HOST_MODEL_ENV],state.host);
  if(state.held)fail(`보류한 작업(${state.held.reason}): 다시 하려면 start --restart`);
  // 리뷰 기준 커밋은 start 때의 HEAD에서 이어진 커밋이어야 한다(엉뚱한 커밋이면 리뷰 diff가 작업과 무관해진다).
  if(base!==undefined){
@@ -615,6 +660,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
 function printPlan(p){
  console.log(`작업 ${p.task_id} (${p.kind}, 담당: ${p.owner}${p.writer?`, 글: ${p.writer}`:p.lead_writes?', 글: 리드가 직접':''}, 리드 호스트: ${HOSTS[p.host]?.label??p.host})`);
  console.log(`목표: ${p.objective}`);
+ if(p.team)console.log('총괄 아래 배정 계획: '+[...p.team.specialists,...p.team.deputies].map(j=>j.id+' '+j.role+' ('+j.candidates.join(' → ')+')').join(', '));
  console.log(`범위: ${p.scope.join(', ')}`);
  if(p.criteria_files.length)console.log(`검사 기준(바꾸지 않을 것): ${p.criteria_files.join(', ')}`);
  if(p.reading.length){console.log('읽기:');for(const r of p.reading)console.log('  - '+r);}
@@ -668,8 +714,9 @@ function main(){
   const sb=state.static_baseline??[];
   if(sb.length)console.log(`\n정적 검사 기준선: ${sb.length}/${sb.length} 통과`);
   console.log(`${sb.length?'':'\n'}red-first: 손대기 전 트리에서 ${state.baseline.red.length}개 실패, ${state.baseline.green.length}개 통과 (기록: ${f})`);
+  console.log(`전문가 위임: node "${path.join(STUDIO_ROOT,'scripts','studio.mjs')}" run ${p.task_id} — 결과를 검토하고 총괄이 통합한다.`);
   console.log(p.write_brief?'다음: 위 작가 brief로 consult.mjs write를 돌린 뒤 결과를 검수해 범위 안 파일로 쓸 것. 끝나면 task.mjs verify.'
-   :p.owner==='lead'?'다음: 리드가 직접 구현할 것. 끝나면 task.mjs verify.':`다음: 담당(${p.owner})의 절차대로 만들 것. 끝나면 task.mjs verify.`);
+   :p.owner==='lead'?'다음: 총괄이 결과를 통합하고 task.mjs verify로 확인할 것.':`다음: 담당(${p.owner})의 절차대로 만들 것. 끝나면 task.mjs verify.`);
   return 0;
  }
  if(cmd==='check'){

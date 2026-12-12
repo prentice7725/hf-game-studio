@@ -2,7 +2,7 @@
 
 리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
 
-**읽을 때:** 리뷰어나 작가를 기본값과 다르게 부를 때, 글 작업을 할 때, 전문가 호출이 실패했을 때, Vertex AI로 글을 쓸 때.
+**읽을 때:** 리뷰어나 작가를 기본값과 다르게 부를 때, 글 작업을 할 때, 전문가 호출이 실패했을 때, Gemini API로 글을 쓸 때.
 
 다른 계열 모델을 읽기 전용 전문가로 부른다. 전문가는 파일을 고치지 않고 결과를 JSON으로 돌려주며, 파일은 리드가 쓴다. 호출 전후로 작업 트리(추적되지 않은 파일 내용 포함)를 비교해 바뀌었으면 답을 버린다. 보고서는 `~/.hf-game-studio/reviews/`(HFGS_HOME으로 변경)에 남는다.
 
@@ -16,16 +16,17 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 ## 글쓰기
 
 - 글(`writer: argon`): 리드가 Google 계열(Antigravity, Gemini CLI)이면 plan이 작가 brief를 만들지 않고 리드가 직접 쓴다. 그 밖의 리드는 plan이 보여 주는 작가 brief(수용 기준 `success_criteria` 포함)를 파일로 저장해 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 Argon에게 맡긴다. 작가는 기준을 지키라는 지시를 받고, 못 지키면 메모에 적는다. 결과 글은 표준 출력으로, 새 용어(`new_terms`)와 작가 메모는 표준 오류로 나온다. 리드가 용어집·세계관과 맞는지 검수한 뒤 범위 안 파일로 쓴다. 새 용어는 사용자에게 물어 용어집에 넣을지 정한다(용어집은 검사 기준이라 이 작업 범위에서 고치지 않는다). 글을 새로 쓰지 않는 글 작업(이미 있는 대사 JSON을 `.dtl`로 변환만 하는 등)은 작업 파일에 `"writer": "none"`을 적어 brief를 뺀다. 대사 작업에 `"dtl_dir": "dialogue"`를 적으면 그 폴더의 `.dtl`이 지금 JSON의 변환 결과와 같은지도 자동 검사한다.
-- **글쓰기:** `consult.mjs write <brief.json> --repo $REPO`. 기본 작가는 Gemini Argon(high)이고 `--writer claude|codex|grok|vertex`로 바꾼다. 리드가 Google 계열이면 작가를 정하지 않은 호출은 거절한다(리드가 직접 쓴다). brief는 `task`(필수), `kind`, `language`(기본 ko), `format`(markdown|json), `length`, `style`, `structure`, `context_docs`, `context_sections`. `task.mjs plan`이 글 작업의 brief를 만들어 준다. agy는 한 번에 2분 정도 걸린다.
+- **글쓰기:** `consult.mjs write <brief.json> --repo $REPO`. 기본 작가는 Gemini이고 `--writer claude|codex|grok|agy|gemini-api`로 바꾼다. 리드가 Google 계열이면 작가를 정하지 않은 호출은 거절한다(리드가 직접 쓴다). brief는 `task`(필수), `kind`, `language`(기본 ko), `format`(markdown|json), `length`, `style`, `structure`, `context_docs`, `context_sections`. `task.mjs plan`이 글 작업의 brief를 만들어 준다. agy는 한 번에 2분 정도 걸린다.
 - **대사는 JSON이 원본, Dialogic은 변환물.** 대사는 `design/schemas/dialogue.schema.json` 형식이다. 화자와 등장·퇴장 인물은 용어집 ID(Dialogic 캐릭터 파일 이름과 같음)이고, 화자가 없으면 서술이다. `enter`는 대사 앞, `exit`는 대사 뒤이고 `exit`는 선택지와 함께 쓸 수 없다. 대사에 Dialogic 문법 기호(`[ ] { } < >`, 선택지는 `|`도)를 쓰지 않는다. `.dtl`은 `tools/hfgs/dialogue-to-dtl.mjs`로 만들고 직접 고치지 않는다.
 
-## Vertex AI로 직접 쓰기
+## Gemini 호출 경로
 
-- **글쓰기를 Vertex AI로 직접:** `consult.mjs write <brief.json> --repo $REPO --writer vertex --model <Vertex 모델 ID>`. agy를 거치지 않고 모델 API를 부른다. 구독 로그인이 아니라 서비스 계정 키로 인증하므로 요금은 Google Cloud 결제 계정(크레딧 포함)에서 나간다.
-  - 준비: `GOOGLE_APPLICATION_CREDENTIALS`에 서비스 계정 키 JSON 경로. 프로젝트는 `GOOGLE_CLOUD_PROJECT`(없으면 키 파일의 `project_id`), 리전은 `GOOGLE_CLOUD_LOCATION`(기본 `global`). 서비스 계정에 Vertex AI 사용자 역할이 있어야 한다.
-  - 모델은 기본값이 없다. `--model`이나 `HFGS_VERTEX_MODEL`로 정한다. Vertex의 모델 ID는 agy에서 쓰는 이름과 다를 수 있으니 Vertex 콘솔의 ID를 쓴다. `--effort`는 받지 않는다.
-  - 이 작가는 파일을 읽지 못한다. `context_docs`의 문서는 본문이 프롬프트에 들어가고, `context_sections`에 적은 문서는 그 섹션만 들어간다. 40KB를 넘는 문서는 섹션을 적어야 한다. `.env`와 `secrets/`는 보내지 않는다.
-  - 글쓰기 전용이다. 리뷰는 바뀐 파일을 직접 읽어야 하므로 `--reviewer vertex`는 거절한다.
+- 팀 배정은 `team.gemini_backend`가 공통 환경변수 `HFGS_GEMINI_BACKEND`보다 우선한다. 값은 `agy` 또는 `api`이고 기본은 `agy`다. 작업에서 만든 작가 brief에도 선택한 경로와 모델을 전달한다.
+- 개별 작가는 `--writer agy` 또는 `--writer gemini-api`로 명시할 수 있다. 생략하거나 `--writer gemini`로 호출하면 brief와 공통 설정을 따른다. Google 계열 리드가 별도 작가를 호출할 때는 writer를 명시한다.
+- **agy CLI**는 허용된 인증 환경에서 로컬 agy의 plan 모드와 sandbox를 사용한다. 기본 모델은 Gemini Argon(high)이다. CLI용 ID는 team.models.gemini 또는 --model로 변경한다.
+- **Gemini API**는 `GEMINI_API_KEY`와 `HFGS_GEMINI_MODEL`을 환경에 설정한다. team.models.gemini나 --model에 API 모델 ID를 지정해도 된다. 키를 대화, 작업 JSON, 보고서에 기록하지 않는다. 요청은 [generateContent](https://ai.google.dev/api/generate-content)로 보내며 --effort는 지원하지 않는다.
+- API 작가는 context_docs의 본문과 context_sections에 지정한 섹션을 전달받는다. 40KB를 넘는 문서는 섹션을 지정한다. 팀의 API 전문가는 team.context를 읽는다. 직접 파일을 열어야 하는 독립 리뷰는 CLI에 맡긴다.
+- 경로 사이에 자동 재시도는 없다. 인증 또는 모델 설정이 잘못되면 선택한 경로를 확인한다.
 
 ## 한계와 MCP
 

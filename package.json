@@ -7,6 +7,7 @@
   "engines": {"node": ">=24"},
   "scripts": {
     "test": "node --test tests/*.test.mjs",
+    "studio": "node scripts/studio.mjs",
     "task": "node scripts/task.mjs",
     "consult": "node scripts/consult.mjs",
     "setup": "node scripts/setup.mjs",

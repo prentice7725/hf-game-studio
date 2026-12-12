@@ -2,7 +2,7 @@
 // 다른 계열 모델을 읽기 전용 전문가로 부른다(v2 3단계). 파일은 고치지 않고 결과를 JSON으로만 돌려받는다.
 //
 //   review  변경을 다른 계열 모델에게 리뷰받는다. 작성자의 요약·주장은 주지 않고 diff, 바뀐 파일, 검사 결과만 준다.
-//   write   글(대사, 로어, 서술)을 작가 모델(기본 Gemini Argon)에게 맡긴다. 결과 글은 리드가 파일로 쓴다.
+//   write   글(대사, 로어, 서술)을 작가 모델(기본 Gemini)에게 맡긴다. 결과 글은 리드가 파일로 쓴다.
 //   dispose 리뷰 지적마다 리드의 처분(act, consider, noted, dismissed, contract_misread)과 이유를 남긴다.
 //           사람이 확인할 수용 기준은 사용자의 확인(AC5=confirmed, "AC5=rejected:이유")을 남긴다.
 //   stats   리뷰어별로 쓸모 있는 지적 비율과 쓴 토큰·비용·시간을 본다.
@@ -14,8 +14,8 @@
 //        task.mjs verify를 통과한 작업 기록에서 저장소·기준 커밋·수용 기준·수용 검사를 읽는다(verify가 이 명령을 출력한다).
 //   node scripts/consult.mjs review --base <ref> [--repo DIR] [--reviewer codex|claude|agy|grok] [--author claude|codex|agy|gemini|grok] [--author-model M]
 //        [--criteria "AC1: ..."]... [--criteria-file F] [--check "<명령>"]... [--model M] [--effort E]
-//   node scripts/consult.mjs write <write-brief.json> [--repo DIR] [--writer agy|claude|codex|grok|vertex] [--model M] [--effort E]
-//        vertex는 agy를 거치지 않고 Vertex AI를 직접 부른다(서비스 계정 키, --model 필수, 글쓰기 전용).
+//   node scripts/consult.mjs write <write-brief.json> [--repo DIR] [--writer agy|gemini-api|gemini|claude|codex|grok] [--model M] [--effort E]
+//        gemini는 HFGS_GEMINI_BACKEND를 따른다. gemini-api는 API 키로 직접 호출한다.
 //   review·write 공통: [--timeout-minutes N] 전문가 호출의 시간 제한(1~120분, 기본 리뷰 20분·글 30분). 큰 변경이나 긴 글이면 늘린다.
 //   node scripts/consult.mjs dispose <report.json> F1=act "F2=dismissed:이유" "AC5=confirmed:확인 내용" ...
 //   node scripts/consult.mjs stats
@@ -27,7 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {ADAPTERS} from './lib/adapters/index.mjs';
+import {ADAPTERS,geminiAdapter} from './lib/adapters/index.mjs';
 import {runChecks} from './lib/checks.mjs';
 export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
@@ -147,7 +147,7 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
  ];
  // 작성자는 그 작업을 시작한 리드다. 예전 기록에는 host가 없다.
  // 검사 시간 제한도 작업 파일에서 정한 값을 그대로 쓴다. verify에서 통과한 검사가 리뷰에서 시간 초과로 실패하지 않는다.
- return {repo:state.repo,base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),
+ return {repo:state.repo,base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),...(state.host_model?{authorModel:state.host_model}:{}),
   ...(state.plan.check_timeout_minutes?{checkTimeoutMs:state.plan.check_timeout_minutes*60*1000}:{})};
 }
 
@@ -172,7 +172,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  }
  const adapter=ADAPTERS[reviewer];
  if(!adapter)fail(`알 수 없는 리뷰어: ${reviewer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
- // 리뷰어는 바뀐 파일을 직접 읽어야 한다. 파일을 읽지 못하는 작가(vertex)는 글쓰기 전용이다.
+ // 리뷰어는 바뀐 파일을 직접 읽어야 한다. 파일을 읽지 못하는 Gemini API는 이 명령에서 글쓰기 전용이다.
  if(adapter.reader==='inline')fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, grok, agy 중에서 고를 것`);
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');
  const noId=criteria.find(c=>!/^AC\d+:/.test(c));
@@ -213,20 +213,27 @@ const WRITE_ORDERS=[
 
 export function checkWriteBrief(b){
  if(!b||typeof b!=='object')fail('write brief가 객체가 아님');
+ if(b.gemini_backend!==undefined&&!['agy','api'].includes(b.gemini_backend))fail('gemini_backend는 agy 또는 api');
+ if(b.gemini_model!==undefined&&!str(b.gemini_model))fail('gemini_model은 모델 ID');
  if(!str(b.task))fail('write brief에 task 필요');
  if(b.format!==undefined&&!['markdown','json'].includes(b.format))fail('format은 markdown 또는 json');
  if(b.success_criteria!==undefined&&(!Array.isArray(b.success_criteria)||!b.success_criteria.every(str)))fail('success_criteria는 문자열 배열');
  if(b.context_sections!==undefined&&(typeof b.context_sections!=='object'||Array.isArray(b.context_sections)))fail('context_sections는 {"문서 경로": ["섹션 제목", ...]} 형식');
 }
 
-// 작가 기본값은 Gemini Argon(agy)이다. 리드가 이미 Google 계열이면 같은 모델을 한 번 더 부를 이유가 없으므로 리드가 직접 쓴다.
+// 기본 Gemini 작가 경로는 HFGS_GEMINI_BACKEND로 지정한다. 리드가 이미 Google 계열이면 같은 모델을 한 번 더 부를 이유가 없으므로 리드가 직접 쓴다.
 export function write(brief,{repo,writer,model,effort,host,timeoutMs},{invoke=invokeCli,git=gitOut,dir,root,warn=()=>{},env=process.env}={}){
  checkWriteBrief(brief);
  host??=resolveHost({env}).host;
  if(!writer){
   if(hostFamily(host,env)==='google')fail(`리드(${HOSTS[host].label})가 Google 계열이라 글은 리드가 직접 씀. 다른 모델의 글이 필요하면 --writer claude|codex|grok으로 정할 것`);
-  writer='agy';
+  writer='gemini';
  }
+ if(writer==='gemini'){
+  writer=geminiAdapter(brief.gemini_backend,env);
+  model??=brief.gemini_model;
+ }
+ if(writer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
  const adapter=ADAPTERS[writer];
  if(!adapter)fail(`알 수 없는 작가: ${writer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
  const picked=brief.context_sections??{};
@@ -339,7 +346,7 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const {report,file,warnings}=review({...input,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model,model:a.model,effort:a.effort,host,timeoutMs});
+  const {report,file,warnings}=review({...input,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
   print(report,file,warnings);
   return report.verdict==='pass'?0:1;
  }

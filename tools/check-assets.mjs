@@ -4,8 +4,10 @@
 // 매니페스트 형식:
 //   {"assets":[{"file":"assets/merc/idle.png","width":128,"height":128,"alpha":true,"max_kb":256},
 //              {"file":"assets/sfx/sword.wav","min_seconds":0.5,"max_seconds":2,"channels":2,"sample_rate":44100,"max_kb":512}]}
-// PNG와 WAV(PCM)만 지원한다. PNG는 IHDR 헤더에서 크기를, 색 형식(회색+알파, RGBA) 또는 tRNS 청크로 투명도를 읽는다.
+// 정적 SVG는 Chromium으로 렌더링한다. PNG는 IHDR 헤더에서 크기를, 색 형식(회색+알파, RGBA) 또는 tRNS 청크로 투명도를 읽는다.
 // WAV는 fmt·data 청크에서 채널·샘플레이트·길이를 읽는다. 소리 품질은 사람이 들어서 확인한다.
+import {loadPlaywright} from './playwright.mjs';
+import {renderGeometry,inspectSvg} from './geometry.mjs';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
@@ -73,6 +75,8 @@ export function checkAsset(spec,read=f=>fs.readFileSync(f)){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  const args=process.argv.slice(2),manifestFile=args[0],only=[];
+ const procedural=args[1]==='--procedural';
+ if(procedural)args.splice(1,1);
  for(let i=1;i<args.length;i++){if(args[i]==='--only'&&args[i+1])only.push(args[++i]);else{console.error(`알 수 없는 인자: ${args[i]}`);process.exit(2);}}
  if(!manifestFile){console.error('사용법: check-assets.mjs <매니페스트.json> [--only <파일>]');process.exit(2);}
  let manifest;
@@ -81,11 +85,30 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
  const targets=only.length?manifest.assets.filter(a=>only.includes(a.file)):manifest.assets;
  const missing=only.filter(f=>!manifest.assets.some(a=>a.file===f));
  if(missing.length){console.error(`매니페스트에 없는 파일: ${missing.join(', ')}`);process.exit(2);}
- let failed=false;
+ let failed=false,browser,page;
+ try{
  for(const spec of targets){
-  const errors=checkAsset(spec);
+  let errors=[];
+  if(/\.svg$/i.test(spec.file)){
+   if(!fs.existsSync(spec.file))errors.push('파일 없음');
+   else{
+    const buf=fs.readFileSync(spec.file),source=buf.toString('utf8');
+    if(spec.max_kb!==undefined&&buf.length>spec.max_kb*1024)errors.push('SVG 용량 초과');
+    if(procedural||spec.geometry){
+     if(!spec.geometry)throw Error('geometry 규격 없음: '+spec.file);
+     if(source.replaceAll('\r\n','\n')!==renderGeometry(spec.geometry))errors.push('생성 결과 불일치');
+    }
+    if(!page){
+     browser=await (await loadPlaywright()).chromium.launch();
+     page=await browser.newPage();
+    }
+    errors.push(...await page.evaluate(inspectSvg,{source,spec}));
+   }
+  }else errors=checkAsset(spec);
   if(errors.length){failed=true;console.error(`FAIL ${spec.file}: ${errors.join('; ')}`);}
   else console.log(`OK ${spec.file}`);
  }
- process.exit(failed?1:0);
+ }catch(e){console.error(e.message);process.exitCode=2;}
+ finally{await browser?.close();}
+ if(!process.exitCode)process.exitCode=failed?1:0;
 }

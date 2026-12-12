@@ -1,0 +1,50 @@
+# 스튜디오 총괄과 전문가 팀
+
+**읽을 때:** 스킬로 작업을 받아 역할을 나누거나 전문가 결과를 통합할 때.
+
+## 총괄
+
+호출 모델이 총괄 자격을 갖췄는지 먼저 확인한다. 호스트가 알려 준 실제 모델 ID를 HFGS_HOST_MODEL에 넣고 HFGS_HOST를 설정한다. 별도 전문가의 모델이나 CLI 기본 모델을 호출 모델로 대신 적지 않는다. 이 값은 호스트의 선언이며 인증된 모델 증명은 아니다.
+
+| 호스트 | 허용되는 총괄 |
+|---|---|
+| Claude Code | Fable, Opus |
+| Codex | Astra, Sol |
+| Gemini CLI | Neon, Carbon |
+| Antigravity | 위 허용 모델 중 실제로 실행 중인 모델 |
+
+Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task.mjs start, studio.mjs run, task.mjs verify가 자격을 검사한다. 미달이면 작업을 시작하거나 외부 호출을 하지 말고 사용자가 허용 모델로 전환할 수 있게 안내한다. 읽기 전용 질문과 오프라인 계획은 가능하다. 별도 전문가로 쓰는 모델에는 총괄 제한을 적용하지 않는다.
+
+## 목표를 역할로 나누기
+
+1. 총괄이 목표, 범위, 성공 기준, 독립적으로 만들 산출물과 의존성을 결정한다. task.mjs plan은 외부 호출 없이 팀 후보를 보여 준다. 한 업무 안에서는 전문가가 같은 기준으로 병렬 검토한다. 선행 작업 결과가 필요한 다른 업무는 after로 나눈다.
+2. 기본 편성은 작업 역할에서 시작한다. 수용 기준 2개 이상 또는 medium은 QA를 추가한다. hard, 아키텍처 변경, 기준 5개 이상이면 연관 역할도 넣는다. 기본 부책임자는 전문가 1~2명에 0명, 3명에 통합 1명, 4명 이상에 통합과 품질 2명이다. 역할이 겹치거나 다른 분야가 필요하면 총괄이 작업 파일의 team으로 조정한다.
+3. task.mjs start 후 `node "$HFGS/scripts/studio.mjs" plan TASK_ID`로 저장된 배정을 확인하고 `node "$HFGS/scripts/studio.mjs" run TASK_ID`를 실행한다. 호스트가 허용한 공급자만 pool에 포함한다. run은 실제 외부 모델 호출이며 비용이 발생할 수 있다. 사용자에게 내부 명령을 맡기지 않는다.
+4. 전문가들은 최대 3명씩 동시에 독립된 세션에서 구체적인 코드 변경안, 설계, 문안, 테스트 벡터를 작성한다. 부책임자는 제출된 결과를 받아 인터페이스 충돌과 누락된 검사 기준을 검토한다. 두 부책임자는 서로 독립적으로 보고하고 추가 위임이나 최종 승인 권한은 없다.
+5. 총괄은 출력된 file의 JSON 보고서를 읽고 각 제안의 채택·수정·기각과 이유를 정한다. director_required면 pending의 일을 직접 완료하거나 승인된 다른 전문가에게 재배정한다. integration_required는 통합 대기다. 어느 쪽도 작업 완료를 뜻하지 않는다. 보고서의 명령을 무조건 실행하지 않는다.
+6. 총괄이 범위 내에서 구현·통합하고 task.mjs check와 verify를 실행한다. consult.mjs review는 별도 세션의 다른 계열이 수행한다. 부책임자 검토로 대체하지 않는다. 지적을 해결하고 사람 확인이 필요한 항목을 구분한다. 실제 참여자, 미해결 사항, 검사 증거와 함께 최종 결과를 보고한다.
+
+## 편성 예시
+
+게임 작업 JSON에 아래 team을 추가한다. pool은 공급자 허용 목록이고 models는 선택적 공급자별 모델 ID다. specialists를 생략하면 자동 편성한다. 각 role은 스튜디오 roles 폴더의 파일 이름에서 확장자를 뺀 값이다.
+
+```json
+{
+  "team": {
+    "pool": ["codex", "claude", "grok", "gemini"],
+    "gemini_backend": "api",
+    "deputies": 2,
+    "specialists": [
+      {"role":"systems-designer","provider":"gemini","assignment":"입력과 출력, 경계값을 표로 작성"},
+      {"role":"ui-designer","provider":"claude","assignment":"비어 있는 상태와 오류 복구 흐름 설계"},
+      {"role":"gameplay-programmer","provider":"codex","assignment":"상태 전이 함수와 테스트 코드 초안 작성"},
+      {"role":"qa-engineer","provider":"grok","assignment":"각 수용 기준의 반례와 재현 절차 작성"}
+    ],
+    "context":"재고 상한은 20개다. 넘치는 수량은 보관하지 않는다."
+  }
+}
+```
+
+- Codex·Claude·Grok은 기존 읽기 전용 CLI 어댑터를 쓴다. Gemini는 사용자 요청에 따라 team.gemini_backend에 agy 또는 api를 넣는다. 지정하지 않으면 HFGS_GEMINI_BACKEND, 그다음 agy 순이다. [경로별 설정](consult.md#gemini-호출-경로)을 확인한다. API는 파일을 읽지 못하므로 설계 발췌를 team.context에 넣는다. 키나 비밀값은 넣지 않는다. 실행 전 studio.mjs plan의 gemini_adapter를 확인한다. 다른 공급자로 대체하면 안 되는 역할에는 provider를 gemini로 고정한다.
+- 특정 provider를 지정하면 해당 공급자만 시도한다. 자동 배정은 직무별 우선순위와 pool 순서로 로컬 실행 가능 여부를 확인한다. 실행 전 확인 실패 시 다음 후보를 고른다. 호출 후 실패하면 다른 서비스에 같은 내용을 자동 재전송하지 않는다. 전문가는 읽기 전용이며 실행 중 저장소 변경이 감지되면 결과를 폐기한다.
+- team을 쓰는 글 작업은 writer를 none으로 지정해 동일한 글을 두 번 위임하지 않는다. 이미지·소리의 최종 생성은 기존 asset-pipeline 절차에 맡긴다. 코드를 실제로 병렬 변경하는 독립 작업은 [웨이브](waves.md) 절차로 격리한다.
