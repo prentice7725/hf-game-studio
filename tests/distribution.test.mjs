@@ -36,6 +36,7 @@ test('배포본의 두 마켓과 네 호스트 설치·갱신·사용자 파일 
   const options={root,home};
   assert.equal(install('status',host,options).status,'absent');
   const res=install('install',host,options);
+  assert.ok(!fs.readdirSync(path.dirname(res.target)).some(n=>n.startsWith('.hf-stage-')));
   assert.equal(verify(res.target).version,version);
   assert.equal(install('update',host,options).status,'current');
  }
@@ -48,6 +49,7 @@ test('배포본의 두 마켓과 네 호스트 설치·갱신·사용자 파일 
  seal(root,'next');
  const res=install('update','codex',{root,home});
  assert.equal(res.status,'updated');
+ assert.ok(!fs.readdirSync(path.dirname(res.target)).some(n=>n.startsWith('.hf-stage-')));
  assert.equal(verify(res.backup).version,version);
  assert.equal(verify(res.target).version,'next');
  const linked=path.join(home,'other/.codex/skills');
