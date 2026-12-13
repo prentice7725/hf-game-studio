@@ -58,7 +58,9 @@ export function install(mode,host,{home=os.homedir(),root=source}={}){
  if(mode==='update'&&!old)throw Error('먼저 install 필요');
  fs.mkdirSync(parent,{recursive:true});
  directory(parent);
- const temp=fs.mkdtempSync(path.join(parent,'.hf-stage-'));
+ // errorOnExist가 참이면 복사 대상 디렉터리 자체도 존재하지 않아야 한다.
+ const stage=fs.mkdtempSync(path.join(parent,'.hf-stage-'));
+ const temp=path.join(stage,name);
  let backup;
  try{
   fs.cpSync(root,temp,{recursive:true,errorOnExist:true,force:false});
@@ -73,7 +75,7 @@ export function install(mode,host,{home=os.homedir(),root=source}={}){
   try{fs.renameSync(temp,target);}
   catch(e){if(backup&&!exists(target))fs.renameSync(backup,target);throw e;}
   return {...result,status:old?'updated':'installed',installed:next.version,backup};
- }finally{if(exists(temp))fs.rmSync(temp,{recursive:true,force:true});}
+ }finally{if(exists(stage))fs.rmSync(stage,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{

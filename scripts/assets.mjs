@@ -6,24 +6,25 @@
 // 작업 범위 밖에 있고, 무엇을 만들지와 어떤 규격이어야 하는지가 한 곳에 있게 된다.
 //
 //   generate TASK.json   후보를 만든다. 결과는 HFGS_HOME/assets/<task_id>/에 모이고 게임 저장소에는 쓰지 않는다.
-//   pick     TASK.json N 사용자가 보고 들어 고른 후보 N을 매니페스트 경로로 복사한다(--approved 필수).
-//   status   TASK.json   run_id·상태·검토 상태가 적힌 작업 노트를 보여 준다.
+//   pick     TASK.json N 사용자가 보고 들어 고른 후보 N을 --approved --sha256 HASH로 반입한다.
+//   status   TASK.json   미확정 실행은 저장한 run_id로만 한 번 다시 조회하고 노트를 보여 준다.
 // 사용법:
 //   node scripts/assets.mjs generate TASK.json [--repo DIR] [--candidates N] [--seed S] [--interval SEC] [--timeout MIN] [--json]
-//   node scripts/assets.mjs pick TASK.json <N> --approved [--from FILE] [--repo DIR]
+//   node scripts/assets.mjs pick TASK.json <N> --approved --sha256 HASH [--from FILE --conversion JSON] [--repo DIR]
 //   node scripts/assets.mjs status TASK.json
 // MCP 서버는 HFGS_ASSET_MCP(JSON {"command":..,"args":[..],"env":{..}})가 있으면 그것을, 없으면 현재 호스트 우선으로
 // Antigravity·Gemini(~/.gemini/config/mcp_config.json 및 활성 플러그인, ~/.gemini/settings.json)·Claude(~/.claude.json)·Codex(~/.codex/config.toml)에서 찾는다.
 // 종료 코드: 성공 0, 생성 실패·차단 1, 사용법·환경 오류 2.
 import fs from 'node:fs';
 import os from 'node:os';
+import {createHash,randomUUID} from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import {spawn as spawnChild} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {plan,loadKinds,homeDir} from './task.mjs';
 import {resolveHost,normalizeHost} from './lib/host.mjs';
-import {checkAsset} from '../tools/check-assets.mjs';
+import {checkAsset,readPng} from '../tools/check-assets.mjs';
 
 function fail(m,usage=true){throw Object.assign(Error(m),{usage});}
 const str=v=>typeof v==='string'&&v.trim().length>0;
@@ -279,6 +280,7 @@ export class McpClient{
  start(){
   const {command,args,env}=this.server;
   this.child=this.spawn(command,args,{env:{...this.env,...env},stdio:['pipe','pipe','pipe'],windowsHide:true});
+  this.child.stdin.on('error',e=>this.abort(e));
   this.child.on('error',e=>this.abort(Error(`MCP 서버를 띄우지 못함(${command}): ${e.message}`)));
   this.child.on('exit',(code,signal)=>this.abort(Error(`MCP 서버가 끝남(${signal??code})${this.stderr?': '+this.stderr.trim().slice(-800):''}`)));
   this.child.stderr.on('data',d=>{this.stderr=(this.stderr+d).slice(-4000);});
@@ -313,11 +315,11 @@ export class McpClient{
   });
  }
  // 도구 결과는 structuredContent가 있으면 그것, 없으면 첫 텍스트를 JSON으로 읽는다. isError는 서버 쪽 예외다.
- async call(name,args={}){
-  const r=await this.request('tools/call',{name,arguments:args});
+ async call(name,args={},options){
+  const r=await this.request('tools/call',{name,arguments:args},options);
   const text=(r.content??[]).filter(c=>c.type==='text').map(c=>c.text).join('\n');
   if(r.isError)throw Object.assign(Error(`${name}: ${text||'도구 오류'}`),{usage:false,tool:name});
-  if(r.structuredContent!==undefined)return r.structuredContent;
+  if(r.structuredContent!==undefined)return r.structuredContent?.result??r.structuredContent;
   try{return JSON.parse(text);}catch{return text;}
  }
  close(){
@@ -327,18 +329,107 @@ export class McpClient{
  }
 }
 
-export const noteFile=(taskId,env=process.env)=>path.join(homeDir(env),'assets',`${taskId}.json`);
-export const candidateDir=(taskId,env=process.env)=>path.join(homeDir(env),'assets',taskId);
-export function readNote(taskId,env=process.env){
- const f=noteFile(taskId,env);
- if(!fs.existsSync(f))fail(`작업 노트가 없음: ${f} (먼저 generate를 돌릴 것)`);
- return JSON.parse(fs.readFileSync(f,'utf8'));
+function safeId(id){
+ if(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id))fail('task_id 오류');
+ return id;
 }
-function writeNote(note,env){
- const f=noteFile(note.task_id,env);
- fs.mkdirSync(path.dirname(f),{recursive:true});
- fs.writeFileSync(f,JSON.stringify(note,null,1)+'\n');
- return f;
+export const noteFile=(id,env=process.env)=>path.resolve(homeDir(env),'assets',safeId(id)+'.json');
+export const candidateDir=(id,env=process.env)=>path.resolve(homeDir(env),'assets',safeId(id));
+const sha=data=>createHash('sha256').update(data).digest('hex');
+// JSON object order is not part of a task, a spec, or an MCP result.
+const hash=value=>sha(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+ Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v));
+const now=()=>new Date().toISOString();
+const stat=f=>fs.lstatSync(f,{throwIfNoEntry:false});
+const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+const relSafe=(repo,f)=>path.relative(repo,f).split(path.sep).join('/');
+const stopped=['FAILED','BLOCKED','UNAVAILABLE','TIMEOUT','UNKNOWN'];
+const runId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+function conflict(msg){fail('CONFLICT: '+msg,false);}
+function regular(file){
+ if(!str(file)||!path.isAbsolute(file)||!stat(file)?.isFile()||fs.realpathSync(file)!==path.resolve(file))
+  conflict('일반 파일 경로만 허용: '+file);
+ return fs.readFileSync(file);
+}
+function inside(parent,file){
+ const rel=path.relative(parent,file);
+ return !path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep);
+}
+function destination(repo,file){
+ const dest=path.resolve(repo,file);
+ if(!inside(repo,dest)||relSafe(repo,dest)!==file||file.includes(':')||file.includes('\\')||file.includes('\0'))
+  conflict('대상 상대 경로 오류');
+ for(let dir=path.dirname(dest);dir!==repo;dir=path.dirname(dir)){
+  const entry=stat(dir);
+  if(entry&&!entry.isDirectory())conflict('대상 연결 경로 거부');
+ }
+ const entry=stat(dest);
+ return {dest,target_sha256:entry?sha(regular(dest)):null};
+}
+export function readNote(id,env=process.env){
+ const file=noteFile(id,env);
+ if(!stat(file))fail('작업 노트가 없음: '+file);
+ try{return JSON.parse(regular(file).toString('utf8'));}
+ catch(e){conflict('노트 읽기 실패: '+e.message);}
+}
+function persist(file,note){
+ const tmp=file+'.'+randomUUID()+'.tmp';
+ const fd=fs.openSync(tmp,'wx',0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(note,null,1)+'\n');fs.fsyncSync(fd);}
+ finally{fs.closeSync(fd);}
+ fs.renameSync(tmp,file);
+}
+function context(task,repo){
+ const t=target(task,{repo});
+ if(!task.scope.paths.includes(t.file))conflict('대상이 task 범위 밖에 있음');
+ const {dest,target_sha256}=destination(repo,t.file);
+ const {project_id,output_class}=task.asset_pipeline;
+ const identity={task_id:task.task_id,repo,project_id,output_class,file:t.file,task_sha256:hash(task),spec_sha256:hash(t.spec)};
+ return {t,dest,target_sha256,identity};
+}
+async function locked(task,repo,env,mode,fn){
+ repo=fs.realpathSync(repo);
+ plan(task,{repo,baselineWarning:false,warn:()=>{}});
+ const ctx=context(task,repo);
+ const file=noteFile(task.task_id,env),dir=candidateDir(task.task_id,env);
+ const base=path.dirname(file);
+ let ancestor=base;
+ while(!stat(ancestor)){
+  if(ancestor===path.dirname(ancestor))conflict('노트 볼륨 없음');
+  ancestor=path.dirname(ancestor);
+ }
+ if(inside(repo,base)||inside(repo,fs.realpathSync(ancestor))||fs.realpathSync(ancestor)!==ancestor)
+  conflict('후보와 노트는 게임 저장소 밖의 실제 폴더에 보관');
+ fs.mkdirSync(base,{recursive:true});
+ const lock=file+'.lock';
+ try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,at:now()}),{flag:'wx',mode:0o600});}
+ catch(e){if(e.code==='EEXIST')conflict('동시 실행 잠금: '+lock);throw e;}
+ try{
+  const existing=stat(file);
+  const note=existing||mode!=='generate'?readNote(task.task_id,env):
+   {...ctx.identity,target_sha256:ctx.target_sha256,candidates:[]};
+  if(!note||!Array.isArray(note.candidates)||Object.entries(ctx.identity).some(([k,v])=>note[k]!==v)||
+     note.candidates.some((c,i)=>c?.n!==i+1||!/^[a-f0-9-]{36}$/.test(c.intent_id)||c.brief_sha256!==note.brief_sha256))
+   conflict('작업·프로젝트·대상·규격 또는 노트 불일치');
+  if(mode==='generate'&&existing)conflict('기존 노트 재제출 금지. status로 확인하고 새 요청에는 별도 task_id 사용');
+  if(mode!=='status'&&(note.picked||note.target_sha256!==ctx.target_sha256))conflict('이미 반입했거나 계획 뒤 대상 변경');
+  if(stat(dir)&&!stat(dir).isDirectory())conflict('후보 경로 오류');
+  let previous=existing?hash(note):null;
+  const save=()=>{
+   if(previous===null?stat(file):!stat(file)||hash(readNote(task.task_id,env))!==previous)
+    conflict('실행 중 노트가 변경됨');
+   persist(file,note);
+   previous=hash(note);
+  };
+  const recheck=()=>{
+   if(fs.realpathSync(repo)!==repo)conflict('저장소 경로 변경');
+   const current=context(task,repo);
+   if(hash(current.identity)!==hash(ctx.identity)||current.target_sha256!==note.target_sha256)
+    conflict('작업·규격 또는 대상 변경');
+  };
+  await fn({...ctx,repo,file,dir,note,save,recheck});
+  return {note,file,dir};
+ }finally{fs.unlinkSync(lock);}
 }
 
 // 작업이 만들 애셋과 그 매니페스트 항목. 애셋 작업은 파일 하나를 만든다(후보가 여럿이어도 고르는 것은 하나).
@@ -351,12 +442,14 @@ export function target(task,{repo}){
  const manifestPath=path.join(repo,task.assets_manifest);
  let manifest;
  try{manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));}catch(e){fail(`매니페스트를 읽을 수 없음(${task.assets_manifest}): ${e.message}`);}
- const spec=(manifest.assets??[]).find(a=>a.file===file);
+ const matches=(manifest.assets??[]).filter(a=>a.file===file);
+ if(matches.length>1)conflict('매니페스트 대상 중복');
+ const [spec]=matches;
  if(!spec)fail(`매니페스트(${task.assets_manifest})에 ${file} 항목이 없음`);
  if(!str(spec.prompt))fail(`매니페스트 항목 ${file}에 prompt가 없음: 무엇을 만들지는 매니페스트에 적는다(검사 기준과 한 곳)`);
  if(spec.negative_prompt!==undefined&&!str(spec.negative_prompt))fail(`매니페스트 항목 ${file}의 negative_prompt는 비지 않은 문자열`);
  const sfx=task.asset_pipeline.output_class==='SFX';
- if(sfx!==/\.wav$/i.test(file))fail(`output_class ${task.asset_pipeline.output_class}와 파일 ${file}의 형식이 맞지 않음`);
+ if(!/\.(png|wav)$/i.test(file)||sfx!==/\.wav$/i.test(file))fail(`output_class ${task.asset_pipeline.output_class}와 파일 ${file}의 형식이 맞지 않음`);
  const assetId=path.basename(file).replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]/g,'-').slice(0,64)||'asset';
  return {file,spec,assetId,sfx,ext:path.extname(file).toLowerCase()};
 }
@@ -370,127 +463,295 @@ export function briefArgs(task,{file,spec,assetId},{repo}){
  if(p.reference_image)args.reference_image=path.resolve(repo,p.reference_image);
  return args;
 }
-// 매니페스트 규격을 brief의 constraints로 넘긴다. asset-pipeline(PR 43 이후)은 resolution과 transparency가 있으면
-// 리사이즈·배경 제거를 돌리고 max_file_kb를 넘는 파일은 QA에서 FAIL로 처리한다. 그래서 후보가 처음부터 매니페스트에 맞게 나온다.
-// 단 PIXEL_STATIC에는 resolution을 넘기지 않는다. asset-pipeline이 그 크기로 바로 그려서(128×128) 픽셀 워크플로가 캐릭터 대신
-// 색 덩어리를 냈다(마일스톤 3 실측). 워크플로 기본 크기로 생성하고, 매니페스트보다 크면 리드가 최근접 축소만 해 pick --from으로 넘긴다.
+// 생성 해상도와 게임의 납품 규격을 분리한다. 현재 task 스키마에는 실험 동의의 출처가 없다.
 export function prepareBrief(brief,task,spec){
- const out={...brief};
- if(task.asset_pipeline.workflow_id)out.workflow_preferences={...(brief.workflow_preferences??{}),id:task.asset_pipeline.workflow_id,allow_experimental:true};
+ const {workflow_id,output_class}=task.asset_pipeline;
+ const preferences={...brief.workflow_preferences};
+ delete preferences.allow_experimental;
+ if(workflow_id)preferences.id=workflow_id;
+ const out={...brief,workflow_preferences:preferences};
  if(spec.negative_prompt)out.negative_prompt=spec.negative_prompt;
- if(!/\.wav$/i.test(spec.file)){
-  const c={...(brief.constraints??{})};
-  if(task.asset_pipeline.output_class==='PIXEL_STATIC')delete c.resolution;
+ if(output_class!=='SFX'){
+  const c={...brief.constraints};
+  if(output_class==='PIXEL_STATIC')c.resolution=workflow_id==='krea2_pixel64'?[64,64]:null;
   else if(spec.width!==undefined&&spec.height!==undefined)c.resolution=[spec.width,spec.height];
-  if(spec.alpha===true)c.transparency=true;
+  if(typeof spec.alpha==='boolean')c.transparency=spec.alpha;
   if(spec.max_kb!==undefined)c.max_file_kb=spec.max_kb;
   out.constraints=c;
  }
  return out;
 }
 
-// 생성 단계 원본(asset-pipeline run 폴더의 010_generation). 후처리(정제·양자화·리사이즈) 전 그림이라, 후보가 엉터리일 때
-// 생성부터 망가졌는지 후처리에서 망가졌는지 사용자와 함께 바로 가를 수 있다. 규격 검사와 Pixel Gate는 그림 내용을 보지 않는다.
-export function rawOutput(manifest){
- if(!manifest)return null;
- const dir=path.join(path.dirname(manifest),'010_generation');
- if(!fs.existsSync(dir))return null;
- const png=fs.readdirSync(dir).filter(f=>/\.png$/i.test(f)).sort()[0];
- return png?path.join(dir,png):null;
+// The role, not a filename or the order of outputs, selects a delivery.
+const usages=['CANDIDATE','APPROVED_FOR_SCOPE','DIAGNOSTIC','REVIEW_ONLY'];
+const roles=['SOURCE','PREVIEW','OPAQUE_MASTER','TRANSPARENT_DELIVERY','IMAGE','AUDIO_ORIGINAL','AUDIO_WAV','FRAME','SHEET','TIMING','GODOT','PHASER','REPORT'];
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+function verified(row){
+ const data=regular(row.path);
+ if(row.bytes!==data.length||row.sha256!==sha(data))conflict('무결성 오류: '+row.id);
+ return data;
+}
+function pixelProof(r,row){
+ const a=r.static_approval;
+ if(a?.valid!==true||a.status!=='APPROVED_STATIC_MASTER'||!str(a.reviewed_by)||!str(a.approved_at)||
+    !str(r.manifest)||a.record!==path.join(path.dirname(r.manifest),'approval_record.json'))
+  conflict('Pixel64 마스터 승인 근거 필요');
+ const bytes=regular(a.record),record=JSON.parse(bytes);
+ if(record.status!==a.status||record.approved_export!==a.approved_export||record.reviewed_by!==a.reviewed_by||
+    record.approved_at!==a.approved_at||record.approved_export_sha256!==sha(regular(a.approved_export)))
+  conflict('Pixel64 마스터 승인 해시 오류');
+ if(row.role==='TRANSPARENT_DELIVERY'){
+  if(a.transparent!==row.path||record.delivery?.transparent!==row.path||record.delivery.transparent_sha256!==row.sha256)
+   conflict('Pixel64 투명 승인 근거 필요');
+ }else if(row.path!==a.approved_export||row.sha256!==record.approved_export_sha256)conflict('승인 마스터 불일치');
+ return {record:a.record,record_sha256:sha(bytes),master_sha256:record.approved_export_sha256,reviewed_by:a.reviewed_by};
+}
+function matchRun(r,c,note,t){
+ if(!r||r.run_id!==c.run_id||r.project_id!==note.project_id||
+  (r.asset_id!=null&&r.asset_id!==t.assetId)||(r.output_class!=null&&r.output_class!==note.output_class)||
+  (r.workflow_id!=null&&r.workflow_id!==c.workflow_id))conflict('run_id 또는 실행 출처 불일치');
+}
+function delivery(r,c,note,t){
+ matchRun(r,c,note,t);
+ const v=r.result_v1,pixel=note.output_class==='PIXEL_STATIC';
+ if(r.status!=='REVIEW_REQUIRED'||r.error||r.error_code||r.game_ready===true||
+    !exact(v,['version','execution','engine_status','technical_qa','review','dispatch','artifacts','blocked_reason','next_actions','game_ready'])||
+    v.version!==1||v.execution!=='COMPLETED'||v.game_ready!==false||v.blocked_reason!==null||
+    v.technical_qa!=='PASS'||v.engine_status!==r.engine_status||
+    !['ATTEMPTED','CONFIRMED','UNKNOWN','NOT_APPLICABLE'].includes(v.dispatch)||
+    !Array.isArray(v.artifacts)||!Array.isArray(v.next_actions)||v.next_actions.length!==1)
+  conflict('result_v1 완료·QA 근거 부족');
+ const allowed=t.sfx?['AUDIO_CANDIDATE_READY_REVIEW_REQUIRED']:pixel?['EXPORT_READY_REVIEW_REQUIRED']:
+  ['CANDIDATE_READY_REVIEW_REQUIRED','CANDIDATE_REVIEW_REQUIRED','EXPORT_READY_REVIEW_REQUIRED'];
+ const actions=t.sfx?{LISTENING_REQUIRED:'REQUEST_LISTENING',LISTENED:'REQUEST_HUMAN_REVIEW'}:
+  {HUMAN_REQUIRED:'REQUEST_HUMAN_REVIEW',APPROVED_FOR_SCOPE:'CHECK_TARGET_IMPORT'};
+ if(!allowed.includes(v.engine_status)||!Object.hasOwn(actions,v.review)||actions[v.review]!==v.next_actions[0]||
+    (r.qa??[]).some(q=>['FAILED','FAIL','BLOCKED','NEEDS_REVIEW'].includes(q.status)))
+  conflict('기술·시각·청취 검토 상태 오류');
+ const ids=new Set();
+ for(const a of v.artifacts){
+  if(!exact(a,['id','role','path','sha256','bytes','usage','bundle_id'])||!str(a.id)||ids.has(a.id)||
+    !roles.includes(a.role)||!usages.includes(a.usage)||!str(a.path)||!path.isAbsolute(a.path)||
+    !/^[a-f0-9]{64}$/.test(a.sha256)||!Number.isSafeInteger(a.bytes)||a.bytes<0||
+    !(a.bundle_id===null||str(a.bundle_id))||(a.usage==='APPROVED_FOR_SCOPE'&&v.review!=='APPROVED_FOR_SCOPE'))
+   conflict('result_v1 아티팩트 오류');
+  ids.add(a.id);
+  if(a.usage!=='DIAGNOSTIC')verified(a);
+ }
+ const role=t.sfx?'AUDIO_WAV':t.spec.alpha===true?'TRANSPARENT_DELIVERY':pixel?'OPAQUE_MASTER':'IMAGE';
+ const matches=v.artifacts.filter(a=>a.role===role&&['CANDIDATE','APPROVED_FOR_SCOPE'].includes(a.usage));
+ if(matches.length!==1||path.extname(matches[0].path).toLowerCase()!==t.ext)conflict('납품 역할 누락 또는 중복: '+role);
+ const row=matches[0];
+ if(pixel&&(v.review!=='APPROVED_FOR_SCOPE'||row.usage!=='APPROVED_FOR_SCOPE'))conflict('Pixel64 승인 필요');
+ return {row,pixel_approval:pixel?pixelProof(r,row):null};
 }
 
-// inspect 결과의 outputs 중 매니페스트 파일과 같은 형식인 것. SFX는 flac 원본과 wav 변환본이 함께 나오므로 wav를 고른다.
-export function pickOutput(outputs,ext){
- const list=(outputs??[]).map(o=>typeof o==='string'?o:o?.path).filter(Boolean);
- return list.find(f=>f.toLowerCase().endsWith(ext))??null;
+function recordInspection(ctx,c,r){
+ const {note,t,dir,save}=ctx;
+ matchRun(r,c,note,t);
+ const v=r.result_v1;
+ if(!PENDING.includes(r.status)||v?.blocked_reason)c.inspections.push({at:now(),status:r.status,result_v1:v??null,error:r.error??null});
+ Object.assign(c,{awaiting_review:false,status:r.status,engine_status:r.engine_status??null,review_items:r.review_items??[],
+  manifest:r.manifest??null,static_approval:r.static_approval??null,qa:r.qa??[],result_v1:v??null,error:r.error??null,game_ready:false,eligible:false});
+ if(v?.execution==='UNKNOWN')c.status='UNKNOWN';
+ else if(v?.blocked_reason||['BLOCKED','FAILED'].includes(v?.execution))
+  c.status=stopped.includes(r.status)?r.status:v.execution==='FAILED'?'FAILED':'BLOCKED';
+ if(PENDING.includes(c.status)){
+  if(v!==undefined&&(v?.version!==1||v.execution!=='RUNNING'||v.next_actions?.[0]!=='POLL'))c.status='UNKNOWN';
+  save();return;
+ }
+ c.finished_at=now();
+ c.diagnostics=[...(Array.isArray(v?.artifacts)?v.artifacts:[]).filter(a=>a?.usage==='DIAGNOSTIC').map(a=>a.path),
+  ...[r.outputs,r.review_files].filter(Array.isArray).flat().map(a=>typeof a==='string'?a:a?.path)].filter(str);
+ if(c.status==='REVIEW_REQUIRED'){
+  if(!v){c.error='구형 응답: 검토 전용';save();return;}
+  if(v.version===1&&v.execution==='COMPLETED'&&v.blocked_reason===null&&
+    (['TECHNICAL_REQUIRED','RESOLUTION_REQUIRED'].includes(v.review)||
+     (note.output_class==='PIXEL_STATIC'&&v.review==='HUMAN_REQUIRED'))){
+   c.error='기술 검토 또는 Pixel64 승인 대기';
+   c.awaiting_review=true;
+   save();return;
+  }
+  const {row,pixel_approval}=delivery(r,c,note,t);
+  if(c.sha256&&(c.sha256!==row.sha256||c.output!==row.path||c.artifact_id!==row.id))conflict('기존 후보 변경');
+  const bytes=verified(row);
+  fs.mkdirSync(dir,{recursive:true});
+  const copy=path.join(dir,c.intent_id+t.ext);
+  if(fs.realpathSync(dir)!==dir)conflict('후보 경로 변경');
+  fs.writeFileSync(copy,bytes,{flag:'wx',mode:0o600});
+  if(sha(regular(copy))!==row.sha256)conflict('후보 복사 무결성 오류');
+  Object.assign(c,{output:row.path,candidate:copy,artifact_id:row.id,role:row.role,sha256:row.sha256,
+   pixel_approval,spec_errors:checkAsset(t.spec,()=>bytes),eligible:true,diagnostics:[]});
+ }else if(!stopped.includes(c.status))c.status='UNKNOWN';
+ save();
 }
-
-const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
-const relSafe=(repo,f)=>path.relative(repo,f).split(path.sep).join('/');
-
+function stop(ctx,c,status,error){
+ Object.assign(c,{status,error,eligible:false,finished_at:now()});
+ ctx.save();
+}
+async function inspect(ctx,c,client,timeoutMs){
+ let r;
+ try{
+  r=await client.call('asset_inspect_run',{run_id:c.run_id},{timeoutMs});
+ }catch(e){
+  stop(ctx,c,/응답이 없음/.test(e.message)?'TIMEOUT':'UNKNOWN',e.message+'; status로 같은 run_id만 재조회');
+  return;
+ }
+ try{recordInspection(ctx,c,r);}
+ catch(e){stop(ctx,c,'BLOCKED',e.message);}
+}
 export async function generate(task,{repo=process.cwd(),client,candidates=1,seed,intervalMs=5000,timeoutMs=30*60*1000,env=process.env,log=()=>{},sleep=sleepMs}={}){
  if(!Number.isInteger(candidates)||candidates<1||candidates>8)fail('--candidates는 1~8');
- if(seed!==undefined&&(!Number.isInteger(seed)||seed<0))fail('--seed는 0 이상의 정수');
- plan(task,{repo,warn:m=>log(`경고: ${m}`),baselineWarning:false});
- const t=target(task,{repo});
- const dir=candidateDir(task.task_id,env);
- fs.mkdirSync(dir,{recursive:true});
- let note;
- try{note=readNote(task.task_id,env);}catch{note={task_id:task.task_id,file:t.file,project_id:task.asset_pipeline.project_id,output_class:task.asset_pipeline.output_class,candidates:[]};}
- note.file=t.file;
- const save=()=>writeNote(note,env);
-
- const built=await client.call('asset_build_brief',briefArgs(task,t,{repo}));
- if(built.status!=='BRIEF_READY'||!built.brief)fail(`asset_build_brief가 brief를 만들지 못함(${built.status}): ${(built.review_items??[]).join('; ')}`,false);
- const brief=prepareBrief(built.brief,task,t.spec);
- const route=await client.call('asset_route',{brief});
- if(route.status!=='ROUTED')fail(`asset_route 차단(${route.status}): ${(route.missing_requirements??[route.reason]).filter(Boolean).join('; ')}`,false);
- log(`경로: ${route.selected_workflow} (${route.selected_pipeline})`);
-
- const started=note.candidates.length;
- for(let i=0;i<candidates;i++){
-  const n=started+i+1,runSeed=seed===undefined?null:seed+i;
-  const g=await client.call('asset_generate',{brief,seed:runSeed});
-  const cand={n,run_id:g.run_id??null,seed:runSeed,workflow_id:g.workflow_id??route.selected_workflow,status:g.status,engine_status:null,review_items:g.review_items??[],qa:[],output:null,candidate:null,spec_errors:null,error:g.error??null,started_at:new Date().toISOString()};
-  note.candidates.push(cand);save();
-  if(!g.run_id||!PENDING.includes(g.status)){
-   cand.error=cand.error??(cand.review_items.join('; ')||g.status);
-   log(`후보 ${n}: 시작 못 함(${g.status}): ${cand.error}`);
-   break;
-  }
-  log(`후보 ${n}: run ${g.run_id} 시작${runSeed===null?'':` (seed ${runSeed})`}`);
-  const deadline=Date.now()+timeoutMs;
-  let r;
-  for(;;){
-   r=await client.call('asset_inspect_run',{run_id:g.run_id});
-   if(!PENDING.includes(r.status))break;
-   if(Date.now()>=deadline){r={...r,status:'TIMEOUT',error:`${Math.round(timeoutMs/60000)}분 안에 끝나지 않음. asset-pipeline 쪽에서는 계속 돌 수 있다`};break;}
-   await sleep(intervalMs);
-  }
-  Object.assign(cand,{status:r.status,engine_status:r.engine_status??null,review_items:r.review_items??[],qa:r.qa??[],error:r.error??null,manifest:r.manifest??null,game_ready:r.game_ready??false,finished_at:new Date().toISOString()});
-  const out=pickOutput(r.outputs,t.ext);
-  if(out&&fs.existsSync(out)){
-   const copy=path.join(dir,`${String(n).padStart(2,'0')}-${g.run_id}${t.ext}`);
-   fs.copyFileSync(out,copy);
-   cand.output=out;cand.candidate=copy;
-   cand.spec_errors=checkAsset({...t.spec,file:copy});
-   const raw=t.sfx?null:rawOutput(r.manifest);
-   if(raw&&path.resolve(raw)!==path.resolve(out)){
-    cand.raw=path.join(dir,`${String(n).padStart(2,'0')}-${g.run_id}-raw${path.extname(raw).toLowerCase()}`);
-    fs.copyFileSync(raw,cand.raw);
+ if(seed!==undefined&&(!Number.isSafeInteger(seed)||seed<0||!Number.isSafeInteger(seed+candidates-1)))fail('--seed는 0 이상의 안전한 정수');
+ if(![intervalMs,timeoutMs].every(v=>Number.isFinite(v)&&v>=0&&v<=2147483647))fail('시간 범위 오류');
+ return locked(task,repo,env,'generate',async ctx=>{
+  const {note,save,t}=ctx;
+  const built=await client.call('asset_build_brief',briefArgs(task,t,{repo:ctx.repo}));
+  if(built.status!=='BRIEF_READY'||!built.brief)fail('asset_build_brief 실패: '+built.status,false);
+  const brief=prepareBrief(built.brief,task,t.spec);
+  if(brief.project_id!==note.project_id||brief.asset_id!==t.assetId||brief.output_class!==note.output_class)
+   conflict('brief 출처 불일치');
+  const route=await client.call('asset_route',{brief});
+  const workflow=route.selected_workflow;
+  if(route.status!=='ROUTED'||!str(workflow)||route.selected_pipeline!==note.output_class||
+   (task.asset_pipeline.workflow_id&&workflow!==task.asset_pipeline.workflow_id)||
+   (workflow==='krea2_pixel64'&&note.output_class==='PIXEL_STATIC'&&brief.constraints.resolution===null)||
+   route.experimental===true||route.requires_experimental_consent===true||
+   [route.workflow_status,route.workflow?.status,route.selected_workflow_status,route.validation_status].includes('EXPERIMENTAL'))
+   fail('asset_route 차단(BLOCKED): '+(route.missing_requirements??[route.reason]).join('; ')+
+    ' 실험 경로에는 검증 가능한 사용자 동의 출처가 필요하며 현재 task에는 없음. Pixel64는 명시적 native 64 필요',false);
+  log('경로: '+workflow);
+  note.brief_sha256=hash(brief);
+  note.authorized_candidates=candidates;
+  for(let i=0;i<candidates;i++){
+   ctx.recheck();
+   if(hash(brief)!==note.brief_sha256)conflict('brief 변경');
+   const c={n:i+1,intent_id:randomUUID(),seed:seed===undefined?null:seed+i,workflow_id:workflow,
+    brief_sha256:note.brief_sha256,status:'UNKNOWN',error:'제출 여부 수동 대조 필요',started_at:now(),
+    run_id:null,candidate:null,eligible:false,spec_errors:null,inspections:[]};
+   note.candidates.push(c);
+   save(); // The server cannot deduplicate an intent ID. A crash here must never trigger a resend.
+   let g;
+   try{g=await client.call('asset_generate',{brief,seed:c.seed});}
+   catch(e){stop(ctx,c,'UNKNOWN',e.message+'; run_id 수신 전 연결 종료, 수동 대조 필요');break;}
+   if(runId(g?.run_id)){
+    c.run_id=g.run_id;
+    c.error='status로 기존 run_id 대조 필요';
+    save();
    }
-  }else if(r.status!=='FAILED'&&r.status!=='TIMEOUT')cand.error=cand.error??`outputs에 ${t.ext} 파일이 없음`;
-  save();
-  log(`후보 ${n}: ${cand.status}${cand.engine_status?` (${cand.engine_status})`:''}${cand.candidate?` → ${cand.candidate}`:''}${cand.raw?` (생성 원본 ${cand.raw})`:''}${cand.spec_errors?.length?` 규격 불일치: ${cand.spec_errors.join('; ')}`:cand.spec_errors?' 규격 OK':''}${cand.error?` 오류: ${cand.error}`:''}`);
-  // 실패하면 재시도 없이 멈추고 사용자와 상의한다(SKILL 규칙).
-  if(r.status==='FAILED'||r.status==='TIMEOUT')break;
- }
- return {note,file:save(),dir};
+   if(PENDING.includes(g?.status)&&g?.result_v1&&(g.result_v1.version!==1||g.result_v1.blocked_reason||g.result_v1.execution!=='RUNNING')){
+    stop(ctx,c,'BLOCKED','제출 응답의 실행 상태 불일치');break;
+   }
+   if(!c.run_id||!PENDING.includes(g?.status)){
+    const status=stopped.includes(g?.status)?g.status:'UNKNOWN';
+    stop(ctx,c,status,g?.error||g?.review_items?.join('; ')||(status==='UNKNOWN'?'수동 대조 필요':status));
+    break;
+   }
+   if(note.candidates.some(other=>other!==c&&other.run_id===c.run_id)||
+      (g.workflow_id!=null&&g.workflow_id!==workflow)||(g.project_id!=null&&g.project_id!==note.project_id)||
+      (g.output_class!=null&&g.output_class!==note.output_class)||(g.asset_id!=null&&g.asset_id!==t.assetId)){
+    stop(ctx,c,'BLOCKED','중복 run_id 또는 실행 출처 불일치');break;
+   }
+   c.status=g.status;c.error=null;
+   save();
+   const deadline=Date.now()+timeoutMs;
+   while(PENDING.includes(c.status)){
+    const remaining=deadline-Date.now();
+    if(remaining<=0){stop(ctx,c,'TIMEOUT','원격 실행은 계속 돌 수 있다. status로 확인');break;}
+    await inspect(ctx,c,client,remaining);
+    if(PENDING.includes(c.status))await sleep(Math.max(0,Math.min(intervalMs,deadline-Date.now())));
+   }
+   log('후보 '+c.n+': '+c.status+' '+(c.eligible?(c.spec_errors.length?'규격 불일치':'규격 OK'):c.error??'검토 필요'));
+   if(!c.eligible||c.spec_errors.length)break;
+  }
+ });
 }
 
-export function pick(task,n,{repo=process.cwd(),approved=false,from,env=process.env}={}){
- if(!approved)fail('pick에는 --approved가 필요함: 사용자가 후보를 직접 보고(들고) 승인했을 때만 매니페스트 경로로 옮긴다');
- const note=readNote(task.task_id,env);
- const cand=note.candidates.find(c=>c.n===n||c.run_id===String(n));
- if(!cand)fail(`후보 ${n}이 없음(있는 번호: ${note.candidates.map(c=>c.n).join(', ')||'없음'})`);
- if(!cand.candidate&&!from)fail(`후보 ${cand.n}에는 결과 파일이 없음(${cand.status}${cand.error?': '+cand.error:''})`);
- const t=target(task,{repo});
- const source=from?path.resolve(repo,from):cand.candidate;
- if(from&&path.resolve(source)===path.resolve(repo,t.file))fail('--from이 매니페스트 경로 자체임: 변환한 파일은 저장소 밖(후보 폴더 등)에 두고 pick이 옮기게 할 것');
- if(!fs.existsSync(source))fail(`파일이 없음: ${source}`);
- const errors=checkAsset({...t.spec,file:source});
- if(errors.length)fail(`매니페스트 규격에 맞지 않음: ${errors.join('; ')}. 형식 변환·리사이즈만 해서 저장소 밖에 둔 뒤 --from으로 넘길 것(다시 그리거나 편집하지 않는다)`,false);
- const dest=path.join(repo,t.file);
- fs.mkdirSync(path.dirname(dest),{recursive:true});
- fs.copyFileSync(source,dest);
- note.picked={n:cand.n,run_id:cand.run_id,from:from?relSafe(repo,source):null,approved_by_user:true,at:new Date().toISOString()};
- writeNote(note,env);
- return {dest,candidate:cand,note};
+export async function status(task,{repo=process.cwd(),env=process.env,client}={}){
+ return locked(task,repo,env,'status',async ctx=>{
+  const c=ctx.note.candidates.at(-1);
+  if(!c||ctx.note.picked)return;
+  if(!runId(c.run_id)){
+   if(c.status==='UNKNOWN')c.error='run_id 없음: 해당 요청 수동 대조 필요. 재제출 금지';
+   return;
+  }
+  if(PENDING.includes(c.status)||['TIMEOUT','UNKNOWN'].includes(c.status)||
+    (c.status==='REVIEW_REQUIRED'&&c.awaiting_review===true)){
+   await inspect(ctx,c,client,300000);
+  }
+ });
+}
+// Approval is an explicit assertion about the exact bytes the user viewed/listened to.
+// --from additionally needs a user-confirmed conversion record, never an unrelated file.
+function converted(from,conversion,c,input,ctx){
+ if(from===undefined)return {data:input,conversion:null};
+ if(!conversion||ctx.t.sfx||ctx.note.output_class==='PIXEL_STATIC')fail('--from: 승인된 이미지 축소 변환 기록 필요');
+ const file=path.resolve(ctx.repo,from);
+ if(inside(ctx.repo,file)||path.extname(file).toLowerCase()!=='.png')fail('--from은 게임 저장소 밖 PNG만 허용');
+ const proof=JSON.parse(regular(path.resolve(ctx.repo,conversion)));
+ const data=regular(file);
+ const a=readPng(input),b=readPng(data);
+ if(proof?.operation!=='nearest-downscale'||proof.run_id!==c.run_id||proof.input_sha256!==sha(input)||
+    proof.output_sha256!==sha(data)||proof.approved_by_user!==true||!str(proof.reviewed_by)||
+    b.width>=a.width||b.height>=a.height||a.width*b.height!==a.height*b.width)
+  fail('--from: 허용한 변환의 입력·출력 해시와 사용자 확인 필요');
+ return {data,conversion:{file,operation:proof.operation,input_sha256:c.sha256,output_sha256:proof.output_sha256,
+  reviewed_by:proof.reviewed_by,approved_by_user:true}};
+}
+
+export async function pick(task,n,{repo=process.cwd(),approved=false,sha256,from,conversion,env=process.env,client}={}){
+ if(approved!==true)fail('pick에는 --approved가 필요함: 사용자가 직접 시각·청취 검토 후 고른 경우만 허용');
+ let chosen;
+ const result=await locked(task,repo,env,'pick',async ctx=>{
+  const {note,save,t,dest,dir}=ctx;
+  const c=note.candidates.find(c=>c.n===n||c.run_id===String(n));
+  if(!c)fail('후보 '+n+'이 없음(있는 번호: '+note.candidates.map(c=>c.n).join(', ')+')');
+  if(c.eligible!==true||c.status!=='REVIEW_REQUIRED'||!runId(c.run_id)||!c.candidate)fail('반입 불가: '+c.status,false);
+  if(!str(sha256)||sha256!==c.sha256)fail('--sha256으로 사용자가 확인한 정확한 후보 해시 필요');
+  if(!client)fail('승인 전 동일 run_id 재검사 필요');
+  const saved={...c,project_id:note.project_id,output_class:note.output_class};
+  const first=delivery(saved,c,note,t);
+  const fresh=await client.call('asset_inspect_run',{run_id:c.run_id});
+  let last;
+  try{last=delivery(fresh,c,note,t);}
+  catch(e){
+   c.inspections.push({at:now(),status:fresh?.status??'UNKNOWN',result_v1:fresh?.result_v1??null,error:e.message});
+   stop(ctx,c,'BLOCKED',e.message);
+   throw e;
+  }
+  if(hash(first)!==hash(last)||last.row.sha256!==sha256||last.row.path!==c.output||last.row.id!==c.artifact_id||
+    last.row.role!==c.role||hash(last.pixel_approval)!==hash(c.pixel_approval)||
+    c.candidate!==path.join(dir,c.intent_id+t.ext))conflict('납품 파일 또는 승인 변경');
+  const input=regular(c.candidate);
+  if(sha(input)!==sha256)conflict('후보 해시 불일치');
+  const {data,conversion:proof}=converted(from,conversion,c,input,ctx);
+  const errors=checkAsset(t.spec,()=>data);
+  if(errors.length)fail('매니페스트 규격에 맞지 않음: '+errors.join('; '),false);
+  ctx.recheck();
+  fs.mkdirSync(path.dirname(dest),{recursive:true});
+  ctx.recheck();
+  const tmp=dest+'.'+randomUUID()+'.tmp';
+  fs.writeFileSync(tmp,data,{flag:'wx'});
+  try{
+   ctx.recheck();
+   if(note.target_sha256===null)fs.linkSync(tmp,dest);
+   else fs.renameSync(tmp,dest);
+  }finally{if(stat(tmp))fs.unlinkSync(tmp);}
+  const digest=sha(regular(dest));
+  if(digest!==sha(data))conflict('복사 후 해시 오류');
+  note.picked={n:c.n,run_id:c.run_id,intent_id:c.intent_id,artifact_id:c.artifact_id,role:c.role,
+   source:c.output,candidate_sha256:sha256,conversion:proof,destination:note.file,sha256:digest,
+   review:t.sfx?'listening':'visual',approved_by_user:true,pixel_approval:c.pixel_approval,
+   game_ready:false,at:now()};
+  save();
+  chosen={candidate:c,dest};
+ });
+ return {...result,...chosen};
 }
 
 function parseArgs(argv){
  const [command,taskFile,...rest]=argv,opts={positional:[]};
- const FLAGS={'--repo':'repo','--candidates':'candidates','--seed':'seed','--interval':'interval','--timeout':'timeout','--from':'from'};
+ const FLAGS={'--repo':'repo','--candidates':'candidates','--seed':'seed','--interval':'interval','--timeout':'timeout','--from':'from','--conversion':'conversion','--sha256':'sha256'};
  for(let i=0;i<rest.length;i++){
   const a=rest[i];
   if(a==='--json')opts.json=true;
@@ -508,21 +769,25 @@ async function main(argv){
  if(!['generate','pick','status'].includes(command)||!taskFile)fail('사용법: assets.mjs <generate|pick|status> TASK.json [...]');
  const task=JSON.parse(fs.readFileSync(taskFile,'utf8'));
  const repo=path.resolve(opts.repo??process.cwd());
- if(command==='status'){
-  const note=readNote(task.task_id);
-  console.log(JSON.stringify(note,null,1));
-  return 0;
- }
- if(command==='pick'){
-  const [n]=opts.positional;
-  if(n===undefined)fail('pick에는 후보 번호가 필요함');
-  const {dest,candidate}=pick(task,/^\d+$/.test(n)?Number(n):n,{repo,approved:opts.approved===true,from:opts.from});
-  console.log(`후보 ${candidate.n}(run ${candidate.run_id}) → ${relSafe(repo,dest)}. 다음: task.mjs verify`);
-  return 0;
- }
- const client=new McpClient(serverCommand());
- await client.start();
+ let server;
+ const client={async call(...args){
+  if(!server){server=new McpClient(serverCommand());await server.start();}
+  return server.call(...args);
+ }};
  try{
+  if(command==='status'){
+   const {note}=await status(task,{repo,client});
+   console.log(JSON.stringify(note,null,1));
+   return note.picked||note.candidates.at(-1)?.eligible?0:1;
+  }
+  if(command==='pick'){
+   const [n]=opts.positional;
+   if(!n)fail('pick에는 후보 번호가 필요함');
+   const {dest,candidate}=await pick(task,/^\d{1,2}$/.test(n)?Number(n):n,{repo,client,approved:opts.approved,
+    sha256:opts.sha256,from:opts.from,conversion:opts.conversion});
+   console.log('후보 '+candidate.n+' → '+relSafe(repo,dest)+'. 다음: task.mjs verify');
+   return 0;
+  }
   const {note,file}=await generate(task,{repo,client,
    candidates:opts.candidates===undefined?1:int(opts.candidates,'--candidates'),
    seed:opts.seed===undefined?undefined:int(opts.seed,'--seed'),
@@ -531,13 +796,14 @@ async function main(argv){
    log:m=>console.error(m)});
   if(opts.json)console.log(JSON.stringify(note,null,1));
   else{
-   for(const c of note.candidates)console.log(`${c.n}\t${c.run_id??'-'}\t${c.status}${c.engine_status?`(${c.engine_status})`:''}\t${c.spec_errors===null?'-':c.spec_errors.length?'규격 불일치':'규격 OK'}\t${c.candidate??c.error??''}`);
-   console.log(`노트: ${file}`);
-   console.log('후보는 사용자가 보고(들고) 고른다. 이미지는 생성 원본(-raw)도 함께 보여 줄 것(규격 OK는 그림 내용을 보증하지 않음). 고르면: assets.mjs pick TASK.json <번호> --approved');
+   for(const c of note.candidates){
+    console.log(c.n,c.run_id??'-',c.status,c.error??'',c.eligible?c.candidate+' SHA256 '+c.sha256:'반입 금지');
+    if(c.diagnostics?.length)console.log('진단 전용',c.diagnostics);
+   }
+   console.log('노트: '+file+' 사용자 검토 후에만 pick TASK.json N --approved --sha256 HASH');
   }
-  const last=note.candidates.at(-1);
-  return last&&!['FAILED','TIMEOUT','BLOCKED'].includes(last.status)&&last.run_id?0:1;
- }finally{client.close();}
+  return note.candidates.at(-1)?.eligible?0:1;
+ }finally{server?.close();}
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){

@@ -34,7 +34,7 @@
 - 작업 파일: <작업 파일의 절대 경로>
 - 워크트리: <wave.mjs open이 알려 준 경로>. 모든 명령의 --repo와 고치는 파일은 이 경로 안이다. 본 저장소(<REPO>)와 다른 워크트리는 읽기만 한다.
 - 순서: (필요하면 open이 알려 준 명령으로 node_modules 등을 다시 만든 뒤) task.mjs start → 구현 → task.mjs verify → verify가 출력한 consult.mjs review → 지적마다 consult.mjs dispose. act로 처분한 지적은 고쳐서 다시 verify와 review를 한다.
-- 하지 않는 것: git commit·push, wave.mjs 실행, assets.mjs pick --approved, 작업 파일의 범위·수용 기준·검사 고치기.
+- 하지 않는 것: git commit·push, wave.mjs 실행, assets.mjs pick, 작업 파일의 범위·수용 기준·검사 고치기.
 - 사용자가 정할 일(새 고유명사, verify가 알린 구조 변경의 승인, 설계 문서와 어긋나는 요청, 고칠 수 없는 검사 기준)이 나오면 스스로 정하지 말고 task.mjs hold --reason "<물을 것>"으로 멈춘다.
 - 끝나면 알릴 것: verify 통과 여부, 리뷰 보고서 경로와 판정, 지적별 처분, "직접 확인"으로 남은 수용 기준, 보류했으면 그 이유.
 ```

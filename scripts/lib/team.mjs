@@ -1,4 +1,5 @@
 // 작업 계획은 오프라인에서 만든다. 실제 호출은 studio.mjs run에서만 한다.
+import {planner,critic} from './moonshot.mjs';
 const providers=['codex','claude','grok','gemini'];
 const preferred={
  'gameplay-programmer':'codex','ui-programmer':'codex','technical-artist':'codex',
@@ -36,6 +37,9 @@ export function planTeam(input,role,lookup){
  if(count>=7)roles.push('game-designer','systems-designer');
  const jobs=team.specialists===undefined?[...new Set(roles)].map(role=>({role})):team.specialists;
  if(!Array.isArray(jobs)||!jobs.length)throw Error('team.specialists는 비어 있지 않은 배열');
+ const countRole=r=>jobs.filter(j=>j?.role===r).length;
+ if(countRole(planner)>1||countRole(critic)>1||(countRole(critic)&&!countRole(planner)))
+  throw Error('문샷 기획자와 반론자는 각 한 명까지 배정하며 반론에는 기획자가 필요함');
  const deputies=team.deputies===undefined?(jobs.length>=4?2:jobs.length>=3?1:0):team.deputies;
  if(![0,1,2].includes(deputies))throw Error('team.deputies는 0, 1, 2 중 하나');
  const assign=(job,i,deputy)=>{

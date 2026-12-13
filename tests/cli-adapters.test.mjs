@@ -1,6 +1,7 @@
 // codex, agy, grok 어댑터의 명령 인자와 응답 해석 테스트. 실제 CLI는 부르지 않는다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {probe} from '../scripts/lib/cli.mjs';
 import * as codex from '../scripts/lib/adapters/codex.mjs';
 import * as agy from '../scripts/lib/adapters/agy.mjs';
 import * as grok from '../scripts/lib/adapters/grok.mjs';
@@ -130,4 +131,21 @@ test('claude·grok: CLI가 알려 준 비용이 있을 때만 cost_usd를 남긴
  const g={sessionId:'g1',stopReason:'end_turn',text:'{"summary":"s"}',usage:{input_tokens:10,output_tokens:5}};
  assert.equal(grok.parse(JSON.stringify({...g,total_cost_usd:0.002}),{session:'g1'}).cost_usd,0.002);
  assert.equal('cost_usd' in grok.parse(JSON.stringify(g),{session:'g1'}),false);
+});
+
+test('Codex 셸 실패를 제출 성공으로 오인하지 않고 복구한 명령은 인정한다',()=>{
+ const command=exit_code=>JSON.stringify({type:'item.completed',item:{type:'command_execution',exit_code}});
+ const done=[{type:'item.completed',item:{type:'agent_message',text:'{}'}},{type:'turn.completed'}].map(JSON.stringify);
+ assert.throws(()=>codex.parse([command(1),...done].join('\n')),/CODEX_SHELL_UNVERIFIED/);
+ assert.deepEqual(codex.parse([command(1),command(0),...done].join('\n')).result,{});
+});
+
+test('버전 조회 시간 초과만 한 번 복구한다',()=>{
+ const seen=[];
+ const spawn=(_,args)=>{
+  seen.push(args.at(-1));
+  return seen.length===1||args.at(-1)==='--help'?{error:{code:'ETIMEDOUT'}}:{stdout:'version'};
+ };
+ assert.throws(()=>probe('Node',process.execPath,[],[],{spawn}),/시간 초과/);
+ assert.deepEqual(seen,['--version','--version','--help']);
 });

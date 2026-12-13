@@ -33,7 +33,7 @@ export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {loadKinds,docDirectives,docContents,stateFile} from './task.mjs';
-import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,HOSTS} from './lib/host.mjs';
+import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
 
 function fail(m){throw Object.assign(Error(m),{usage:true});}
@@ -164,7 +164,7 @@ export function timeoutMsFrom(minutes){
 export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  author??=host;
- if(author===host)authorModel??=env[HOST_MODEL_ENV];
+ if(author===host)authorModel??=hostModel(host,env);
  if(!reviewer){
   const family=familyOf(author,authorModel);
   reviewer=pickReviewer(family,Object.keys(ADAPTERS).filter(n=>ADAPTERS[n].reader!=='inline'));

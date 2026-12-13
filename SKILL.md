@@ -19,12 +19,12 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 - **커밋·푸시는 사용자가 시킬 때만 한다.** 준비 변경(애드온, 마일스톤 문서, 갱신한 도구)과 끝난 작업은 다음 작업을 start하기 전에 사용자에게 커밋을 묻는다. 리뷰는 시작 커밋과의 diff를 보므로 커밋하지 않은 변경은 다음 리뷰에 섞인다.
 - **변경은 `scope.paths` 안에서만 한다.** 작업 파일과 작업 중 메모는 게임 저장소 밖(`~/.hf-game-studio/` 아래 등)이나 `.gitignore`된 곳에 둔다.
 - **검사 기준 파일은 고치지 않는다.** 스키마, 애셋 매니페스트, 용어집, 정적 검사 설정, 참조 이미지는 범위에 넣을 수 없고 verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
-- **그림과 소리는 사용자가 보고 듣고 승인한다.** `assets.mjs pick --approved`는 사용자의 승인을 뜻하므로 리드가 혼자 붙이지 않는다. 승인 전 애셋은 아틀라스나 장면에 넣지 않는다.
+- **그림과 소리는 사용자가 보고 듣고 승인한다.** `assets.mjs pick TASK.json N --sha256 HASH --approved`는 사용자의 승인을 받은 후보 해시로만 실행한다. 리드가 임의로 승인하지 않는다. 승인 전 애셋은 아틀라스나 장면에 넣지 않는다.
 - **전문가는 읽기 전용이다.** 결과는 리드가 검수해 범위 안 파일로 쓴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 답을 버린다).
 - **요청이 설계 문서와 어긋나면 사용자가 정한다.** GDD의 "범위 밖"에 있는 기능을 요청받는 등 요청과 `design/` 문서가 맞지 않으면 어느 쪽을 따를지 사용자에게 묻는다. 요청을 따르기로 하면 리드가 설계 문서를 먼저 고쳐 마일스톤 준비 변경에 넣는다(작업의 `scope.paths`에는 넣지 않는다).
 - **새 용어와 넓어지는 구조는 사용자가 정한다.** 작가가 낸 새 고유명사는 사용자에게 물어 용어집에 넣을지 정한다. verify가 구조 변경을 "차단"이나 "승인 필요"로 알리면 그 구조가 요청에 정말 필요한지 사용자에게 묻는다.
 - **설계 문서는 통째로 읽지 않는다.** 작업 파일의 `context_sections`에 적은 섹션만 읽는다.
-- **Claude Code가 아닌 호스트는 `HFGS_HOST=codex|agy|gemini`를 환경에 둔다.** 모든 호스트는 실제 `HFGS_HOST_MODEL`을 기록한다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.
+- **Codex는 현재 세션에서 총괄을 감지한다.** 자동 감지가 안 되면 `HFGS_HOST=codex|agy|gemini`와 실제 `HFGS_HOST_MODEL`을 지정한다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.
 
 ## 처음 한 번
 
@@ -75,6 +75,8 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 | godot-scene | 리드 (Godot 4.7) | ui-programmer | `godot-check.mjs all`; 화면 동작은 `acceptance_commands`의 `godot-playtest.mjs`, 모양은 `shot` 프레임을 사람이 봄. 정적: 구조 검사 | `godot-playtest.mjs`나 `godot-check.mjs shot` 수용 검사(또는 `no_visual_check`) |
 
 ## 검토 스킬
+
+차별화·전제 전환은 [문샷 기획과 반론](skills/gs-moonshot/SKILL.md)을 쓴다.
 
 필요한 부분만 읽는다. `gs-balance-check` 수치·전략, `gs-design-review` GDD 구현성, `gs-scope-check` 범위, `gs-inspect` 문서·코드·작업 기록·실험 차이. `gs-research`와 `gs-experiment`는 조사 노트와 실험 카드를 design/에 쓴다.
 

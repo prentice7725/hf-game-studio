@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {resolveHost,normalizeHost,hostWarning,hostFamily,familyOf,pickReviewer,HOSTS,leadEligibility,assertLeadModel} from '../scripts/lib/host.mjs';
+import {hostModel,resolveHost,normalizeHost,hostWarning,hostFamily,familyOf,pickReviewer,HOSTS,leadEligibility,assertLeadModel} from '../scripts/lib/host.mjs';
 import * as claude from '../scripts/lib/adapters/claude.mjs';
 import {ADAPTERS} from '../scripts/lib/adapters/index.mjs';
 import {plan as taskPlan,start,verify} from '../scripts/task.mjs';
@@ -188,4 +188,28 @@ test('총괄은 허용된 모델만 맡고 Luna와 미확인 모델은 거절한
   acceptance_commands:[`node -e "process.exit(require('fs').readFileSync('a.txt','utf8').trim()==='two'?0:1)"`]};
  assert.throws(()=>start(task,{repo:dir,env,host:'agy'}),/LEAD_MODEL_BELOW_MINIMUM/);
  assert.doesNotThrow(()=>start(task,{repo:dir,env:{HFGS_HOME:tmp(),HFGS_HOST_MODEL:'gemini-4-neon-xhigh'},host:'agy'}));
+});
+
+test('Codex UUIDv7 현재 대화만 식별하고 최신 총괄과 다른 선언을 거부한다',t=>{
+ const home=tmp(),id='01a268b7-e2de-7a71-a1e1-10ed9a4d359d';
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const dir=path.join(home,'sessions','2026','12','12');
+ fs.mkdirSync(dir,{recursive:true});
+ const file=path.join(dir,'rollout-session-'+id+'.jsonl');
+ const env={CODEX_HOME:home,CODEX_THREAD_ID:id};
+ const row=(type,payload)=>JSON.stringify({type,payload})+'\n';
+ const turn=model=>row('turn_context',{model});
+ assert.equal(resolveHost({env}).host,'codex');
+ assert.equal(hostModel('codex',env),undefined);
+ assert.equal(resolveHost({env:{CODEX_THREAD_ID:'../../other'}}).source,'default');
+ fs.writeFileSync(file,row('session_meta',{id:'other'})+turn('gpt-6.3-astra'));
+ assert.equal(hostModel('codex',env),undefined);
+ fs.writeFileSync(file,row('session_meta',{id})+turn('gpt-6-luna')+turn('gpt-6.3-astra')+row('message',{model:'other'}));
+ assert.equal(hostModel('codex',env),'gpt-6.3-astra');
+ assert.equal(hostModel('claude',env),undefined);
+ fs.appendFileSync(file,turn('gpt-6-luna'));
+ assert.throws(()=>assertLeadModel(hostModel('codex',env)),/LEAD_MODEL/);
+ assert.throws(()=>hostModel('codex',{...env,HFGS_HOST_MODEL:'gpt-6.3-astra'}),/DIRECTOR_CHANGED/);
+ fs.appendFileSync(file,'{"type":');
+ assert.equal(hostModel('codex',env),undefined);
 });

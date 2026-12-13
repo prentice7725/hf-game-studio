@@ -66,7 +66,7 @@ export function strictSchema(schema){
 // ── Windows 샌드박스 ──
 // Codex는 Windows에서 셸 명령을 전용 샌드박스 사용자로 실행한다. 그 사용자로 프로세스를 띄우지 못하면
 // (CreateProcessAsUserW failed: 5 등) 읽기 명령도 못 하고 "못 했다"는 답만 돌아온다. Store판(MSIX) pwsh가 흔한 원인이다.
-export const SANDBOX_FAILURE=/CreateProcess(?:AsUser|WithLogon)W failed: (?:5|1312)\b|setup refresh (?:failed|had errors)|helper_unknown_error/i;
+export const SANDBOX_FAILURE=/registered Core process has no package identity|CreateProcess(?:AsUser|WithLogon)W failed: (?:5|1312)\b|setup refresh (?:failed|had errors)|helper_unknown_error/i;
 export const WINDOWS_SANDBOX_ENV='HFGS_CODEX_WINDOWS_SANDBOX';
 export const SANDBOX_HINT='pwsh가 WindowsApps 아래의 패키지판(Store/MSIX)이면 제거하고(Get-AppxPackage Microsoft.PowerShell | Remove-AppxPackage) '
  +`PowerShell GitHub 릴리스의 MSI판을 설치할 것. 또는 호환되는 Windows 11이면 ${WINDOWS_SANDBOX_ENV}=mxc(관리자 설정 없음), 아니면 ${WINDOWS_SANDBOX_ENV}=unelevated로 다시 시도(격리가 약해짐). 그대로 다시 돌리면 같은 이유로 실패한다`;
@@ -95,19 +95,23 @@ export function command({repo,prompt,schema,options={},cli,dir}){
 }
 
 export function diagnose(stdout,stderr){
+ if(/registered Core process has no package identity/i.test(String(stderr)))return 'CODEX_WINDOWS_SANDBOX: Windows 데스크톱 등록과 별도 CLI의 패키지 식별 불일치';
  const text=String(stderr??'').slice(-8000)+'\n'+String(stdout??'').slice(-8000);
  return SANDBOX_FAILURE.test(text)?`CODEX_WINDOWS_SANDBOX: Codex가 Windows 샌드박스에서 프로세스를 띄우지 못함. ${SANDBOX_HINT}`:null;
 }
 
 // codex exec --json은 JSONL 이벤트를 낸다. 최종 메시지는 item.completed(agent_message)에 있다.
 export function parse(stdout){
+ let commands=0,succeeded=0;
  let session=null,text=null,completed=false,usage=null,sandboxFailure=null;
  for(const line of stdout.split(/\r?\n/).filter(s=>s.trim())){
   let e;try{e=JSON.parse(line);}catch{throw Error('Codex가 JSONL이 아닌 줄을 냄');}
   if(!e||typeof e.type!=='string')throw Error('Codex가 알 수 없는 이벤트를 냄');
   // 샌드박스가 셸을 띄우지 못하면 턴은 정상 종료되고 모델은 "못 했다"고만 답한다. 명령 실행 결과에서 직접 찾는다.
   // 실패한 명령만 본다. 성공한 명령의 출력(예: 이 파일을 cat한 내용)에 같은 문구가 있어도 샌드박스 실패가 아니다.
-  if(e.type==='item.completed'&&e.item?.type==='command_execution'&&e.item.exit_code!==0){
+  if(e.type==='item.completed'&&e.item?.type==='command_execution'){
+   commands++;
+   if(e.item.exit_code===0){succeeded++;continue;}
    const out=String(e.item.aggregated_output??'')+'\n'+String(e.item.error??'');
    const hit=out.split(/\r?\n/).find(l=>SANDBOX_FAILURE.test(l));
    if(hit&&!sandboxFailure)sandboxFailure=hit.trim().slice(0,200);
@@ -119,6 +123,7 @@ export function parse(stdout){
  }
  if(sandboxFailure)throw Error(`CODEX_WINDOWS_SANDBOX: 샌드박스 안에서 명령을 못 돌림("${sandboxFailure}"). ${SANDBOX_HINT}`);
  if(!completed||!text)throw Error('Codex 턴이 끝나지 않았거나 최종 메시지가 없음');
+ if(commands&&!succeeded)throw Error('CODEX_SHELL_UNVERIFIED: 셸 명령이 모두 실패함. studio.mjs smoke codex로 파일 읽기 확인 필요');
  // Codex의 cached_input_tokens는 input에 포함된 값이다(Claude 캐시 필드와 다름).
  return {session_id:session,result:JSON.parse(text),usage};
 }

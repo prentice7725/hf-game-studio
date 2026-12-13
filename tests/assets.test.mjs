@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,pickOutput,noteFile,PENDING} from '../scripts/assets.mjs';
+import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,noteFile,PENDING} from '../scripts/assets.mjs';
+import {createHash} from 'node:crypto';
 import {STUDIO_ROOT} from '../scripts/task.mjs';
 
 const example=name=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',name)));
@@ -25,9 +26,11 @@ export function wav(seconds,channels=2,rate=44100){
 
 // 가짜 MCP 서버. 동작은 환경변수로 정한다: FAKE_DIR(출력·호출 기록), FAKE_ROUTE=BLOCKED, FAKE_RUN=FAILED|BLOCKED, FAKE_PENDING=N(끝나기 전 inspect 횟수), FAKE_EXT=.png|.wav
 const FAKE=`
+import {createHash} from "node:crypto";
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+const project_id='merc-guild';
 const dir=process.env.FAKE_DIR,calls=path.join(dir,'calls.jsonl'),runs={};
 const log=(name,args)=>fs.appendFileSync(calls,JSON.stringify({name,args})+'\\n');
 const reply=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');
@@ -56,12 +59,20 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  if(name==='asset_inspect_run'){
   const run=runs[args.run_id];
   if(!run)return tool(msg.id,'Unknown run_id',true);
-  if(run.left-->0)return tool(msg.id,{run_id:args.run_id,status:run.left%2?'STARTING':'RUNNING',outputs:[]});
+  if(run.left-->0)return tool(msg.id,{project_id,run_id:args.run_id,status:run.left%2?'STARTING':'RUNNING',outputs:[]});
   const ext=process.env.FAKE_EXT??'.png',out=path.join(dir,args.run_id+ext),other=path.join(dir,args.run_id+'.flac');
   fs.copyFileSync(path.join(dir,'sample'+ext),out);fs.writeFileSync(other,'x');
   if(process.env.FAKE_RAW){fs.mkdirSync(path.join(dir,'010_generation'),{recursive:true});fs.writeFileSync(path.join(dir,'010_generation','gen_00001_.png'),'raw-'+args.run_id);}
-  if(process.env.FAKE_RUN==='FAILED')return tool(msg.id,{run_id:args.run_id,status:'FAILED',engine_status:'FAILED',outputs:[out],error:'Pixel Gate FAILED: 17951 colors',qa:[{step:'pixel_gate',status:'FAILED'}]});
-  return tool(msg.id,{run_id:args.run_id,status:'REVIEW_REQUIRED',engine_status:'CANDIDATE_READY_REVIEW_REQUIRED',outputs:[other,out],review_items:['CANDIDATE_READY_REVIEW_REQUIRED'],qa:[],game_ready:false,manifest:path.join(dir,'run_manifest.json')});
+  if(process.env.FAKE_RUN==='FAILED')return tool(msg.id,{project_id,run_id:args.run_id,status:'FAILED',engine_status:'FAILED',outputs:[out],error:'Pixel Gate FAILED: 17951 colors',qa:[{step:'pixel_gate',status:'FAILED'}]});
+  const audio=ext==='.wav';
+  const engine_status=audio?'AUDIO_CANDIDATE_READY_REVIEW_REQUIRED':'CANDIDATE_READY_REVIEW_REQUIRED';
+  const data=fs.readFileSync(out);
+  const row={id:'delivery',role:audio?'AUDIO_WAV':'TRANSPARENT_DELIVERY',usage:'CANDIDATE',path:out,
+   sha256:createHash('sha256').update(data).digest('hex'),bytes:data.length,bundle_id:null};
+  const result_v1={version:1,execution:'COMPLETED',technical_qa:'PASS',engine_status,review:audio?'LISTENING_REQUIRED':'HUMAN_REQUIRED',
+   next_actions:[audio?'REQUEST_LISTENING':'REQUEST_HUMAN_REVIEW'],game_ready:false,blocked_reason:null,dispatch:'CONFIRMED',artifacts:[row]};
+  return tool(msg.id,{project_id,run_id:args.run_id,status:'REVIEW_REQUIRED',engine_status,result_v1,outputs:[other,out],
+   review_items:[engine_status],qa:[],game_ready:false,manifest:path.join(dir,'run_manifest.json')});
  }
  tool(msg.id,'Unknown tool',true);
 });
@@ -205,18 +216,22 @@ test('target·briefArgs·prepareBrief: 매니페스트의 prompt가 brief가 되
  assert.equal(ae.workflow_id,edit.asset_pipeline.workflow_id);
  assert.equal(ae.reference_image,path.resolve(dir,edit.asset_pipeline.reference_image));
  const b=prepareBrief({workflow_preferences:{preset:'smoke'}},edit,{...te.spec,negative_prompt:'text, watermark'});
- assert.deepEqual(b.workflow_preferences,{preset:'smoke',id:edit.asset_pipeline.workflow_id,allow_experimental:true});
+ assert.deepEqual(b.workflow_preferences,{preset:'smoke',id:edit.asset_pipeline.workflow_id});
  assert.equal(b.negative_prompt,'text, watermark');
  assert.deepEqual(prepareBrief({workflow_preferences:{}},image,ti.spec).workflow_preferences,{});
  // 매니페스트 규격 → brief constraints(asset-pipeline이 리사이즈·배경 제거·용량 검사에 쓴다). 기존 constraints 항목은 남긴다.
  const base={constraints:{resolution:null,transparency:null,palette:[],silhouette:null,style:null}};
  assert.deepEqual(prepareBrief(base,image,ti.spec).constraints,{resolution:[256,256],transparency:true,max_file_kb:512,palette:[],silhouette:null,style:null});
- assert.deepEqual(prepareBrief(base,image,{...ti.spec,alpha:false,max_kb:undefined}).constraints,{resolution:[256,256],transparency:null,palette:[],silhouette:null,style:null});
+ assert.deepEqual(prepareBrief(base,image,{...ti.spec,alpha:false,max_kb:undefined}).constraints,{resolution:[256,256],transparency:false,palette:[],silhouette:null,style:null});
  assert.ok(!('constraints' in prepareBrief({},sfx,ts.spec)),'SFX에는 이미지 규격을 넣지 않는다');
  // PIXEL_STATIC은 생성 크기를 주지 않는다(128로 바로 그리면 노이즈). 알파·용량은 그대로 넘긴다.
  const pixel={...image,asset_pipeline:{...image.asset_pipeline,output_class:'PIXEL_STATIC'}};
- assert.deepEqual(prepareBrief(base,pixel,ti.spec).constraints,{transparency:true,max_file_kb:512,palette:[],silhouette:null,style:null});
- assert.ok(!('resolution' in prepareBrief({constraints:{resolution:[128,128]}},pixel,ti.spec).constraints),'brief에 있던 생성 크기도 지운다(Codex 리뷰 F2)');
+ assert.deepEqual(prepareBrief(base,pixel,ti.spec).constraints,{resolution:null,transparency:true,max_file_kb:512,palette:[],silhouette:null,style:null});
+ assert.equal(prepareBrief({constraints:{resolution:[128,128]}},pixel,ti.spec).constraints.resolution,null);
+ pixel.asset_pipeline.workflow_id='krea2_pixel64';
+ const native=prepareBrief({...base,workflow_preferences:{allow_experimental:true}},pixel,{...ti.spec,width:128,height:128});
+ assert.deepEqual(native.constraints.resolution,[64,64]);
+ assert.equal(native.workflow_preferences.allow_experimental,undefined);
 });
 
 test('target: prompt 없는 항목, 매니페스트에 없는 파일, 형식이 다른 output_class, 파일 둘은 거절',t=>{
@@ -228,13 +243,6 @@ test('target: prompt 없는 항목, 매니페스트에 없는 파일, 형식이 
  assert.throws(()=>target({...image,scope:{paths:['assets/portraits/merc-ash.png','assets/sfx/sword-swing.wav']}},{repo:dir}),/하나를 만든다/);
  fs.writeFileSync(manifest,JSON.stringify({assets:m.assets.map(({prompt,...rest})=>rest)}));
  assert.throws(()=>target(image,{repo:dir}),/prompt가 없음/);
-});
-
-test('pickOutput: 매니페스트 형식과 같은 출력(SFX는 flac이 아니라 wav)을 고른다',()=>{
- assert.equal(pickOutput(['a/x.flac','a/y.wav'],'.wav'),'a/y.wav');
- assert.equal(pickOutput([{path:'a/x.PNG'}],'.png'),'a/x.PNG');
- assert.equal(pickOutput(['a/x.flac'],'.wav'),null);
- assert.equal(pickOutput(undefined,'.png'),null);
 });
 
 test('generate: 후보 2개를 seed 순서대로 만들고, STARTING·RUNNING을 기다리며, 후보를 HFGS_HOME에 저장하고 규격을 검사한다',async t=>{
@@ -262,20 +270,8 @@ test('generate: 후보 2개를 seed 순서대로 만들고, STARTING·RUNNING을
  assert.equal(brief.prompt,JSON.parse(fs.readFileSync(path.join(dir,'design','asset-manifest.json'),'utf8')).assets[0].prompt);
  assert.match(logs.join('\n'),/경로: anima_base/);
  assert.match(logs.join('\n'),/후보 2: REVIEW_REQUIRED.*규격 OK/);
- // 다시 돌리면 후보 번호가 이어진다.
- const again=await withClient(server,client=>generate(task,{repo:dir,client,env,...quick}));
- assert.deepEqual(again.note.candidates.map(c=>c.n),[1,2,3]);
- assert.equal(again.note.candidates[2].seed,null);
-});
-
-test('generate: 이미지 후보 곁에 생성 단계 원본(010_generation)을 -raw로 남긴다',async t=>{
- const {dir,env}=repo(t),{server}=fake(t,{env:{FAKE_RAW:'1'}});
- const task=example('merc-portrait-pipeline.json'),logs=[];
- const {note}=await withClient(server,client=>generate(task,{repo:dir,client,env,log:m=>logs.push(m),...quick}));
- const [c]=note.candidates;
- assert.match(c.raw,/01-0+1-raw\.png$/);
- assert.equal(fs.readFileSync(c.raw,'utf8'),'raw-'+c.run_id);
- assert.match(logs.join('\n'),/생성 원본/);
+ await assert.rejects(generate(task,{repo:dir,client:{},env}),/재제출 금지/);
+ assert.equal(calls().filter(c=>c.name==='asset_generate').length,2);
 });
 
 test('generate: SFX는 wav 변환본을 후보로 삼고 매니페스트의 길이·채널 규격을 검사한다',async t=>{
@@ -285,12 +281,12 @@ test('generate: SFX는 wav 변환본을 후보로 삼고 매니페스트의 길�
  assert.match(note.candidates[0].candidate,/\.wav$/);
  assert.deepEqual(note.candidates[0].spec_errors,[]);
  // 규격이 틀린 결과는 저장하되 불일치를 적는다.
- const strict={...task};
+ const strict={...task,task_id:'strict'};
  const manifest=path.join(dir,'design','asset-manifest.json'),m=JSON.parse(fs.readFileSync(manifest,'utf8'));
  m.assets.find(a=>a.file===note.file).max_seconds=1;
  fs.writeFileSync(manifest,JSON.stringify(m));
  const {note:n2}=await withClient(server,client=>generate(strict,{repo:dir,client,env,...quick}));
- assert.match(n2.candidates[1].spec_errors.join(),/길이 1\.50초 > 1초/);
+ assert.match(n2.candidates[0].spec_errors.join(),/길이 1\.50초 > 1초/);
 });
 
 test('generate: 경로가 차단되면 생성 전에 멈추고, 생성이 차단·실패하면 재시도 없이 멈춘다',async t=>{
@@ -309,7 +305,8 @@ test('generate: 경로가 차단되면 생성 전에 멈추고, 생성이 차단
  assert.equal(r2.note.candidates.length,1,'실패 뒤에는 다음 후보를 만들지 않는다');
  assert.equal(r2.note.candidates[0].status,'FAILED');
  assert.match(r2.note.candidates[0].error,/Pixel Gate/);
- assert.ok(r2.note.candidates[0].candidate,'실패한 결과물도 사용자가 볼 수 있게 남긴다');
+ assert.equal(r2.note.candidates[0].candidate,null);
+ assert.equal(r2.note.candidates[0].diagnostics.length,1);
  assert.equal(failed.calls().filter(c=>c.name==='asset_generate').length,1);
 });
 
@@ -335,48 +332,277 @@ test('generate: 잘못된 작업 파일·옵션은 plan과 같은 기준으로 �
  assert.equal(calls().length,0);
 });
 
-test('pick: --approved 없이는 거절하고, 승인된 후보만 매니페스트 경로로 복사하고 노트에 남긴다',async t=>{
- const {dir,env}=repo(t),{server}=fake(t);
- const task=example('merc-portrait-pipeline.json');
- assert.throws(()=>pick(task,1,{repo:dir,env,approved:true}),/작업 노트가 없음/);
- const {note}=await withClient(server,client=>generate(task,{repo:dir,client,env,candidates:2,...quick}));
- assert.throws(()=>pick(task,1,{repo:dir,env}),/--approved가 필요함/);
- assert.throws(()=>pick(task,9,{repo:dir,env,approved:true}),/후보 9이 없음\(있는 번호: 1, 2\)/);
- const dest=path.join(dir,'assets','portraits','merc-ash.png');
- assert.ok(!fs.existsSync(dest));
- const r=pick(task,2,{repo:dir,env,approved:true});
- assert.equal(r.dest,dest);
- assert.ok(fs.readFileSync(dest).equals(fs.readFileSync(note.candidates[1].candidate)));
- const saved=JSON.parse(fs.readFileSync(noteFile(task.task_id,env),'utf8'));
- assert.equal(saved.picked.n,2);
- assert.equal(saved.picked.run_id,note.candidates[1].run_id);
- assert.equal(saved.picked.approved_by_user,true);
- // run_id로도 고를 수 있다.
- assert.equal(pick(task,note.candidates[0].run_id,{repo:dir,env,approved:true}).candidate.n,1);
-});
-
-test('pick: 규격에 맞지 않는 후보는 거절하고, 변환한 파일은 --from으로(저장소 밖) 넘긴다',async t=>{
- const {dir,env}=repo(t),{server}=fake(t);
- const task=example('merc-portrait-pipeline.json');
- const manifest=path.join(dir,'design','asset-manifest.json'),m=JSON.parse(fs.readFileSync(manifest,'utf8'));
- m.assets[0].width=128;m.assets[0].height=128;
- fs.writeFileSync(manifest,JSON.stringify(m));
- const {note}=await withClient(server,client=>generate(task,{repo:dir,client,env,...quick}));
- assert.match(note.candidates[0].spec_errors.join(),/너비 256, 기대 128/);
- assert.throws(()=>pick(task,1,{repo:dir,env,approved:true}),/매니페스트 규격에 맞지 않음.*--from/);
- const resized=path.join(env.HFGS_HOME,'resized.png');
- fs.writeFileSync(resized,png(128,128));
- assert.throws(()=>pick(task,1,{repo:dir,env,approved:true,from:'assets/portraits/merc-ash.png'}),/매니페스트 경로 자체/);
- const r=pick(task,1,{repo:dir,env,approved:true,from:resized});
- assert.ok(fs.existsSync(r.dest));
- assert.match(r.note.picked.from,/resized\.png$/);
- // 결과 파일이 없는 후보(차단)는 --from 없이는 고를 수 없다.
- const blocked=fake(t,{env:{FAKE_RUN:'BLOCKED'}});
- const other={...task,task_id:'blocked-task'};
- await withClient(blocked.server,client=>generate(other,{repo:dir,client,env,...quick}));
- assert.throws(()=>pick(other,1,{repo:dir,env,approved:true}),/결과 파일이 없음\(BLOCKED/);
-});
-
 test('PENDING은 task.mjs가 리드에게 기다리라고 하는 상태와 같다',()=>{
  assert.deepEqual(PENDING,['STARTING','RUNNING']);
+});
+
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+function harness(t,{audio=false,pixel=false}={}){
+ const {dir,env}=repo(t);
+ const task=example(audio?'sword-swing-sfx.json':'merc-portrait-pipeline.json');
+ if(pixel)Object.assign(task.asset_pipeline,{output_class:'PIXEL_STATIC',workflow_id:'krea2_pixel64'});
+ if(pixel){
+  const p=path.join(dir,task.assets_manifest),m=JSON.parse(fs.readFileSync(p));
+  Object.assign(m.assets[0],{width:64,height:64});
+  fs.writeFileSync(p,JSON.stringify(m));
+ }
+ const spec=target(task,{repo:dir}).spec,dest=path.join(dir,spec.file);
+ const file=noteFile(task.task_id,env);
+ const id='a'.repeat(32),workflow_id=pixel?'krea2_pixel64':'regular',project_id=task.asset_pipeline.project_id;
+ const output=path.join(env.HFGS_HOME,audio?'out.wav':'out.png');
+ const bytes=audio?wav(1.5):pixel?png(64,64):png(256,256);
+ fs.writeFileSync(output,bytes);
+ const sha256=digest(bytes);
+ const row={id:'one',role:audio?'AUDIO_WAV':'TRANSPARENT_DELIVERY',usage:'CANDIDATE',path:output,bytes:bytes.length,sha256,bundle_id:null};
+ const engine_status=audio?'AUDIO_CANDIDATE_READY_REVIEW_REQUIRED':pixel?'EXPORT_READY_REVIEW_REQUIRED':'CANDIDATE_READY_REVIEW_REQUIRED';
+ const answer={run_id:id,project_id,status:'REVIEW_REQUIRED',engine_status,workflow_id,outputs:[output],
+  result_v1:{version:1,execution:'COMPLETED',review:audio?'LISTENING_REQUIRED':'HUMAN_REQUIRED',technical_qa:'PASS',
+   dispatch:'CONFIRMED',engine_status,game_ready:false,blocked_reason:null,artifacts:[row],
+   next_actions:[audio?'REQUEST_LISTENING':'REQUEST_HUMAN_REVIEW']}};
+ const read=()=>JSON.parse(fs.readFileSync(file));
+ const calls=[],hooks={};
+ const client={async call(name,args){
+  calls.push(name);
+  if(name==='asset_build_brief')return {status:'BRIEF_READY',brief:{asset_id:args.asset_id,output_class:args.requested_output_type,
+   workflow_preferences:{allow_experimental:true},project_id}};
+  if(name==='asset_route'){
+   assert.ok(!args.brief.workflow_preferences.allow_experimental);
+   return {status:'ROUTED',selected_pipeline:task.asset_pipeline.output_class,selected_workflow:workflow_id,...hooks.route};
+  }
+  if(name==='asset_generate'){
+   const note=read(),c=note.candidates.at(-1);
+   assert.equal(note.project_id,project_id);
+   assert.equal(note.file,spec.file);
+   assert.equal(c.workflow_id,workflow_id);
+   assert.equal(c.status,'UNKNOWN');
+   assert.equal(c.seed,args.seed);
+   assert.ok(c.intent_id);
+   for(const key of ['spec_sha256','task_sha256','brief_sha256'])assert.match(note[key],/^[a-f0-9]{64}$/);
+   return hooks.generate?hooks.generate():{status:'RUNNING',run_id:id};
+  }
+  assert.equal(name,'asset_inspect_run');
+  assert.equal(args.run_id,id);
+  assert.equal(read().candidates[0].run_id,id);
+  return hooks.inspect?hooks.inspect():structuredClone(answer);
+ }};
+ const options={client,repo:dir,env,...quick};
+ const run=overrides=>generate(task,{...options,...overrides});
+ const choose=overrides=>pick(task,1,{...options,approved:true,sha256,...overrides});
+ const check=(count=1)=>{
+  assert.equal(calls.filter(n=>n==='asset_generate').length,count);
+  assert.equal(fs.existsSync(dest),false);
+ };
+ return {run,choose,check,read,file,dest,task,options,hooks,answer,output,sha256,calls,id,dir,env};
+}
+
+test('F2 실험 동의가 없는 강등 경로는 차단하며 일반 작업 재시도는 재제출하지 않는다',async t=>{
+ const h=harness(t);
+ h.task.asset_pipeline.workflow_id='regular';
+ h.hooks.route={workflow_status:'EXPERIMENTAL'};
+ await assert.rejects(h.run({candidates:3}),/BLOCKED/);
+ h.check(0);
+});
+
+test('F3 실패 원본, 구형 응답, 역할·QA·해시·검토 상태 이상은 진단만 허용한다',async t=>{
+ for(const mutate of [
+  r=>{r.status='FAILED';},r=>{delete r.result_v1;},
+  (r,v)=>{v.review='TECHNICAL_REQUIRED';},(r,v)=>{v.technical_qa='UNKNOWN';},
+  (r,v)=>{v.execution='BLOCKED';},(r,v)=>{v.blocked_reason={code:'HASH_MISMATCH'};},
+  (r,v)=>{v.artifacts[0].role='IMAGE';},(r,v)=>{v.artifacts[0].usage='DIAGNOSTIC';},
+  (r,v)=>{v.artifacts.push({...v.artifacts[0],id:'two'});},
+  (r,v)=>{v.artifacts[0].sha256='0'.repeat(64);},r=>{r.project_id='other';}
+ ]){
+  const h=harness(t);
+  mutate(h.answer,h.answer.result_v1);
+  await h.run({candidates:3});
+  assert.equal(h.read().candidates[0].candidate,null);
+  await assert.rejects(h.choose());
+  await assert.rejects(h.run(),/CONFLICT/);
+  h.check();
+ }
+});
+
+test('F4 타임아웃·연결 종료 후 status는 같은 id만 검사하고 새 요청을 보내지 않는다',async t=>{
+ for(const timeout of [true,false]){
+  const h=harness(t);
+  h.hooks.inspect=()=>{throw Error('disconnected');};
+  await h.run({candidates:3,timeoutMs:timeout?0:5000});
+  assert.equal(h.read().candidates[0].status,timeout?'TIMEOUT':'UNKNOWN');
+  delete h.hooks.inspect;
+  const before=h.calls.length;
+  await status(h.task,h.options);
+  assert.deepEqual(h.calls.slice(before),['asset_inspect_run']);
+  assert.equal(h.read().candidates[0].status,'REVIEW_REQUIRED');
+  await assert.rejects(h.run(),/재제출/);
+  h.check();
+ }
+});
+
+test('F5 응답 유실 전 의도 기록, 동시 실행·다른 프로젝트·손상 노트 재사용 거절',async t=>{
+ const h=harness(t);
+ let release;
+ const delay=new Promise(resolve=>{release=resolve;});
+ let entered;
+ const started=new Promise(resolve=>{entered=resolve;});
+ h.hooks.generate=async()=>{entered();await delay;throw Error('response lost');};
+ const running=h.run({seed:123,candidates:3});
+ await started;
+ try{await assert.rejects(h.run(),/동시 실행/);}finally{release();}
+ await running;
+ const c=h.read().candidates[0];
+ assert.equal(c.status,'UNKNOWN');assert.equal(c.seed,123);assert.equal(c.run_id,null);
+ assert.match(c.error,/수동 대조/);
+ const before=h.calls.length;
+ await status(h.task,h.options);
+ await assert.rejects(h.run(),/재제출/);
+ const other=structuredClone(h.task);
+ other.asset_pipeline.project_id='other';
+ const original=fs.readFileSync(h.file);
+ for(const op of [generate,status])await assert.rejects(op(other,h.options),/CONFLICT/);
+ assert.deepEqual(fs.readFileSync(h.file),original);
+ fs.writeFileSync(h.file,'{');
+ await assert.rejects(h.run(),/노트 읽기 실패/);
+ assert.equal(fs.readFileSync(h.file,'utf8'),'{');
+ assert.equal(h.calls.length,before);
+ h.check();
+});
+
+test('F5 중단 상태는 어떤 경우에도 다음 후보를 제출하지 않는다',async t=>{
+ for(const status of ['FAILED','BLOCKED','UNAVAILABLE','TIMEOUT','UNKNOWN','NEW_STATE']){
+  const h=harness(t);
+  h.answer.status=status;
+  await h.run({candidates:4});
+  await assert.rejects(h.choose());
+  h.check();
+ }
+});
+
+test('pick: 사용자 확인과 정확한 해시, 저장본과 같은 실행의 최신 검증이 모두 필요하다',async t=>{
+ for(const audio of [false,true]){
+  const h=harness(t,{audio});
+  await h.run();
+  await assert.rejects(h.choose({approved:false}),/--approved/);
+  await assert.rejects(h.choose({sha256:undefined}),/--sha256/);
+  await assert.rejects(h.choose({sha256:'bad'}),/--sha256/);
+  h.check();
+  const picked=await pick(h.task,h.id,{...h.options,approved:true,sha256:h.sha256});
+  assert.equal(picked.dest,h.dest);
+  assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+  assert.equal(h.read().picked.game_ready,false);
+  assert.equal(h.read().picked.review,audio?'listening':'visual');
+  await assert.rejects(h.choose(),/이미 반입/);
+ }
+});
+
+test('pick: 생성 후 변경된 해시, 증거, 규격, 경로와 변환 파일을 거절한다',async t=>{
+ for(const change of ['candidate','source','fresh','saved','spec','from','destination','link']){
+  const h=harness(t);
+  await h.run();
+  const note=h.read(),args={};
+  if(change==='candidate')fs.appendFileSync(note.candidates[0].candidate,'tamper');
+  if(change==='source')fs.appendFileSync(h.output,'tamper');
+  if(change==='fresh')h.answer.result_v1.technical_qa='FAIL';
+  if(change==='saved'){
+   note.candidates[0].result_v1.artifacts[0].usage='REVIEW_ONLY';
+   fs.writeFileSync(h.file,JSON.stringify(note));
+  }
+  if(change==='spec'){
+   const p=path.join(h.dir,h.task.assets_manifest),m=JSON.parse(fs.readFileSync(p));
+   m.assets[0].width=128;fs.writeFileSync(p,JSON.stringify(m));
+  }
+  if(change==='destination'){
+   fs.mkdirSync(path.dirname(h.dest),{recursive:true});fs.writeFileSync(h.dest,'existing');
+  }
+  if(change==='link')fs.symlinkSync(h.env.HFGS_HOME,path.join(h.dir,'assets'),'junction');
+  if(change==='from'){
+   args.from=path.join(h.env.HFGS_HOME,'external.png');
+   args.conversion=args.from+'.json';
+   fs.writeFileSync(args.from,png(128,128));
+   fs.writeFileSync(args.conversion,JSON.stringify({operation:'nearest-downscale',run_id:h.id,input_sha256:h.sha256,
+    output_sha256:'0'.repeat(64),approved_by_user:true,reviewed_by:'tester'}));
+  }
+  await assert.rejects(h.choose(args));
+  if(change==='destination')assert.equal(fs.readFileSync(h.dest,'utf8'),'existing');
+  else h.check();
+ }
+});
+
+test('Pixel64: 마스터만 승인되거나 투명 승인 해시가 없으면 반입하지 않는다',async t=>{
+ const h=harness(t,{pixel:true});
+ h.answer.result_v1.review='APPROVED_FOR_SCOPE';
+ h.answer.result_v1.next_actions=['CHECK_TARGET_IMPORT'];
+ h.answer.result_v1.artifacts[0].usage='APPROVED_FOR_SCOPE';
+ await h.run({candidates:2});
+ await assert.rejects(h.choose());
+ h.check();
+});
+
+test('Pixel64: 기술 검토 후 같은 ID로 마스터와 투명 승인 근거를 다시 검사한다',async t=>{
+ for(const corrupt of [true,false]){
+  const h=harness(t,{pixel:true}),v=h.answer.result_v1;
+  v.review='RESOLUTION_REQUIRED';
+  await h.run({candidates:3});
+  h.check();
+  await assert.rejects(h.choose());
+  const record=path.join(h.env.HFGS_HOME,'approval_record.json');
+  const master=path.join(h.env.HFGS_HOME,'opaque.png');
+  fs.writeFileSync(master,png(64,64,2));
+  const approval={approved_export:master,approved_export_sha256:digest(fs.readFileSync(master)),reviewed_by:'tester',
+   approved_at:'2026-12-12T00:00:00Z',status:'APPROVED_STATIC_MASTER',delivery:{transparent:h.output,transparent_sha256:h.sha256}};
+  fs.writeFileSync(record,JSON.stringify(approval));
+  h.answer.manifest=path.join(h.env.HFGS_HOME,'run_manifest.json');
+  h.answer.static_approval={...approval,record,valid:true,transparent:h.output};
+  v.review='APPROVED_FOR_SCOPE';v.next_actions=['CHECK_TARGET_IMPORT'];
+  v.artifacts[0].usage='APPROVED_FOR_SCOPE';
+  await status(h.task,h.options);
+  assert.ok(h.read().candidates[0].eligible);
+  h.check();
+  if(corrupt){
+   approval.delivery.transparent_sha256='0'.repeat(64);
+   fs.writeFileSync(record,JSON.stringify(approval));
+   await assert.rejects(h.choose(),/투명 승인/);
+   h.check();
+  }else{
+   await h.choose();
+   assert.equal(h.read().picked.pixel_approval.master_sha256,approval.approved_export_sha256);
+   assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+  }
+ }
+});
+
+test('pick --from: 원본과 변환본을 지정해 사용자가 승인한 축소만 허용한다',async t=>{
+ const h=harness(t);
+ const p=path.join(h.dir,h.task.assets_manifest),m=JSON.parse(fs.readFileSync(p));
+ Object.assign(m.assets[0],{width:128,height:128});
+ fs.writeFileSync(p,JSON.stringify(m));
+ await h.run({candidates:2});
+ await assert.rejects(h.choose(),/규격/);
+ const from=path.join(h.env.HFGS_HOME,'small.png'),conversion=from+'.json';
+ fs.writeFileSync(from,png(128,128));
+ const proof={operation:'nearest-downscale',run_id:h.id,input_sha256:h.sha256,output_sha256:digest(fs.readFileSync(from)),
+  approved_by_user:true,reviewed_by:'tester'};
+ await assert.rejects(h.choose({from}));
+ for(const wrong of [{approved_by_user:false},{operation:'paint'},{input_sha256:'0'.repeat(64)},{output_sha256:'f'.repeat(64)}]){
+  fs.writeFileSync(conversion,JSON.stringify({...proof,...wrong}));
+  await assert.rejects(h.choose({from,conversion}));
+  h.check();
+ }
+ fs.writeFileSync(conversion,JSON.stringify(proof));
+ await h.choose({from,conversion});
+ assert.equal(digest(fs.readFileSync(h.dest)),proof.output_sha256);
+ assert.equal(h.read().picked.conversion.input_sha256,h.sha256);
+});
+
+test('task_id가 같아도 대상이 바뀌면 생성·상태·반입을 전부 차단한다',async t=>{
+ const h=harness(t);
+ await h.run();
+ const p=path.join(h.dir,h.task.assets_manifest),m=JSON.parse(fs.readFileSync(p));
+ const next='assets/new.png';
+ m.assets.push({...m.assets[0],file:next});fs.writeFileSync(p,JSON.stringify(m));
+ h.task.scope.paths=[next];
+ const before=fs.readFileSync(h.file);
+ for(const op of [h.run,()=>status(h.task,h.options),h.choose])await assert.rejects(op(),/CONFLICT/);
+ assert.deepEqual(fs.readFileSync(h.file),before);
+ assert.equal(fs.existsSync(path.join(h.dir,next)),false);
+ h.check();
 });

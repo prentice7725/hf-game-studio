@@ -164,3 +164,28 @@ test('재배정은 지정한 실패 역할과 영향받는 부책임자만 다�
  assert.equal(r.usage.input_tokens,32);
  assert.deepEqual(r.pending,[]);
 });
+
+test('smoke codex는 프롬프트에 없는 파일 내용을 읽어야 통과한다',async()=>{
+ const invoke=async(id,{repo,prompt})=>{
+  const token=fs.readFileSync(path.join(repo,'probe.txt'),'utf8');
+  assert.equal(prompt.includes(token),false);
+  return {result:{...result,deliverable:token}};
+ };
+ assert.equal((await smoke('codex',env,{...mock,invoke})).status,'confirmed');
+ await assert.rejects(smoke('codex',env,{...mock,invoke:async()=>({result:{...result,deliverable:'OK'}})}),/CODEX_SHELL_UNVERIFIED/);
+});
+
+test('agy 조직 모델은 API 경로와 분리하고 작업별 지정을 우선한다',()=>{
+ const e={...env,HFGS_AGY_MODEL:'gemini-4-neon-high'};
+ const model=(gemini_backend,models={})=>doctor({models,gemini_backend},e,()=>({})).find(x=>x.provider==='gemini').model;
+ assert.equal(model('agy'),'gemini-4-neon-high');
+ assert.equal(model('agy',{gemini:'gemini-4-carbon-high'}),'gemini-4-carbon-high');
+ assert.equal(model('api'),'gemini-test');
+});
+
+test('동기 공급자 확인 후 병렬 전문가를 시작한다',async()=>{
+ const seen=[];
+ const s=state({specialists:[{role:'qa-engineer',provider:'codex'},{role:'writer',provider:'claude'}],deputies:0});
+ await dispatch(s,{...mock,probe:id=>{seen.push('probe '+id);return {};},invoke:async id=>{seen.push('call '+id);return {result};}});
+ assert.deepEqual(seen,['probe codex','probe claude','call codex','call claude']);
+});
