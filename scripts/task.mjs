@@ -22,7 +22,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS} from './lib/checks.mjs';
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
-import {resolveHost,hostFamily,hostWarning,HOSTS,HOST_MODEL_ENV,assertDirector} from './lib/host.mjs';
+import {resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
 import {assertIntegrated} from './lib/studio-report.mjs';
 import {isReview} from '../tools/quality-review.mjs';
@@ -145,11 +145,7 @@ export function docContents(docs,picked,{repo}){
  });
 }
 
-// asset_pipeline: 이미지·효과음은 리드가 asset-pipeline MCP 서버(asset_build_brief → asset_route → asset_generate → asset_inspect_run)로 직접 만든다.
-// Claude는 그림을 그리거나 소리를 합성할 수 없으므로 다른 길은 없다. output_class는 asset-pipeline의 출력 종류이고,
-// 어떤 종류를 쓸 수 있는지는 kind의 pipeline.output_classes가 정한다.
-// ComfyUI 워크플로는 모두 text-to-image라 참조 이미지 편집(art-edit)은 Codex·Grok CLI provider(codex_imagegen, grok_imagine)로만 된다.
-// 이 provider들은 실험적이고 자동 선택되지 않으므로 workflow_id로 명시한다.
+// 생성·조회·반입은 assets.mjs가 맡는다. workflow_id는 실험 동의 근거가 아니다.
 const PIPELINE_FIELDS=['project_id','output_class','duration_seconds','workflow_id','reference_image'];
 // asset_generate 직후 상태는 STARTING이고, 생성 중에는 RUNNING이다. 둘 다 끝난 상태가 아니다.
 const PIPELINE_PENDING=['STARTING','RUNNING'];
@@ -181,12 +177,17 @@ export function pipelineDirectives(p,{classes=[],repo=process.cwd(),scope=[],edi
   'reference images and design docs as absolute paths'];
  const noun=sfx?'sound effects':'images';
  return [
-  `Generate ${noun} only through the asset_pipeline MCP tools: asset_build_brief (${args.join(', ')}) → asset_route → asset_generate → asset_inspect_run. Never ${sfx?'synthesize, record, download or edit audio':'draw, synthesize, download or edit images'} by any other means.`,
-  ...(p.workflow_id?[`Use workflow "${p.workflow_id}" only: pass workflow_id "${p.workflow_id}" to asset_build_brief, then set workflow_preferences {"id": "${p.workflow_id}", "allow_experimental": true} in the returned brief before asset_route and asset_generate.`]:[]),
-  ...(ref?[`Edit from this reference image: pass reference_image "${ref}" to asset_build_brief. Keep the character's identity, silhouette, palette and outfit from it; change only what the objective asks.`]:[]),
-  'Call asset_generate once per asset. On a BLOCKED, UNAVAILABLE or FAILED result do not retry, change provider or work around it: stop and ask the user, quoting the tool status and error_code.',
-  `Poll asset_inspect_run until its status is no longer ${PIPELINE_PENDING.join(' or ')} before doing anything else; a run left pending never completes. Then copy the produced ${sfx?'PCM WAV':'image'} to its manifest path. Only ${sfx?'convert format':'resize or convert format'} to meet the manifest; do not ${sfx?'re-edit':'repaint'} it.`,
-  'Record every run_id with its final status and review state in the task note. Pipeline output stays a candidate (REVIEW_REQUIRED, game_ready=false) until the user has looked at or listened to it and approved it.'
+  `Generate ${noun} only via assets.mjs generate TASK.json --repo REPO. Never call MCP directly. The script runs asset_build_brief (${args.join(', ')}) → finalize brief → asset_route → asset_generate → asset_inspect_run. Never ${sfx?'synthesize, record, download or edit audio':'draw, synthesize, download or edit images'} by any other means.`,
+  ...(p.workflow_id?[`Use workflow_id "${p.workflow_id}" only.`]:[]),
+  `A workflow ID is not consent. Never set allow_experimental. Experimental routes without verifiable user consent are BLOCKED.`,
+  ...(ref?[`The script provides reference_image "${ref}" to asset_build_brief. Keep the character's identity, silhouette, palette and outfit from it; change only what the objective asks.`]:[]),
+  'Use one candidate by default, up to 8 only as explicitly authorized. The script records each intent before submission. Never resubmit on task retry.',
+  `Use assets.mjs status TASK.json --repo REPO for stored run_id only. The script polls asset_inspect_run until its status is no longer ${PIPELINE_PENDING.join(' or ')} or the deadline expires. If run_id was lost, stop at UNKNOWN for manual reconciliation.`,
+  'On FAILED, BLOCKED, UNAVAILABLE, TIMEOUT, UNKNOWN, unexpected status, integrity error, ambiguous delivery or pending technical review, stop and ask the user. No further submissions or provider changes.',
+  `Require result_v1 QA and verified hashes. ${sfx?'Only AUDIO_WAV is eligible. Have the user listen before selection. No --from.':'Require TRANSPARENT_DELIVERY for transparency. Failed raw files are diagnostic only. Legacy results without QA or roles are review only.'}`,
+  ...(p.output_class==='NONPIXEL_IMAGE'?['Only proportional nearest-downscale of a nonpixel PNG may use --from FILE --conversion RECORD.json with run_id, both hashes and explicit user confirmation.']:[]),
+  ...(p.output_class==='PIXEL_STATIC'?['Keep resolution null unless krea2_pixel64 is explicit ([64,64]). Preserve delivery alpha and max_kb. Require Pixel64 master and applicable transparent approvals. No --from.']:[]),
+  'Never copy directly. Only after the user reviews and selects the exact candidate hash, use assets.mjs pick TASK.json N --approved --sha256 HASH --repo REPO. Never auto-approve. Import leaves game_ready=false.'
  ];
 }
 
@@ -394,7 +395,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
   // asset-pipeline(PR 43 이후)의 PIXEL_STATIC은 32색 양자화 뒤 Pixel Gate를 돈다. 그런데 규격 검사와 Pixel Gate는 크기·알파·용량·색 수만 봐서
   // 캐릭터가 아닌 색 덩어리도 통과한다(마일스톤 3 실측). 매니페스트 크기는 생성 크기로 넘기지 않는다(assets.mjs prepareBrief).
   if(input.asset_pipeline.output_class==='PIXEL_STATIC')
-   warn('PIXEL_STATIC 후보는 규격 OK·Pixel Gate PASS여도 엉터리 그림일 수 있음: 사용자에게 후보와 생성 원본(-raw)을 함께 보여 줄 것. 생성은 워크플로 기본 크기라 후보가 매니페스트보다 크면 리드가 최근접 축소만 해서 pick --from으로 넘긴다');
+   warn('PIXEL_STATIC 후보는 규격 OK·Pixel Gate PASS여도 엉터리 그림일 수 있음: 실패 원본은 진단 전용. 사용자 시각 검토와 Pixel64 마스터·해당 투명본 승인 근거 필요. --from 금지');
  }else if(kind.pipeline?.required)fail(`${input.kind} 작업은 asset_pipeline이 필요함: Claude는 ${kind.pipeline.output_classes.includes('SFX')?'소리를 합성':'그림을 그릴'} 수 없어 asset-pipeline MCP로만 만든다`);
  // 검사 기준 파일을 작업 범위에 넣으면 기준을 느슨하게 고쳐 통과시킬 수 있다. 새 인물·새 규격은 사용자와 상의해 따로 고친다.
  const st=staticPlan(input,kind,{repo});
@@ -519,7 +520,8 @@ export function writeState(state,env=process.env){
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
 export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
- assertDirector(env[HOST_MODEL_ENV],host);
+ const model=hostModel(host,env);
+ assertDirector(model,host);
  const p=plan(input,{repo,root,warn,host});
  const old=readState(p.task_id,env);
  if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
@@ -557,7 +559,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const green=baseline.filter(passed).map(r=>r.command);
  if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
- const state={task_id:p.task_id,kind:p.kind,host:p.host,host_model:env[HOST_MODEL_ENV],repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
+ const state={task_id:p.task_id,kind:p.kind,host:p.host,host_model:model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:hashFiles(repo,dirty),criteria_before:hashFiles(repo,p.criteria_files),plan:p};
  return {plan:p,state,file:writeState(state,env)};
@@ -617,7 +619,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const state=readState(p.task_id,env);
  if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env)})`);
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
- const lead=assertDirector(env[HOST_MODEL_ENV],state.host);
+ const lead=assertDirector(hostModel(state.host,env),state.host);
  if(lead.base!==assertDirector(state.host_model,state.host).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
  assertIntegrated(state);
  if(state.held)fail(`보류한 작업(${state.held.reason}): 다시 하려면 start --restart`);

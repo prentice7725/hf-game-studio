@@ -61,7 +61,7 @@ const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-reports-'));
 test('review: 작성자 주장 없이 diff·새 파일·검사 결과만 보내고 보고서를 남긴다',()=>{
  const dir=repo(),seen={};
  const invoke=(adapter,{prompt,schema})=>{seen.adapter=adapter.name;seen.prompt=JSON.parse(prompt);seen.schema=schema;return {result:ok,session_id:'s',redacted:0};};
- const {report,file}=review({repo:dir,base:'HEAD',criteria:['AC1: hp는 12'],checks:['node -e "process.exit(3)"']},{invoke,dir:tmp()});
+ const {report,file}=review({repo:dir,base:'HEAD',host:'claude',criteria:['AC1: hp는 12'],checks:['node -e "process.exit(3)"']},{invoke,dir:tmp()});
  assert.equal(seen.adapter,'codex');
  assert.match(seen.prompt.diff,/hp=12/);
  assert.deepEqual(seen.prompt.untracked_new_files,['b.js']);
@@ -76,7 +76,7 @@ test('review: 작성자 주장 없이 diff·새 파일·검사 결과만 보내�
 test('review: 같은 계열 리뷰어, ID 없는 기준, 바뀐 것 없음은 거절',()=>{
  const dir=repo(),invoke=()=>({result:ok});
  assert.throws(()=>review({repo:dir,base:'HEAD',author:'codex',reviewer:'codex',criteria:['AC1: x']},{invoke}),/같은 계열/);
- assert.throws(()=>review({repo:dir,base:'HEAD',reviewer:'agy',model:'claude-opus-5-5',criteria:['AC1: x']},{invoke}),/같은 계열/);
+ assert.throws(()=>review({repo:dir,base:'HEAD',host:'claude',reviewer:'agy',model:'claude-opus-5-5',criteria:['AC1: x']},{invoke}),/같은 계열/);
  assert.throws(()=>review({repo:dir,base:'HEAD',criteria:['hp는 12']},{invoke}),/ID로 시작/);
  assert.throws(()=>review({repo:dir,base:'HEAD',criteria:[]},{invoke}),/성공 기준/);
  execFileSync('git',['-C',dir,'stash','-u','-q']);

@@ -3,6 +3,9 @@
 // 출처: hyperfusion scripts/worker-env.mjs (MIT).
 // 추가로 통과시킬 이름은 HFGS_ENV_PASS에 쉼표로 적는다(예: 사내 프록시 토큰).
 
+// 데스크톱의 스레드와 패키지 등록은 독립 CLI 프로세스에 속하지 않는다.
+// 상위 프로세스의 등록을 물려받으면 Windows에서 셸 생성에 실패할 수 있다.
+const PARENT_ONLY=new Set(['CODEX_THREAD_ID','CODEX_TOOL_CALL_ID','CODEX_WINDOWS_REGISTERED_CORE','CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY']);
 const BASE=new Set(['PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','HOME','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA',
  'PROGRAMDATA','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMW6432','COMMONPROGRAMFILES','TEMP','TMP','TMPDIR','USER','USERNAME','LOGNAME','SHELL','PSMODULEPATH',
  'LANG','LANGUAGE','TERM','COLORTERM','TZ','NO_COLOR','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE','SSL_CERT_DIR','REQUESTS_CA_BUNDLE','CURL_CA_BUNDLE',
@@ -16,7 +19,7 @@ export function cliEnv(auth=[],env=process.env){
  const out={};
  for(const [key,value] of Object.entries(env)){
   const k=key.toUpperCase();
-  if(value===undefined)continue;
+  if(value===undefined||PARENT_ONLY.has(k))continue;
   if(BASE.has(k)||extra.has(k)||prefixes.some(p=>k.startsWith(p)))out[key]=value;
  }
  // 바이트코드 캐시(.pyc)가 저장소에 생기지 않게 끈다.

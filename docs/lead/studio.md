@@ -4,7 +4,7 @@
 
 ## 총괄
 
-호출 모델이 총괄 자격을 갖췄는지 먼저 확인한다. 호스트가 알려 준 실제 모델 ID를 HFGS_HOST_MODEL에 넣고 HFGS_HOST를 설정한다. 별도 전문가의 모델이나 CLI 기본 모델을 호출 모델로 대신 적지 않는다. 이 값은 호스트의 선언이며 인증된 모델 증명은 아니다.
+호출 모델이 총괄 자격을 갖췄는지 먼저 확인한다. Codex에서는 현재 `CODEX_THREAD_ID`와 일치하는 로컬 세션의 최신 `turn_context.model`을 읽는다. 세션 본문은 전문가에게 전달하지 않는다. 세션을 확인할 수 없으면 호스트가 알려 준 실제 모델 ID를 `HFGS_HOST_MODEL`에 넣고 `HFGS_HOST`를 설정한다. 세션과 지정값이 다르면 중단한다. 별도 전문가의 모델이나 CLI 기본 모델을 호출 모델로 대신 적지 않는다. 이 값은 호스트의 선언이며 인증된 모델 증명은 아니다.
 
 | 호스트 | 허용되는 총괄 |
 |---|---|
@@ -54,7 +54,7 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 스킬 루트에서 총괄이 `node scripts/studio.mjs` 뒤에 아래 인수를 붙여 실행한다.
 
 - `doctor TASK_ID`는 후보와 선택한 Gemini 경로를 점검한다. ID를 생략하면 네 공급자의 기본 설정을 검사한다. ready는 실행 전 검사 결과이며 인증과 잔여 한도는 확인되지 않는다. MCP 경고도 확인한다.
-- 실제 호출이 허용된 경우에만 `smoke claude`처럼 codex, claude, grok, agy, gemini-api 중 하나를 지정한다. 빈 임시 Git 저장소에서 고정된 JSON 응답을 한 번 요청하며 비용이 발생할 수 있다. 개인 구독 agy 자동 호출은 금지한다. Gemini API에는 GEMINI_API_KEY와 HFGS_GEMINI_MODEL이 필요하다.
+- 실제 호출이 허용된 경우에만 `smoke claude`처럼 codex, claude, grok, agy, gemini-api 중 하나를 지정한다. 임시 Git 저장소에서 한 번 호출하며 비용이 발생할 수 있다. `smoke codex`는 셸로 임시 파일의 임의 값을 읽어야 통과한다. 다른 어댑터는 고정된 JSON 응답을 검사한다. 셸 명령이 모두 실패하면 `CODEX_SHELL_UNVERIFIED`로 멈춘다. 조직에서 자동 호출을 허용한 경우 `agy models`에서 모델 ID를 확인하고 `HFGS_AGY_MODEL`을 지정한다. 예를 들어 `gemini-4-neon-high`가 목록에 있을 때 이 값을 쓸 수 있다. 작업별 `team.models.gemini`가 우선한다. 개인 구독 agy 자동 호출은 금지한다. Gemini API에는 GEMINI_API_KEY와 HFGS_GEMINI_MODEL이 필요하다.
 - `status TASK_ID`로 최근 보고서 경로와 pending, usage를 읽는다. attempts는 재시도를 포함한 호출별 기록이다. usage는 측정된 값의 합이며 missing에 미측정 건수가 있다. duration_ms는 병렬 호출 시간도 더한다.
 - 통합하기 전에 `retry TASK_ID S2=grok`처럼 실패한 역할과 허용 후보를 명시한다. 성공한 전문가는 유지한다. 전문가 결과가 추가되면 이미 검토한 부책임자는 같은 공급자에서 다시 검토한다. 실패한 부책임자는 따로 지정한다. 저장소나 Gemini 경로가 바뀌면 재시도하지 않는다. 실행 중 강제 종료됐다면 프로세스 종료와 변경 내역을 확인하고 start --restart로 다시 시작한다.
 - 통합 후 예를 들어 `resolve TASK_ID "S1=accept:재고 상한 반영" "S2=handled:총괄이 초과 수량 테스트 작성" "D1=revise:중복 검사를 합침"`을 실행한다. 보고서의 모든 역할을 한 번씩 포함한다. 제출 건은 accept, revise, reject 중 하나와 구체적인 근거를 쓴다. 실패 건은 총괄이 직접 처리한 뒤 handled로 기록한다. 보고서가 바뀌거나 결정이 빠지면 verify가 차단된다. resolved 뒤에도 검증과 독립 리뷰가 남는다.

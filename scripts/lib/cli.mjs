@@ -22,7 +22,10 @@ export function probe(name,binary,requiredFlags,optionalFlags=[],{help:helpArgs=
  const shown=prefix_args.at(-1)??executable;
  // 도움말을 stderr로 내거나 0이 아닌 코드로 끝내는 CLI도 있어 두 스트림을 합쳐 본다.
  const run=(...flag)=>{
-  const r=spawn(executable,[...prefix_args,...flag],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+  const inspect=()=>spawn(executable,[...prefix_args,...flag],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+  let r=inspect();
+  // 인증·모델 요청은 반복하지 않는다. 시작 지연이 있는 버전 조회만 한 번 더 확인한다.
+  if(flag[0]==='--version'&&r.error?.code==='ETIMEDOUT')r=inspect();
   if(r.error)throw Error(`CLI_UNAVAILABLE: ${name} ${flag.join(' ')} 실패 (${shown}): ${r.error.code==='ETIMEDOUT'?'시간 초과(TTY가 필요한 CLI일 수 있음)':r.error.message}`);
   return `${r.stdout??''}\n${r.stderr??''}`;
  };
@@ -94,7 +97,7 @@ function objectEnd(s,start){
 // Codex에게만 읽기 전용 셸 명령을 허용한다고 적는다. 쓰기는 각 CLI의 read-only 샌드박스·plan 모드와 deny 규칙이 막는다.
 // Antigravity는 헤드리스에서 허용 목록 밖의 셸 명령이 자동 거부되고, 한 번이라도 거부되면 결과 없이 끝나므로 셸 문장을 주지 않는다.
 const READ_ONLY_BASE='This is a READ-ONLY consultation. Do not create, edit, move or delete any file. Do not run builds, tests, installers, formatters or any command that writes to disk. Do not call any MCP tool or external service. Put everything you produce in your final JSON answer.';
-const READ_SHELL='If your only way to read files is a shell, you MAY run read-only commands such as cat, type, head, tail, sed -n, ls, dir, find, rg, grep, wc, git diff, git show, git log, git status and git ls-files. Never redirect their output into a file.';
+const READ_SHELL='If your only way to read files is a shell, you MAY run read-only commands such as PowerShell Get-Content -LiteralPath, Get-ChildItem, cat, type, head, tail, sed -n, ls, dir, find, rg, grep, wc, git diff, git show, git log, git status and git ls-files. Never redirect their output into a file.';
 const READ_TOOLS='Read files only with your file view tools. Run no shell commands at all (not even git diff, cat or ls): headless mode auto-denies them and one denied command ends this run with no result.';
 const READ_GENERIC='Read files with your file read tools only.';
 export const SECRET_ORDER='Never read .env, .env.* or secrets/**, including nested copies or through shell/search tools.';
@@ -102,7 +105,10 @@ export const SECRET_ORDER='Never read .env, .env.* or secrets/**, including nest
 const INLINE='You have no file access and no tools. Everything you may rely on is in this message: the design docs are included in design_docs with their text. Do not assume the contents of any file that is not included; if something you need is missing, say so in notes.';
 export function readOnlyOrders(reader){
  if(reader==='inline')return [INLINE];
- return [READ_ONLY_BASE,reader==='shell'?READ_SHELL:reader==='tools'?READ_TOOLS:READ_GENERIC,SECRET_ORDER];
+ const shell=process.platform==='win32'
+  ?READ_SHELL+' On Windows use PowerShell. Start with one simple Get-Content -LiteralPath command for the requested file. Run commands separately, without chaining or parallel shell calls.'
+  :READ_SHELL;
+ return [READ_ONLY_BASE,reader==='shell'?shell:reader==='tools'?READ_TOOLS:READ_GENERIC,SECRET_ORDER];
 }
 export const SECRET_READ_PATHS=['./.env','./.env.*','**/.env','**/.env.*','./secrets/**','**/secrets/**'];
 

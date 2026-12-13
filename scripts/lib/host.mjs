@@ -2,7 +2,58 @@
 // 호스트가 정하는 것은 셋이다: 리드의 모델 계열(누가 리뷰할 수 있는지, 글을 따로 맡길지), 리드 스킬을 까는 폴더, 리뷰 보고서의 작성자 기본값.
 //
 // 정하는 순서: --host 인자 → HFGS_HOST 환경변수 → 감지(Claude Code는 셸에 CLAUDECODE=1을 넣는다) → 기본값 claude.
-// Codex와 Antigravity는 믿을 만한 표식을 확인하지 못해 감지하지 않는다. 그 호스트에서는 HFGS_HOST를 두고 쓴다.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const thread=/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const inCodex=env=>thread.test(env.CODEX_THREAD_ID??'');
+
+// UUIDv7의 생성일과 인접 날짜만 본다. 시간대가 달라도 다른 대화의 로그를 열지 않는다.
+function sessionModel(env){
+ if(!inCodex(env))return null;
+ const id=env.CODEX_THREAD_ID;
+ const root=env.CODEX_HOME||path.join(os.homedir(),'.codex');
+ if(!path.isAbsolute(root))return null;
+ const time=parseInt(id.replaceAll('-','').slice(0,12),16);
+ const matches=[];
+ for(const offset of [0,-1,1]){
+  const day=new Date(time+offset*86400000).toISOString().slice(0,10).split('-');
+  const dir=path.join(root,'sessions',...day);
+  try{
+   for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+    if(entry.isFile()&&entry.name.startsWith('rollout-')&&entry.name.endsWith('-'+id+'.jsonl'))
+     matches.push(path.join(dir,entry.name));
+   }
+  }catch(e){if(e.code!=='ENOENT')return null;}
+ }
+ if(matches.length!==1)return null;
+ let fd;
+ try{
+  fd=fs.openSync(matches[0],'r');
+  const size=fs.fstatSync(fd).size;
+  const read=(pos,len)=>{
+   const bytes=Buffer.alloc(len);
+   if(fs.readSync(fd,bytes,0,len,pos)!==len)throw Error('short read');
+   return bytes.toString('utf8');
+  };
+  const meta=JSON.parse(read(0,Math.min(size,256*1024)).split('\n',1)[0]);
+  if(meta.type!=='session_meta'||meta.payload?.id!==id)return null;
+  // 대화 본문에서 모델명을 추측하지 않는다. 잘리거나 불완전한 최신 기록이면 중단한다.
+  const pos=Math.max(0,size-4*1024*1024);
+  const lines=read(pos,size-pos).split('\n');
+  for(let n=lines.length-1;n>0;n--){
+   if(!lines[n].trim())continue;
+   const event=JSON.parse(lines[n]);
+   if(event.type==='turn_context'){
+    const model=event.payload?.model;
+    return typeof model==='string'&&/^[a-z0-9.-]{1,96}$/i.test(model)?model:null;
+   }
+  }
+ }catch{return null;}
+ finally{if(fd!==undefined)fs.closeSync(fd);}
+ return null;
+}
 
 export const HOSTS={
  claude:{label:'Claude Code',family:'anthropic',skills:'.claude/skills'},
@@ -25,6 +76,7 @@ export function resolveHost({flag,env=process.env}={}){
  if(flag!==undefined&&flag!==null&&flag!=='')return {host:normalizeHost(flag),source:'flag'};
  if(env[HOST_ENV])return {host:normalizeHost(env[HOST_ENV]),source:'env'};
  if(env.CLAUDECODE==='1')return {host:'claude',source:'detected'};
+ if(inCodex(env))return {host:'codex',source:'detected'};
  return {host:'claude',source:'default'};
 }
 export const hostWarning=({source})=>source==='default'?`호스트를 알 수 없어 claude로 봄. Codex·Antigravity·Gemini CLI에서 쓰면 ${HOST_ENV}=codex|agy|gemini 를 환경에 두거나 --host로 정할 것`:null;
@@ -38,7 +90,15 @@ export function familyOf(who,model){
  if(/^grok\b/i.test(model??''))return 'xai';
  return FAMILY[who]??null;
 }
-export const hostFamily=(host,env=process.env)=>familyOf(host,env[HOST_MODEL_ENV]);
+export function hostModel(host,env=process.env){
+ const declared=env[HOST_MODEL_ENV];
+ if(host!=='codex'||!inCodex(env))return declared;
+ const actual=sessionModel(env);
+ if(actual&&declared&&leadEligibility(actual).base!==leadEligibility(declared).base)
+  throw Error('DIRECTOR_CHANGED: HFGS_HOST_MODEL과 현재 Codex 세션 모델이 다름');
+ return actual??declared;
+}
+export const hostFamily=(host,env=process.env)=>familyOf(host,hostModel(host,env));
 
 // 작성자와 계열이 다른 리뷰어를 고른다. agy는 맨 뒤다: 다른 에이전트가 agy를 구동하는 것은 구글 개인 요금제 약관에 걸린다.
 export const REVIEWER_ORDER=['codex','claude','grok','agy'];

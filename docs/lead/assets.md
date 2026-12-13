@@ -4,12 +4,30 @@
 
 **읽을 때:** `art-image`·`art-edit`·`sfx` 작업을 할 때.
 
-## 만들고 고르기
+## 후보 생성과 복구
 
-- `asset-pipeline`: `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO [--candidates N] [--seed S]`. 이 스크립트가 asset_pipeline MCP 서버를 직접 띄워 plan의 규칙대로 돈다(`asset_build_brief` → `asset_route` → `asset_generate` → `asset_inspect_run`, `STARTING`·`RUNNING`을 벗어날 때까지 기다리기, 실패하면 재시도 없이 멈춤). 프롬프트는 매니페스트 항목의 `prompt`에서 읽는다. 후보와 규격 검사 결과는 `~/.hf-game-studio/assets/<task_id>/`에, run_id·상태·검토 상태는 작업 노트 `<task_id>.json`에 남는다. 사용자가 후보를 보고(들고) 고르면 `assets.mjs pick TASK.json <번호> --approved --repo $REPO`로 매니페스트 경로에 옮긴다. 이미지 후보는 생성 단계 원본(`NN-<run>-raw.png`)도 함께 보여 준다. 규격 검사와 Pixel Gate는 크기·알파·용량·색 수만 봐서 색 덩어리도 "규격 OK"가 되고, 원본을 보면 생성부터 망가졌는지 바로 가린다. `--approved`는 사용자의 승인을 뜻하므로 리드가 혼자 붙이지 않는다. 스크립트가 없는 환경에서만 리드가 MCP 도구를 같은 순서로 직접 부른다.
+`asset_pipeline`에 `project_id`와 `output_class`를 지정한다. 효과음(`SFX`)은 `duration_seconds`로 길이를 정한다. 음악·음성은 사양서로만 다룬다. 참조 편집은 `workflow_id`와 `reference_image`가 모두 필요하다. 현재 작업 형식으로는 실험 동의 출처를 검증할 수 없어 실험 경로는 `BLOCKED`로 중단한다.
 
-## 규칙
+```bash
+node "$HFGS/scripts/assets.mjs" generate TASK.json --repo "$REPO"
+node "$HFGS/scripts/assets.mjs" status TASK.json --repo "$REPO"
+```
 
-- **asset-pipeline.** `asset_pipeline`에 `project_id`, `output_class`(`NONPIXEL_IMAGE`·`PIXEL_STATIC`·`SFX`), SFX는 `duration_seconds`를 적는다. 참조 편집(art-edit)은 ComfyUI 워크플로가 모두 text-to-image라 `workflow_id`(`codex_imagegen`·`grok_imagine`)와 `reference_image`를 함께 적는다. `PIXEL_STATIC`은 asset-pipeline이 32색으로 양자화한 뒤 Pixel Gate를 돈다. 매니페스트 크기로 바로 그리면 노이즈가 나오므로 `assets.mjs`는 픽셀 종류에 생성 크기(`resolution`)를 넘기지 않는다. 후보가 매니페스트보다 크면 리드가 최근접 축소만 해 저장소 밖에 두고 `pick --from`으로 넘긴다. 결과는 asset-pipeline에서도 REVIEW_REQUIRED 후보이므로 사람 승인 규칙이 그대로다. **픽셀아트는 v2 범위 밖이다**(설계 문서 "픽셀아트는 v2 범위에서 뺀다"): 생성물은 격자가 맞지 않는 유사픽셀이라, 픽셀 화풍을 사용자가 따로 원하지 않으면 `NONPIXEL_IMAGE`를 쓴다.
-- **오디오는 효과음만.** 음악·음성 생성은 없으므로 사양서(gdd)로만 다룬다.
-- **사람 승인.** 그림과 소리는 사용자가 보고 듣고 승인한다. 승인 전 애셋은 아틀라스나 장면에 넣지 않는다.
+- 생성은 첫 명령으로 한 번만 요청한다. 기본 후보는 1개다. 사용자가 허용한 수만큼만 `--candidates N`(최대 8)으로 지정하고 필요하면 `--seed S`를 붙인다. 스크립트가 매니페스트의 `prompt`로 brief를 만들고 납품 조건을 반영한 뒤 경로를 결정한다. MCP를 직접 호출하지 않는다.
+- `PIXEL_STATIC`은 `resolution` 키를 유지한다. `krea2_pixel64`를 명시하면 `[64,64]`, 크기 미지정이면 `null`이다. 납품 크기 128을 생성 크기로 쓰지 않는다. `alpha`와 `max_kb`는 납품 조건으로 유지한다.
+- 제출 전 후보별 의도를 `HFGS_HOME/assets/<task_id>.json`에 기록한다. 중단 후에는 두 번째 명령으로 저장된 `run_id`만 조회한다. ID 없이 `UNKNOWN`이면 의도 ID·시드·워크플로·시각을 서버 기록과 수동 대조한다. 작업 재시도 때도 재제출하지 않는다.
+- 기한 내 `STARTING`·`RUNNING`만 반복 조회한다. 실패·차단·시간 초과·알 수 없는 상태·무결성 오류·납품 역할 불명·기술 검토 대기 시 후속 후보 생성도 중단한다.
+
+## 사용자 선택과 반입
+
+`result_v1`의 기술 QA와 납품 역할을 확인한다. 투명 이미지는 `TRANSPARENT_DELIVERY`, 효과음은 `AUDIO_WAV`만 허용한다. 실패 원본은 진단용이고 역할이나 QA가 불명확한 구형 결과는 검토용이다. Pixel64는 마스터와 요청한 투명 납품본 각각의 승인 근거가 필요하다.
+
+사용자가 그림을 보거나 소리를 듣고 해당 번호와 SHA-256의 후보를 승인한 뒤에만 아래 명령을 실행한다. 리드가 임의로 승인하거나 파일을 직접 복사하지 않는다.
+
+```bash
+node "$HFGS/scripts/assets.mjs" pick TASK.json N --repo "$REPO" --approved --sha256 HASH
+```
+
+일반 PNG의 비율을 유지한 최근접 축소만 `--from FILE --conversion RECORD.json`으로 허용한다. 변환본은 게임 저장소 밖에 두고 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`와 사용자 확인 `approved_by_user: true`가 필요하다. 픽셀과 효과음에는 사용할 수 없다.
+
+반입 시 실행 결과·해시·규격·대상 경로와 기존 파일을 재검사한다. 변경되면 멈춘다. 반입 후 출처와 복사본 해시를 기록하며 엔진의 `game_ready`는 그대로 둔다.

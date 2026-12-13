@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {readState,stateFile,writeState} from './task.mjs';
 import {snapshot} from './consult.mjs';
 import {ADAPTERS,geminiAdapter} from './lib/adapters/index.mjs';
-import {assertDirector,resolveHost,HOST_MODEL_ENV} from './lib/host.mjs';
+import {assertDirector,resolveHost,hostModel} from './lib/host.mjs';
 import {readOnlyOrders} from './lib/cli.mjs';
 import {redactText,redactValue} from './lib/redaction.mjs';
 
@@ -39,7 +39,7 @@ function invokeWorker(provider,request){
 const clean=e=>redactText(String(e.message??e)).slice(0,400);
 
 function authorize(state,env,host){
- const director=assertDirector(env[HOST_MODEL_ENV],host);
+ const director=assertDirector(hostModel(host,env),host);
  if(state.host!==host||assertDirector(state.host_model,state.host).base!==director.base)
   throw Error('DIRECTOR_CHANGED: 시작한 총괄 모델과 호스트를 확인할 것');
  if(!state.plan.team||state.held||state.verify?.ok)throw Error('활성화된 팀 작업이 아님');
@@ -47,7 +47,8 @@ function authorize(state,env,host){
 
 function route(provider,team,env){
  const id=provider==='gemini'?geminiAdapter(team.gemini_backend,env):provider;
- const model=team.models[provider]??(id==='gemini-api'?env.HFGS_GEMINI_MODEL:ADAPTERS[id].DEFAULT_MODEL);
+ const configured=id==='gemini-api'?env.HFGS_GEMINI_MODEL:id==='agy'?env.HFGS_AGY_MODEL:undefined;
+ const model=team.models[provider]??configured??ADAPTERS[id].DEFAULT_MODEL;
  return {provider,id,model:model??null,options:model?{model}:{}};
 }
 function preflight({provider,id,model,options},probe){
@@ -68,7 +69,8 @@ export function doctor(team={models:{}},env=process.env,probe=check){
 }
 
 export async function smoke(adapter,env=process.env,{probe=check,invoke=invokeWorker}={}){
- assertDirector(env[HOST_MODEL_ENV],resolveHost({env}).host);
+ const {host}=resolveHost({env});
+ assertDirector(hostModel(host,env),host);
  if(!Object.hasOwn(ADAPTERS,adapter))throw Error('smoke codex|claude|grok|agy|gemini-api');
  const google=['agy','gemini-api'].includes(adapter);
  const target=route(google?'gemini':adapter,{models:{},gemini_backend:adapter==='agy'?'agy':'api'},env);
@@ -76,9 +78,13 @@ export async function smoke(adapter,env=process.env,{probe=check,invoke=invokeWo
  const repo=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-smoke-'));
  try{
   execFileSync('git',['init','-q',repo],{windowsHide:true});
-  const prompt='Do not use tools or inspect files. Return only this JSON: {"deliverable":"OK","criteria":[],"risks":[]}';
+  const expected=adapter==='codex'?randomUUID():'OK';
+  if(adapter==='codex')fs.writeFileSync(path.join(repo,'probe.txt'),expected);
+  const prompt=adapter==='codex'
+   ?'Read only probe.txt via one read-only shell command (PowerShell Get-Content -LiteralPath probe.txt or cat probe.txt). Return the trimmed file content as deliverable, with empty criteria and risks arrays.'
+   :'Do not use tools or inspect files. Return only this JSON: {"deliverable":"OK","criteria":[],"risks":[]}';
   const response=await invoke(adapter,{repo,prompt,schema,options:target.options,probed,timeoutMs:90000});
-  if(validate(response.result).deliverable!=='OK')throw Error('SMOKE_BAD_RESPONSE');
+  if(validate(response.result).deliverable!==expected)throw Error(adapter==='codex'?'CODEX_SHELL_UNVERIFIED: probe.txt 값을 읽지 못함':'SMOKE_BAD_RESPONSE');
   return redactValue({adapter,model:response.model_version??target.model,status:'confirmed',
    usage:normalizeUsage(response.usage,response.cost_usd),duration_ms:response.duration_ms,warnings:response.warnings});
  }finally{fs.rmSync(repo,{recursive:true,force:true});}
@@ -126,9 +132,8 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   }
  }
  const attempts=[...(previous?.attempts??[])];
- const perform=async(job,reports)=>{
+ const perform=async(job,reports,selected)=>{
   const info={id:job.id,role:job.role,assignment:job.assignment};
-  const selected=select(job);
   if(!selected)return {...info,status:'director_required',reason:'사용 가능한 공급자 없음'};
   const {provider,id,model,options,probed}=selected;
   const reader=ADAPTERS[id].reader;
@@ -161,7 +166,9 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   const jobs=all.filter(j=>!old.has(j.id)||assignments.has(j.id)||(refresh&&(old.get(j.id).status==='submitted'||old.get(j.id).blocked)));
   const output=[];
   for(let i=0;i<jobs.length;i+=3){
-   const batch=await Promise.all(jobs.slice(i,i+3).map(j=>perform(j,reports)));
+   // 동기 CLI 탐색을 먼저 끝내야 이미 시작한 워커의 초기화를 막지 않는다.
+   const group=jobs.slice(i,i+3),targets=group.map(select);
+   const batch=await Promise.all(group.map((j,k)=>perform(j,reports,targets[k])));
    if(revision(repo)!==before)throw Error('STUDIO_DIRTY: 전문가 실행 중 저장소 변경. 모든 응답을 폐기함');
    output.push(...batch);
   }

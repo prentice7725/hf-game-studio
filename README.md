@@ -79,15 +79,15 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 ### Claude Code가 아닌 도구에서
 
-스킬을 그 도구의 스킬 폴더에 받고, `HFGS_HOST`로 리드가 누구인지 알려 줍니다(Claude Code는 자동으로 압니다).
+스킬을 그 도구의 스킬 폴더에 받고, `HFGS_HOST`로 리드가 누구인지 알려 줍니다(Claude Code와 Codex는 자동 감지 가능).
 
 | 리드 | 스킬을 받는 곳 | 환경변수 | 설치 |
 |---|---|---|---|
-| Codex | `~/.codex/skills/hf-game-studio` | `HFGS_HOST=codex` | `setup.mjs <게임 저장소> --host=codex` |
+| Codex | `~/.codex/skills/hf-game-studio` | 세션 자동 감지 또는 `HFGS_HOST=codex` | `setup.mjs <게임 저장소> --host=codex` |
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`, `HFGS_HOST_MODEL=<모델 ID>` | `setup.mjs <게임 저장소> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <게임 저장소> --host=gemini` |
 
-리드에 따라 리뷰어와 글 담당이 달라집니다. Codex가 리드면 Claude가 리뷰하고, Antigravity나 Gemini CLI가 리드면 글을 리드가 직접 씁니다. `HFGS_HOST_MODEL`에 실제 모델을 지정해야 합니다. Claude Opus·Fable, GPT Sol·Astra, Gemini Neon·Carbon만 총괄할 수 있습니다. 자세한 것은 [SKILL.md](SKILL.md)의 "호스트"에 있습니다. 실제 세션으로 돌려 본 것은 Claude Code 리드뿐입니다.
+리드에 따라 리뷰어와 글 담당이 달라집니다. Codex가 리드면 Claude가 리뷰하고, Antigravity나 Gemini CLI가 리드면 글을 리드가 직접 씁니다. Codex는 현재 스레드의 세션 기록에서 총괄 모델을 확인합니다. 자동으로 확인할 수 없는 경우 `HFGS_HOST_MODEL`에 실제 모델을 지정합니다. Claude Opus·Fable, GPT Sol·Astra, Gemini Neon·Carbon만 총괄할 수 있습니다. 자세한 것은 [SKILL.md](SKILL.md)의 "호스트"에 있습니다. Codex 전문가의 파일 읽기는 `node scripts/studio.mjs smoke codex`로 확인할 수 있습니다. 실제 호출 비용이 발생할 수 있습니다.
 
 ## 쓰는 법
 

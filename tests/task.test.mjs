@@ -161,7 +161,8 @@ test('sfx: asset_pipeline 필수, WAV 매니페스트 검사, 길이 전달',()=
  assert.deepEqual(shown(p),['node tools/hfgs/check-assets.mjs design/asset-manifest.json --only assets/sfx/sword-swing.wav']);
  assert.ok(p.rules.some(c=>c.startsWith('Role sound-designer:')));
  assert.ok(p.rules.some(c=>c.includes('requested_output_type "SFX", duration_seconds 1.5')));
- assert.ok(p.rules.some(c=>c.includes('copy the produced PCM WAV')));
+ assert.ok(p.rules.some(c=>c.includes('Only AUDIO_WAV')));
+ assert.doesNotMatch(p.rules.join(' '),/copy the produced/);
  const {asset_pipeline,...without}=example('sword-swing-sfx.json');
  assert.throws(()=>plan(without,{repo:repoWithDocs()}),/sfx 작업은 asset_pipeline이 필요함.*소리를 합성/);
  const sp=example('sword-swing-sfx.json');
@@ -175,8 +176,9 @@ test('asset_pipeline: 종류별 output_class만 허용하고 PIXEL_STATIC은 경
  assert.throws(()=>plan({...g,asset_pipeline:{project_id:'a',output_class:'NONPIXEL_IMAGE',duration_seconds:1}},{repo}),/SFX에만/);
  for(const d of [0,-1,'2',null])assert.throws(()=>plan({...s,asset_pipeline:{...s.asset_pipeline,duration_seconds:d}},{repo}),/0보다 큰/);
  const warnings=[];
- plan({...g,asset_pipeline:{project_id:'a',output_class:'PIXEL_STATIC'}},{repo,warn:m=>warnings.push(m)});
- assert.ok(warnings.some(w=>w.includes('Pixel Gate')));
+ const pixel=plan({...g,asset_pipeline:{project_id:'a',output_class:'PIXEL_STATIC'}},{repo,warn:m=>warnings.push(m)});
+ assert.match(pixel.rules.join(' '),/resolution null.*krea2_pixel64.*\[64,64\].*No --from/);
+ assert.ok(warnings.some(w=>w.includes('Pixel Gate')&&w.includes('--from 금지')));
 });
 
 test('asset_pipeline: 쓸 수 없는 작업, 잘못된 project_id, 모르는 필드는 거절',()=>{
@@ -191,7 +193,11 @@ test('asset_pipeline: 쓸 수 없는 작업, 잘못된 project_id, 모르는 필
 test('art-edit: 참조 이미지와 workflow_id가 필수이고, 참조는 검사 기준 파일이다',()=>{
  const repo=repoWithDocs(),g=example('merc-portrait-variant.json'),ap=g.asset_pipeline;
  const p=plan(g,{repo});
- assert.ok(p.rules.some(c=>c.includes('"id": "codex_imagegen", "allow_experimental": true')));
+ const rules=p.rules.join(' ');
+ assert.match(rules,/workflow_id "codex_imagegen"/);
+ assert.match(rules,/not consent.*BLOCKED/);
+ assert.doesNotMatch(rules,/allow_experimental[" ]*[:=] *true|copy the produced/);
+ for(const expected of ['assets.mjs generate','assets.mjs status','Never resubmit','UNKNOWN','TRANSPARENT_DELIVERY','--from FILE --conversion','--approved --sha256 HASH','game_ready=false'])assert.ok(rules.includes(expected),expected);
  assert.ok(p.rules.some(c=>c.includes(`reference_image "${path.join(repo,'design','refs','merc.png')}"`)));
  assert.ok(p.criteria_files.includes('design/refs/merc.png'));
  assert.throws(()=>plan({...g,asset_pipeline:{project_id:ap.project_id,output_class:ap.output_class}},{repo}),/art-edit 작업은 asset_pipeline\.reference_image/);

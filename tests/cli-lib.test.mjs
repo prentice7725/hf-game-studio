@@ -84,3 +84,9 @@ test('invoke: 프롬프트의 비밀값을 가려 보내고, 실패하면 진단
  assert.doesNotMatch(seen.input,/abc123secret/);
  assert.throws(()=>invoke(adapter,{repo:'.',prompt:'x',schema:{},probed:cli,spawn:()=>({status:1,stdout:'not json',stderr:'boom'})}),/fake: .*로그인 필요.*boom/);
 });
+
+test('독립 Codex CLI에는 상위 스레드와 Windows 프로세스 등록을 전달하지 않는다',()=>{
+ const out=cliEnv(['CODEX_'],{CODEX_HOME:'home',CODEX_THREAD_ID:'id',CODEX_TOOL_CALL_ID:'call',
+  CODEX_WINDOWS_REGISTERED_CORE:'parent',CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY:'package'});
+ assert.deepEqual(out,{CODEX_HOME:'home',PYTHONDONTWRITEBYTECODE:'1'});
+});
