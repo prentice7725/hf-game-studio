@@ -15,6 +15,10 @@
 
 The other models can't edit files. They only return results. Images and sounds are kept only after a person has seen or heard them.
 
+## Dream Loop
+
+Ask `$gs-dream-loop Compare this target image with the game at the same camera angle`. Approve the reference views and round limit first. Independent Codex sessions then compare in-game captures with the target, and the workflow checks each view's score and the recorded FPS before another round. [Workflow and Blender-to-Godot example](docs/dream-loop.md)
+
 ## Why
 
 When you hand a game to an AI, two things often go wrong.
@@ -53,7 +57,7 @@ Clone the skill into that tool's skill folder and set `HFGS_HOST` so the scripts
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`, `HFGS_HOST_MODEL=<model ID>` | `setup.mjs <game repo> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <game repo> --host=gemini` |
 
-The reviewer and the writer depend on the lead. With Codex as the lead, Claude reviews. With Antigravity or Gemini CLI as the lead, the lead writes the text itself. The director must declare its actual `HFGS_HOST_MODEL` (Claude Opus/Fable, GPT Sol/Astra or Gemini Neon/Carbon). See "호스트" in [SKILL.md](SKILL.md) (Korean). Only the Claude Code lead has been run in real sessions.
+The reviewer and the writer depend on the lead. With Codex as the lead, Claude reviews. With Antigravity or Gemini CLI as the lead, the lead writes the text itself. The director must declare its actual `HFGS_HOST_MODEL` (Claude Opus/Fable, GPT Sol/Astra or Gemini Neon/Carbon). See "호스트" in [SKILL.md](SKILL.md) (Korean). Codex reads the director model from the current session when available. Set `HFGS_HOST_MODEL` to the actual model if it cannot be detected.
 
 ## How to use
 
@@ -72,6 +76,12 @@ define the task → confirm the checks fail first → build → confirm the chec
 ### Several tasks at once (v4 draft, being trialled)
 
 When several tasks do not depend on each other, ask the lead to "run them as a wave". The lead splits the tasks into waves, workers on the same model as the lead build each task in its own working folder (a git worktree) at the same time, and only work that passed its checks and review is brought into the main repository. Work a person has to choose, such as images and sound, still runs one at a time. It costs more tokens, one worker's worth per task, and has not been run in a real session yet. See [docs/lead/waves.md](docs/lead/waves.md) (Korean).
+
+### Asset and screen checks
+
+- Run `node scripts/assets.mjs generate A.json B.json --repo GAME` to process multiple asset tasks in one MCP session. Use `reference_images` for an edit source followed by visual guides, within the selected workflow's supported limit. Experimental workflows require a named `workflow_id` and explicit user approval before using `--allow-experimental`.
+- Image candidates produce an HTML checkerboard comparison sheet. Use `assets.mjs sheet` to regenerate it and approve a candidate by its SHA-256 before import. Set `"min_alpha_ratio": 0.15` in a PNG manifest to require at least 15% fully transparent pixels. [Asset workflow](docs/lead/assets.md)
+- Use `--ready-selector` to wait for a Phaser scene and `--steps steps.json` to click, wait for a state, and capture intermediate screenshots in the same page. [Scenario example](docs/lead/prototype.md)
 
 ### Experiments (v3, being trialled)
 

@@ -19,6 +19,10 @@
 
 [팀 배정](docs/lead/studio.md#문샷-기획과-반론)에서는 `moonshot-director`가 먼저 제안하고 `devils-advocate`가 각 안의 반례와 판단을 바꿀 증거를 제시합니다. 반론만 실패하면 기존 제안을 재사용합니다. 단독 검토에서는 한 모델이 두 관점을 비교합니다. 실험까지 요청하면 총괄이 검증할 가설을 고르고 `gs-experiment`로 연결합니다.
 
+## Dream Loop
+
+`$gs-dream-loop 목표 이미지와 현재 게임 화면을 같은 카메라에서 비교해 줘`처럼 요청합니다. 목표 이미지·시점·반복 한도를 먼저 승인하고, 실제 게임 캡처를 독립 Codex 세션에서 비교합니다. 화면별 점수와 FPS 기준을 확인하고 수정한 빌드에서 다시 캡처합니다. [실행 절차와 Blender → Godot 예제](docs/dream-loop.md)
+
 ## 왜 쓰나
 
 AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
@@ -123,20 +127,27 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 예를 들어 `$hf-game-studio 초상화 후보 두 장을 만들고 내가 고를 때까지 게임에 넣지 마`라고 요청합니다. 총괄은 [애셋 도구](scripts/assets.mjs)로 후보를 만들고 사용자가 그림을 보거나 소리를 들은 뒤 고른 파일만 반입합니다.
 
-1. **요청** — 후보 수는 기본 1개, 최대 8개입니다. `PIXEL_STATIC`에서 `krea2_pixel64`를 명시하면 생성 해상도는 `[64,64]`이고, 미지정이면 `resolution: null`을 유지합니다. 게임의 납품 크기 128을 생성 크기로 쓰지 않습니다. 워크플로 ID는 실험 동의가 아닙니다. 현재 작업 형식으로 동의 출처를 검증할 수 없는 실험 경로는 차단됩니다.
+1. **요청** — 후보 수는 기본 1개, 최대 8개입니다. `PIXEL_STATIC`에서 `krea2_pixel64`를 명시하면 생성 해상도는 `[64,64]`이고, 미지정이면 `resolution: null`을 유지합니다. 게임의 납품 크기 128을 생성 크기로 쓰지 않습니다. 실험 워크플로는 `workflow_id`를 지정하고 사용자 동의를 받은 경우에만 `--allow-experimental`로 실행합니다.
 2. **중단과 복구** — 제출 전 `HFGS_HOME/assets/<task_id>.json`에 의도를 기록합니다. 중단되면 `generate`를 반복하지 말고 `status`로 기존 실행을 확인합니다. `run_id` 수신 전에 응답이 끊기면 `UNKNOWN`으로 멈춥니다. 해당 의도 ID, 시드, 워크플로와 제출 시각을 서버 기록과 수동 대조하세요. 서버 전체에서 정확히 한 번 실행됐다고 보장할 수 없습니다.
 3. **선택** — `result_v1`의 QA와 납품 역할을 확인합니다. 투명 이미지는 `TRANSPARENT_DELIVERY`, 효과음은 `AUDIO_WAV`만 허용합니다. 실패한 원본은 진단용입니다. Pixel64는 마스터 승인과 해당 투명 납품본의 승인 근거도 필요합니다.
 4. **반입** — 사용자가 확인한 후보의 SHA-256과 실행 기록을 다시 대조합니다. 대상 경로나 기존 파일, 매니페스트 규격이 바뀌면 중단합니다. 반입 후에도 엔진의 `game_ready`는 자동으로 바뀌지 않습니다.
+
+여러 작업 JSON을 한 `generate` 호출에 넘기면 같은 게임 저장소의 작업들이 MCP 세션 하나를 공유합니다. 참조 편집에는 `reference_images` 배열의 첫 항목에 원본, 나머지에 기준본을 적습니다. 다중 참조는 해당 Asset Pipeline 워크플로가 지원하는 장수까지 전달됩니다. 이미지 후보 옆에 기준본을 체커보드로 비교하는 HTML 시트가 자동으로 생성되며, `sheet`로 다시 만들 수 있습니다. [애셋 작업 형식과 절차](docs/lead/assets.md)
 
 직접 실행할 때는 스튜디오 루트에서 아래 명령을 사용합니다. 마지막 명령은 사용자가 해당 후보를 승인한 경우에만 실행합니다.
 
 ```bash
 node scripts/assets.mjs generate TASK.json --repo GAME --candidates 2 --seed 42
 node scripts/assets.mjs status TASK.json --repo GAME
+node scripts/assets.mjs sheet TASK.json --repo GAME
 node scripts/assets.mjs pick TASK.json 1 --repo GAME --approved --sha256 CANDIDATE_SHA256
 ```
 
 일반 PNG를 같은 비율로 최근접 축소했다면 `--from FILE --conversion RECORD.json`을 함께 지정합니다. 변환본은 게임 저장소 밖에 두고, 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`, 사용자의 실제 확인을 나타내는 `approved_by_user`가 필요합니다. Pixel64와 효과음에는 이 경로를 사용할 수 없습니다.
+
+### PNG와 웹 화면 검사
+
+PNG 매니페스트에 `"min_alpha_ratio": 0.15`를 지정하면 완전 투명 픽셀이 전체의 15% 이상인지 확인합니다. Phaser 화면 검사는 `--ready-selector`로 장면 준비를 기다리고 `--steps steps.json`으로 같은 페이지에서 클릭·상태 대기·중간 캡처를 실행합니다. 작업 파일에서는 각각 `screenshot.ready_selector`와 `screenshot.steps`를 사용합니다. [Phaser 설정과 시나리오 예제](docs/lead/prototype.md)
 
 ### 실험 (v3, 시험 중)
 
