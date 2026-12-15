@@ -1,6 +1,6 @@
 # hf-game-studio
 
-[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.2.0` でビルドできます。
+[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.3.0` でビルドできます。
 
 [한국어](README.md) · [English](README.en.md)
 
@@ -14,6 +14,10 @@
 | コードレビュー | 別の会社のモデル(既定は Codex。Codex リードなら Claude) |
 
 ほかの AI はファイルを書き換えられず、結果を返すだけです。画像と音は、人が見て聞いてから採用します。
+
+## Dream Loop
+
+`$gs-dream-loop この目標画像とゲーム画面を同じカメラ位置で比較して` のように依頼できます。目標画像、視点、反復回数の上限を先に承認します。独立した Codex セッションで実機のキャプチャを比較し、画面ごとの評価と記録した FPS を確認してから次の反復に進みます。 [手順と Blender → Godot の実例](docs/dream-loop.md)
 
 ## なぜ使うのか
 
@@ -53,7 +57,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 | Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`、`HFGS_HOST_MODEL=<モデル ID>` | `setup.mjs <ゲームのリポジトリ> --host=agy` |
 | Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <ゲームのリポジトリ> --host=gemini` |
 
-リードによってレビュアーと文章の担当が変わります。Codex がリードなら Claude がレビューし、Antigravity や Gemini CLI がリードなら文章はリードが自分で書きます。総責任者は実際の `HFGS_HOST_MODEL` (Claude Opus・Fable、GPT Sol・Astra、Gemini Neon・Carbon) を指定する必要があります。詳しくは [SKILL.md](SKILL.md) の「호스트」(韓国語)にあります。実際のセッションで動かしたのは Claude Code リードだけです。
+リードによってレビュアーと文章の担当が変わります。Codex がリードなら Claude がレビューし、Antigravity や Gemini CLI がリードなら文章はリードが自分で書きます。総責任者は実際の `HFGS_HOST_MODEL` (Claude Opus・Fable、GPT Sol・Astra、Gemini Neon・Carbon) を指定する必要があります。詳しくは [SKILL.md](SKILL.md) の「호스트」(韓国語)にあります。Codex は現在のセッションから総責任者のモデルを確認します。自動で確認できない場合は、実際のモデルを `HFGS_HOST_MODEL` に指定します。
 
 ## 使い方
 
@@ -72,6 +76,12 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 ### 複数のタスクを同時に(v4 草案、試行中)
 
 互いに待つ必要のないタスクが複数あるときは、「ウェーブで回して」と頼みます。リードがタスクをウェーブに分け、リードと同じモデルのワーカーがタスクごとの作業フォルダ(git ワークツリー)で同時に作り、検査とレビューが終わったものだけを元のリポジトリに取り込みます。画像や音のように人が選ぶ作業は順番に行います。トークンはワーカーの数だけ多くかかり、実際のセッションではまだ動かしていません。詳しくは [docs/lead/waves.md](docs/lead/waves.md)(韓国語)にあります。
+
+### アセットと画面のチェック
+
+- `node scripts/assets.mjs generate A.json B.json --repo GAME` で複数の作業を一つの MCP セッションで処理できます。`reference_images` には編集元を先頭に、参考画像を後ろに指定します。上限は選択したワークフローが決めます。実験的なワークフローには `workflow_id` を指定し、利用者の明示的な承認を得てから `--allow-experimental` を使います。
+- 画像候補の比較用に、チェッカーボード背景の HTML シートを生成します。`assets.mjs sheet` で再生成でき、取り込み前に候補の SHA-256 を確認して承認します。PNG のマニフェストに `"min_alpha_ratio": 0.15` を指定すると、完全に透明な画素が 15% 以上あることを確認します。 [アセットの手順](docs/lead/assets.md)
+- `--ready-selector` で Phaser のシーンの準備を待ち、`--steps steps.json` で同じページ上のクリック、状態待ち、中間スクリーンショットを順に実行します。 [シナリオの例](docs/lead/prototype.md)
 
 ### 実験(v3、試行中)
 

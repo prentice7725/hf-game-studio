@@ -40,15 +40,25 @@ function sessionModel(env){
   const meta=JSON.parse(read(0,Math.min(size,256*1024)).split('\n',1)[0]);
   if(meta.type!=='session_meta'||meta.payload?.id!==id)return null;
   // 대화 본문에서 모델명을 추측하지 않는다. 잘리거나 불완전한 최신 기록이면 중단한다.
-  const pos=Math.max(0,size-4*1024*1024);
-  const lines=read(pos,size-pos).split('\n');
-  for(let n=lines.length-1;n>0;n--){
-   if(!lines[n].trim())continue;
-   const event=JSON.parse(lines[n]);
-   if(event.type==='turn_context'){
-    const model=event.payload?.model;
-    return typeof model==='string'&&/^[a-z0-9.-]{1,96}$/i.test(model)?model:null;
+  // 여러 PNG가 한 턴에 포함되면 첫 블록에 모델 정보가 없다. 줄 경계에서 역순으로 읽는다.
+  const limit=Math.max(0,size-64*1024*1024);
+  let end=size,lineEnd=size;
+  while(end>limit){
+   const start=Math.max(limit,end-256*1024);
+   const block=Buffer.alloc(end-start);
+   if(fs.readSync(fd,block,0,block.length,start)!==block.length)return null;
+   for(let at=block.lastIndexOf(10);at>=0;at=at===0?-1:block.lastIndexOf(10,at-1)){
+    const pos=start+at+1;
+    const line=read(pos,lineEnd-pos);
+    lineEnd=pos-1;
+    if(!line.trim())continue;
+    const event=JSON.parse(line);
+    if(event.type==='turn_context'){
+     const model=event.payload?.model;
+     return typeof model==='string'&&/^[a-z0-9.-]{1,96}$/i.test(model)?model:null;
+    }
    }
+   end=start;
   }
  }catch{return null;}
  finally{if(fd!==undefined)fs.closeSync(fd);}

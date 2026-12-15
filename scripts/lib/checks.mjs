@@ -91,6 +91,7 @@ export function mergeEnv(env,given,{windows=process.platform==='win32'}={}){
 
 // 검사 하나의 기본 시간 제한. 작업 파일의 check_timeout_minutes로 작업마다 바꾼다(task.mjs).
 export const CHECK_TIMEOUT_MS=10*60*1000;
+export const visualPaths=out=>Array.from(out.matchAll(/^(?:스크린샷|화면|프레임): (.+\.png)[ \t\r]*$/gm),m=>m[1].trim());
 export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT_MS,env=process.env,now=Date.now}={}){
  const opts={cwd:repo,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,windowsHide:true};
  return commands.map(entry=>{
@@ -120,7 +121,9 @@ export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT
   const timedOut=r.error?.code==='ETIMEDOUT';
   // 시간 초과는 출력 끝에 제한 값을 적는다. 검사가 원래 오래 걸리는지, 멈춘 것인지는 보는 쪽이 판단한다.
   const out=`${r.stdout??''}${r.stderr?'\n'+r.stderr:''}${r.error&&!timedOut?'\n'+r.error.message:''}${timedOut?`\n(시간 제한 ${Math.round(timeoutMs/1000)}초를 넘겨 중단함)`:''}`.trim();
-  return {command,shell,exit_code:timedOut?'timeout':r.status,output_tail:out.slice(-2000),duration_ms:Math.max(0,now()-began)};
+  const paths=!timedOut&&r.status===0?visualPaths(out):[];
+  return {command,shell,exit_code:timedOut?'timeout':r.status,output_tail:out.slice(-2000),
+   ...(paths.length?{visual_paths:paths}:{}),duration_ms:Math.max(0,now()-began)};
  });
 }
 export const passed=r=>r.exit_code===0;

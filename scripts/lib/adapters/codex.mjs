@@ -16,7 +16,7 @@ export const EFFORTS=['minimal','low','medium','high','xhigh'];
 export const binary=(env=process.env)=>env.HFGS_CODEX_BIN||'codex';
 export const requiredFlags=['--sandbox','--output-schema','--cd','--json'];
 export const probe=()=>{
- const cli=probeCli('Codex',binary(),requiredFlags,['--ephemeral'],{help:['exec','--help'],auth});
+ const cli=probeCli('Codex',binary(),requiredFlags,['--ephemeral','--image'],{help:['exec','--help'],auth});
  return {...cli,mcp_off_args:mcpOffArgs(cli),
   warnings:process.env[ALLOW_MCP_ENV]==='1'?[`${ALLOW_MCP_ENV}=1: Codex의 MCP 서버를 끄지 않고 실행함. 리뷰어가 asset_pipeline 같은 쓰기 도구를 부를 수 있음`]:[]};
 };
@@ -80,6 +80,8 @@ export function windowsSandboxArgs(env=process.env){
 
 export function command({repo,prompt,schema,options={},cli,dir}){
  if(options.reasoning_effort&&!EFFORTS.includes(options.reasoning_effort))throw Error(`codex reasoning_effort는 ${EFFORTS.join(', ')} 중 하나`);
+ const images=options.images??[];
+ if(images.length&&!cli.supports?.['--image'])throw Error('CLI_UNAVAILABLE: codex exec --image 필요');
  const schemaFile=path.join(dir,'schema.json');
  const args=['exec','--sandbox','read-only','--cd',repo,'--output-schema',schemaFile,
   ...(cli.supports?.['--ephemeral']?['--ephemeral']:[]),
@@ -90,6 +92,7 @@ export function command({repo,prompt,schema,options={},cli,dir}){
   ...(cli.mcp_off_args??[]),
   ...windowsSandboxArgs(),
   // 프롬프트는 stdin('-')으로 넘긴다. 명령줄 길이 제한과 따옴표 문제를 피한다.
+  ...images.flatMap(file=>['--image',file]),
   '--json','-'];
  return {args,stdin:prompt,files:[{path:schemaFile,content:JSON.stringify(strictSchema(schema))}]};
 }

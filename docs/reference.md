@@ -140,8 +140,8 @@ wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 
 | `schema`, `data_files`, `expect` | 데이터 스키마 검사. `expect`는 바뀌어야 할 값 `{"/mercenaries/[id=ash]/hire_cost": 120}`. Godot 작업에 적으면 `godot-check`와 함께 데이터 검사도 만든다(`test/` 아래 JSON은 데이터로 보지 않음) |
 | `glossary` | narrative 전용. 대사 검사의 용어집(기본 `design/glossary.md`) |
 | `assets_manifest`, `asset_files` | 애셋 규격 검사. `asset_files`를 생략하면 `scope.paths`의 PNG·WAV. 매니페스트 항목의 `prompt`(선택 `negative_prompt`)가 생성 프롬프트 |
-| `asset_pipeline` | `project_id`, `output_class`, `duration_seconds`(SFX), `workflow_id`·`reference_image`(art-edit) |
-| `screenshot` | `url`·`file`·`electron` 중 하나와 `selector`(필수), `serve`, `expect_text`, `name`. 로컬 서버 주소면 `serve` 필수 |
+| `asset_pipeline` | `project_id`, `output_class`, `duration_seconds`(SFX). 참조 편집은 `workflow_id`와 `reference_image` 또는 순서가 있는 `reference_images` |
+| `screenshot` | `url`·`file`·`electron` 중 하나와 `selector`(필수), `serve`, `ready_selector`, `expect_text`, `steps`, `name`. 로컬 서버 주소면 `serve` 필수 |
 | `writer`, `dtl_dir` | 글 작업. `"writer": "none"`은 작가 brief를 뺌(변환만 하는 작업), `dtl_dir`는 그 폴더의 `.dtl`이 JSON의 변환 결과와 같은지도 검사 |
 | `godot_project` | Godot 프로젝트가 루트가 아닐 때의 폴더 |
 | `godot_tests` | godot-code·godot-scene: 이 작업이 만드는 gdUnit4 테스트 파일(범위 안). 자동 검사가 `--require`로 이 파일이 있어야 통과해 red-first가 걸린다 |
@@ -155,7 +155,7 @@ wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 
 | balance-data, economy-data | Claude | 스키마(+`expect`) | `schema` |
 | level | Claude | 스키마(`schema` 있을 때) | |
 | art-image | asset-pipeline | PNG 매니페스트 | `assets_manifest`, `asset_pipeline` |
-| art-edit | asset-pipeline(Codex·Grok CLI provider) | PNG 매니페스트 | 위 + `reference_image`, `workflow_id` |
+| art-edit | asset-pipeline(Codex·Grok CLI provider) | PNG 매니페스트 | 위 + `reference_image` 또는 `reference_images`, `workflow_id` |
 | sfx | asset-pipeline | WAV 매니페스트 | `assets_manifest`, `asset_pipeline` |
 | web-prototype | Claude (Phaser 4) | 스크린샷 (타입 검사, 구조 검사) | `screenshot` 또는 `no_visual_check` |
 | code | Claude | `acceptance_commands`의 테스트 (구조 검사) | |

@@ -1,6 +1,7 @@
 // 애셋 규격 검사 테스트. 실제 이미지 대신 PNG 헤더만 만들어 확인한다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {crc32,deflateSync} from 'node:zlib';
 import {readPng,readWav,checkAsset} from '../tools/check-assets.mjs';
 
 function png(width,height,colorType,extra=[]){
@@ -33,6 +34,50 @@ test('파일이 없거나 PNG가 아니면 실패',()=>{
 
 test('규격에 맞으면 통과',()=>{
  assert.deepEqual(checkAsset({file:'a.png',width:64,height:64,alpha:true,max_kb:10},()=>png(64,64,6)),[]);
+});
+
+function encodedPng({width,height,colorType,depth=8,interlace=0,rows,palette,transparency}){
+ const chunk=(type,body)=>{
+  const data=Buffer.concat([Buffer.from(type),Buffer.from(body)]),meta=Buffer.alloc(8);
+  meta.writeUInt32BE(body.length);
+  meta.writeUInt32BE(crc32(data),4);
+  return Buffer.concat([meta.subarray(0,4),data,meta.subarray(4)]);
+ };
+ const header=Buffer.alloc(13);
+ header.writeUInt32BE(width);
+ header.writeUInt32BE(height,4);
+ header[8]=depth;
+ header[9]=colorType;
+ header[12]=interlace;
+ return Buffer.concat([
+  png(1,1,6).subarray(0,8),chunk('IHDR',header),
+  ...(palette?[chunk('PLTE',palette)]:[]),...(transparency?[chunk('tRNS',transparency)]:[]),
+  chunk('IDAT',deflateSync(Buffer.from(rows))),chunk('IEND',[])
+ ]);
+}
+
+test('min_alpha_ratio는 필터 해제 뒤 알파가 정확히 0인 픽셀만 센다',()=>{
+ const rgba=rows=>encodedPng({width:3,height:1,colorType:6,rows});
+ const opaque=rgba([0,50,100,150,255,50,100,150,255,50,100,150,255]);
+ const mixed=rgba([1,50,100,150,255,0,0,0,1,0,0,0,128]); // decoded alpha: 255, 0, 128
+ const spec={file:'a.png',alpha:true};
+ assert.deepEqual(checkAsset(spec,()=>opaque),[]);
+ assert.match(checkAsset({...spec,min_alpha_ratio:0.15},()=>opaque).join(),/0\.00% < 15%/);
+ assert.deepEqual(checkAsset({...spec,min_alpha_ratio:1/3},()=>mixed),[]);
+ assert.match(checkAsset({...spec,min_alpha_ratio:0.34},()=>mixed).join(),/33\.33% < 34%/);
+ assert.match(checkAsset({...spec,min_alpha_ratio:'0.2'},()=>mixed).join(),/0~1/);
+ assert.match(checkAsset({...spec,min_alpha_ratio:0},()=>mixed.subarray(0,-12)).join(),/픽셀 검사 실패/);
+});
+
+test('min_alpha_ratio는 Adam7 팔레트와 16비트 투명색을 지원한다',()=>{
+ const indexed=encodedPng({width:2,height:2,colorType:3,depth:1,interlace:1,
+  palette:[255,0,0,0,0,0],transparency:[0,128],rows:[0,0,0,128,0,64]});
+ const gray=encodedPng({width:2,height:1,colorType:0,depth:16,transparency:[0,5],rows:[0,0,5,1,5]});
+ for(const data of [indexed,gray]){
+  const spec={file:'a.png',min_alpha_ratio:0.5};
+  assert.deepEqual(checkAsset(spec,()=>data),[]);
+  assert.match(checkAsset({...spec,min_alpha_ratio:0.6},()=>data).join(),/50\.00%/);
+ }
 });
 
 function wav({channels=2,sampleRate=44100,seconds=1,dataLen}={}){

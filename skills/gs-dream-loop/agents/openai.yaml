@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dream Loop"
+  short_description: "목표 화면과 게임 캡처의 차이를 검토하며 시각 품질을 개선합니다"
+  default_prompt: "$gs-dream-loop 목표 화면과 Godot 캡처를 비교하고 수정 후 재검증해 줘."

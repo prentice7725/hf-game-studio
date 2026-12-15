@@ -9,7 +9,8 @@
 //   pick     TASK.json N 사용자가 보고 들어 고른 후보 N을 --approved --sha256 HASH로 반입한다.
 //   status   TASK.json   미확정 실행은 저장한 run_id로만 한 번 다시 조회하고 노트를 보여 준다.
 // 사용법:
-//   node scripts/assets.mjs generate TASK.json [--repo DIR] [--candidates N] [--seed S] [--interval SEC] [--timeout MIN] [--json]
+//   node scripts/assets.mjs generate TASK.json [TASK2.json ...] [--repo DIR] [--candidates N] [--allow-experimental]
+//   node scripts/assets.mjs sheet TASK.json [--repo DIR]
 //   node scripts/assets.mjs pick TASK.json <N> --approved --sha256 HASH [--from FILE --conversion JSON] [--repo DIR]
 //   node scripts/assets.mjs status TASK.json
 // MCP 서버는 HFGS_ASSET_MCP(JSON {"command":..,"args":[..],"env":{..}})가 있으면 그것을, 없으면 현재 호스트 우선으로
@@ -22,7 +23,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {spawn as spawnChild} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {plan,loadKinds,homeDir} from './task.mjs';
+import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
 import {resolveHost,normalizeHost} from './lib/host.mjs';
 import {checkAsset,readPng} from '../tools/check-assets.mjs';
 
@@ -385,6 +386,8 @@ function context(task,repo){
  const {dest,target_sha256}=destination(repo,t.file);
  const {project_id,output_class}=task.asset_pipeline;
  const identity={task_id:task.task_id,repo,project_id,output_class,file:t.file,task_sha256:hash(task),spec_sha256:hash(t.spec)};
+ if(task.asset_pipeline.reference_images)identity.reference_sha256=pipelineReferences(task.asset_pipeline)
+  .map(ref=>sha(regular(path.resolve(repo,ref))));
  return {t,dest,target_sha256,identity};
 }
 async function locked(task,repo,env,mode,fn){
@@ -408,7 +411,8 @@ async function locked(task,repo,env,mode,fn){
   const existing=stat(file);
   const note=existing||mode!=='generate'?readNote(task.task_id,env):
    {...ctx.identity,target_sha256:ctx.target_sha256,candidates:[]};
-  if(!note||!Array.isArray(note.candidates)||Object.entries(ctx.identity).some(([k,v])=>note[k]!==v)||
+  if(!note||!Array.isArray(note.candidates)||
+     hash(Object.fromEntries(Object.keys(ctx.identity).map(key=>[key,note[key]])))!==hash(ctx.identity)||
      note.candidates.some((c,i)=>c?.n!==i+1||!/^[a-f0-9-]{36}$/.test(c.intent_id)||c.brief_sha256!==note.brief_sha256))
    conflict('작업·프로젝트·대상·규격 또는 노트 불일치');
   if(mode==='generate'&&existing)conflict('기존 노트 재제출 금지. status로 확인하고 새 요청에는 별도 task_id 사용');
@@ -450,32 +454,37 @@ export function target(task,{repo}){
  if(spec.negative_prompt!==undefined&&!str(spec.negative_prompt))fail(`매니페스트 항목 ${file}의 negative_prompt는 비지 않은 문자열`);
  const sfx=task.asset_pipeline.output_class==='SFX';
  if(!/\.(png|wav)$/i.test(file)||sfx!==/\.wav$/i.test(file))fail(`output_class ${task.asset_pipeline.output_class}와 파일 ${file}의 형식이 맞지 않음`);
+ const min=spec.min_alpha_ratio;
+ if(min!==undefined&&(sfx||!Number.isFinite(min)||min<0||min>1))fail('min_alpha_ratio는 PNG용 0~1 사이 숫자');
  const assetId=path.basename(file).replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]/g,'-').slice(0,64)||'asset';
  return {file,spec,assetId,sfx,ext:path.extname(file).toLowerCase()};
 }
 
 // asset_build_brief 인자. task.mjs의 pipelineDirectives가 리드에게 시키는 것과 같은 값이다.
-export function briefArgs(task,{file,spec,assetId},{repo}){
+export function briefArgs(task,{spec,assetId},{repo}){
  const p=task.asset_pipeline;
  const args={request_text:spec.prompt,requested_output_type:p.output_class,asset_id:assetId,project_id:p.project_id};
  if(p.duration_seconds!==undefined)args.duration_seconds=p.duration_seconds;
  if(p.workflow_id)args.workflow_id=p.workflow_id;
- if(p.reference_image)args.reference_image=path.resolve(repo,p.reference_image);
+ const [ref]=pipelineReferences(p);
+ if(ref)args.reference_image=path.resolve(repo,ref);
  return args;
 }
-// 생성 해상도와 게임의 납품 규격을 분리한다. 현재 task 스키마에는 실험 동의의 출처가 없다.
-export function prepareBrief(brief,task,spec){
+const needsTransparency=spec=>spec.alpha===true||(Number.isFinite(spec.min_alpha_ratio)&&spec.min_alpha_ratio>0);
+// 생성 해상도와 게임의 납품 규격을 분리한다.
+export function prepareBrief(brief,task,spec,{allowExperimental=false}={}){
  const {workflow_id,output_class}=task.asset_pipeline;
  const preferences={...brief.workflow_preferences};
  delete preferences.allow_experimental;
  if(workflow_id)preferences.id=workflow_id;
+ if(allowExperimental===true&&workflow_id)preferences.allow_experimental=true;
  const out={...brief,workflow_preferences:preferences};
  if(spec.negative_prompt)out.negative_prompt=spec.negative_prompt;
  if(output_class!=='SFX'){
   const c={...brief.constraints};
   if(output_class==='PIXEL_STATIC')c.resolution=workflow_id==='krea2_pixel64'?[64,64]:null;
   else if(spec.width!==undefined&&spec.height!==undefined)c.resolution=[spec.width,spec.height];
-  if(typeof spec.alpha==='boolean')c.transparency=spec.alpha;
+  if(needsTransparency(spec)||typeof spec.alpha==='boolean')c.transparency=needsTransparency(spec);
   if(spec.max_kb!==undefined)c.max_file_kb=spec.max_kb;
   out.constraints=c;
  }
@@ -538,7 +547,7 @@ function delivery(r,c,note,t){
   ids.add(a.id);
   if(a.usage!=='DIAGNOSTIC')verified(a);
  }
- const role=t.sfx?'AUDIO_WAV':t.spec.alpha===true?'TRANSPARENT_DELIVERY':pixel?'OPAQUE_MASTER':'IMAGE';
+ const role=t.sfx?'AUDIO_WAV':needsTransparency(t.spec)?'TRANSPARENT_DELIVERY':pixel?'OPAQUE_MASTER':'IMAGE';
  const matches=v.artifacts.filter(a=>a.role===role&&['CANDIDATE','APPROVED_FOR_SCOPE'].includes(a.usage));
  if(matches.length!==1||path.extname(matches[0].path).toLowerCase()!==t.ext)conflict('납품 역할 누락 또는 중복: '+role);
  const row=matches[0];
@@ -600,29 +609,40 @@ async function inspect(ctx,c,client,timeoutMs){
  try{recordInspection(ctx,c,r);}
  catch(e){stop(ctx,c,'BLOCKED',e.message);}
 }
-export async function generate(task,{repo=process.cwd(),client,candidates=1,seed,intervalMs=5000,timeoutMs=30*60*1000,env=process.env,log=()=>{},sleep=sleepMs}={}){
+export async function generate(task,{repo=process.cwd(),client,candidates=1,seed,intervalMs=5000,timeoutMs=30*60*1000,env=process.env,log=()=>{},sleep=sleepMs,allowExperimental=false}={}){
  if(!Number.isInteger(candidates)||candidates<1||candidates>8)fail('--candidates는 1~8');
  if(seed!==undefined&&(!Number.isSafeInteger(seed)||seed<0||!Number.isSafeInteger(seed+candidates-1)))fail('--seed는 0 이상의 안전한 정수');
  if(![intervalMs,timeoutMs].every(v=>Number.isFinite(v)&&v>=0&&v<=2147483647))fail('시간 범위 오류');
+ if(allowExperimental===true&&!task.asset_pipeline?.workflow_id)fail('--allow-experimental에는 명시적인 workflow_id가 필요');
  return locked(task,repo,env,'generate',async ctx=>{
   const {note,save,t}=ctx;
-  const built=await client.call('asset_build_brief',briefArgs(task,t,{repo:ctx.repo}));
+  const args=briefArgs(task,t,{repo:ctx.repo});
+  const built=await client.call('asset_build_brief',args);
   if(built.status!=='BRIEF_READY'||!built.brief)fail('asset_build_brief 실패: '+built.status,false);
-  const brief=prepareBrief(built.brief,task,t.spec);
-  if(brief.project_id!==note.project_id||brief.asset_id!==t.assetId||brief.output_class!==note.output_class)
+  if(built.brief.project_id!==note.project_id||built.brief.asset_id!==t.assetId||built.brief.output_class!==note.output_class)
    conflict('brief 출처 불일치');
+  const brief=prepareBrief(built.brief,task,t.spec,{allowExperimental});
+  const references=pipelineReferences(task.asset_pipeline).map(ref=>path.resolve(ctx.repo,ref));
+  if(references.length>1){
+   // The MCP adapter validates all paths in the finalized brief before routing or execution.
+   brief.source={type:'REFERENCE_IMAGE',paths:[references[0]],references:references.slice(1)};
+  }
   const route=await client.call('asset_route',{brief});
   const workflow=route.selected_workflow;
+  const experimental=route.experimental===true||route.requires_experimental_consent===true||
+   [route.workflow_status,route.workflow?.status,route.selected_workflow_status,route.validation_status].includes('EXPERIMENTAL');
   if(route.status!=='ROUTED'||!str(workflow)||route.selected_pipeline!==note.output_class||
    (task.asset_pipeline.workflow_id&&workflow!==task.asset_pipeline.workflow_id)||
    (workflow==='krea2_pixel64'&&note.output_class==='PIXEL_STATIC'&&brief.constraints.resolution===null)||
-   route.experimental===true||route.requires_experimental_consent===true||
-   [route.workflow_status,route.workflow?.status,route.selected_workflow_status,route.validation_status].includes('EXPERIMENTAL'))
-   fail('asset_route 차단(BLOCKED): '+(route.missing_requirements??[route.reason]).join('; ')+
-    ' 실험 경로에는 검증 가능한 사용자 동의 출처가 필요하며 현재 task에는 없음. Pixel64는 명시적 native 64 필요',false);
+   (experimental&&allowExperimental!==true))
+   fail('asset_route 차단(BLOCKED): '+(route.missing_requirements?.length?route.missing_requirements:[route.reason]).join('; ')+
+    ' 실험 경로는 명시적 워크플로와 사용자 동의가 필요. Pixel64는 명시적 native 64 필요',false);
+  if(references.length>1&&(!Number.isSafeInteger(route.max_reference_images)||route.max_reference_images<references.length))
+   fail(`asset_route 차단(BLOCKED): ${workflow}의 참조 ${references.length}장 지원을 서버가 확인하지 않음 (max_reference_images)`,false);
   log('경로: '+workflow);
   note.brief_sha256=hash(brief);
   note.authorized_candidates=candidates;
+  if(allowExperimental===true)note.experimental_consent={source:'--allow-experimental',workflow_id:workflow,at:now()};
   for(let i=0;i<candidates;i++){
    ctx.recheck();
    if(hash(brief)!==note.brief_sha256)conflict('brief 변경');
@@ -680,6 +700,47 @@ export async function status(task,{repo=process.cwd(),env=process.env,client}={}
    await inspect(ctx,c,client,300000);
   }
  });
+}
+
+const html=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+
+export async function comparisonSheet(task,{repo=process.cwd(),env=process.env}={}){
+ let output;
+ await locked(task,repo,env,'status',async ({repo,dir,note,t})=>{
+  if(t.sfx)fail('비교 시트는 이미지 작업 전용');
+  const references=pipelineReferences(task.asset_pipeline).map((ref,i)=>({
+   file:path.resolve(repo,ref),label:`${i===0?'편집 원본':'기준 '+i} · ${ref}`,hash:note.reference_sha256?.[i]
+  }));
+  const candidates=note.candidates.filter(c=>c.eligible===true).map(c=>{
+   const file=path.join(dir,c.intent_id+t.ext);
+   if(file!==c.candidate||!/^[a-f0-9]{64}$/.test(c.sha256))conflict('비교 시트 후보 경로 또는 해시 오류');
+   return {file,label:`후보 ${c.n}`,hash:c.sha256,errors:c.spec_errors};
+  });
+  if(!candidates.length)fail('비교 시트를 만들 수 있는 이미지 후보가 없음',false);
+  const cell=({file,label,hash,errors})=>{
+   const data=regular(file);
+   const digest=sha(data);
+   if(hash&&hash!==digest)conflict('비교 시트 이미지 해시 불일치: '+label);
+   const mime={'.png':'png','.jpg':'jpeg','.jpeg':'jpeg','.webp':'webp'}[path.extname(file).toLowerCase()];
+   if(!mime)fail('비교 시트 참조는 PNG, JPEG, WebP만 지원: '+file,false);
+   return `<figure><a href="${html(pathToFileURL(file).href)}"><img alt="${html(label)}" src="data:image/${mime};base64,${data.toString('base64')}"></a>
+<figcaption><strong>${html(label)}</strong><code>${digest}</code>${errors?.length?`<p>${html(errors.join(' · '))}</p>`:''}</figcaption></figure>`;
+  };
+  const content=`<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>${html(note.task_id)} · 후보 비교</title>
+<style>
+body{margin:2rem;font:1rem system-ui;color:#202020;background:#fafafa}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem}
+figure{margin:0}figure a{display:grid;height:260px;place-items:center;background:repeating-conic-gradient(#d1d1d1 0% 25%,#fff 0% 50%) 50%/20px 20px}
+img{display:block;width:100%;height:260px;object-fit:contain}figcaption{padding:.6rem 0}code{display:block;overflow-wrap:anywhere}
+</style><h1>${html(t.file)}</h1>
+<p>이미지를 누르면 원본이 열립니다. 번호와 SHA-256을 확인한 뒤 승인합니다.</p>
+<main>${[...references,...candidates].map(cell).join('\n')}</main></html>`;
+  output=path.join(dir,'comparison-'+randomUUID()+'.html');
+  fs.writeFileSync(output,content,{flag:'wx',mode:0o600});
+ });
+ return output;
 }
 // Approval is an explicit assertion about the exact bytes the user viewed/listened to.
 // --from additionally needs a user-confirmed conversion record, never an unrelated file.
@@ -756,6 +817,7 @@ function parseArgs(argv){
   const a=rest[i];
   if(a==='--json')opts.json=true;
   else if(a==='--approved')opts.approved=true;
+  else if(a==='--allow-experimental')opts.allowExperimental=true;
   else if(FLAGS[a]){if(rest[i+1]===undefined)fail(`${a}에 값이 없음`);opts[FLAGS[a]]=rest[++i];}
   else if(a.startsWith('--'))fail(`알 수 없는 옵션: ${a}`);
   else opts.positional.push(a);
@@ -766,9 +828,15 @@ const int=(v,name)=>{const n=Number(v);if(!Number.isInteger(n))fail(`${name}는 
 
 async function main(argv){
  const {command,taskFile,opts}=parseArgs(argv);
- if(!['generate','pick','status'].includes(command)||!taskFile)fail('사용법: assets.mjs <generate|pick|status> TASK.json [...]');
+ if(!['generate','pick','status','sheet'].includes(command)||!taskFile)fail('사용법: assets.mjs <generate|pick|status|sheet> TASK.json [...]');
+ if(command!=='generate'&&opts.allowExperimental)fail('--allow-experimental은 generate 전용');
+ if(command!=='generate'&&opts.positional.length!==(command==='pick'?1:0))fail('작업 인자 수 오류');
  const task=JSON.parse(fs.readFileSync(taskFile,'utf8'));
  const repo=path.resolve(opts.repo??process.cwd());
+ if(command==='sheet'){
+  console.log('비교 시트: '+await comparisonSheet(task,{repo}));
+  return 0;
+ }
  let server;
  const client={async call(...args){
   if(!server){server=new McpClient(serverCommand());await server.start();}
@@ -788,21 +856,61 @@ async function main(argv){
    console.log('후보 '+candidate.n+' → '+relSafe(repo,dest)+'. 다음: task.mjs verify');
    return 0;
   }
-  const {note,file}=await generate(task,{repo,client,
+  const tasks=[task,...opts.positional.map(file=>JSON.parse(fs.readFileSync(file,'utf8')))];
+  const ids=new Set(),destinations=new Set();
+  for(const entry of tasks){
+   plan(entry,{repo,baselineWarning:false,warn:()=>{}});
+   const file=target(entry,{repo}).file;
+   const key=(s)=>process.platform==='win32'?s.toLowerCase():s;
+   if(ids.has(key(entry.task_id))||destinations.has(key(file)))fail('배치 작업 ID 또는 납품 파일 중복');
+   ids.add(key(entry.task_id));
+   destinations.add(key(file));
+  }
+  if(opts.allowExperimental&&tasks.some(entry=>!entry.asset_pipeline.workflow_id))
+   fail('--allow-experimental에는 각 작업에 명시적인 workflow_id가 필요');
+  const options={repo,client,allowExperimental:opts.allowExperimental,
    candidates:opts.candidates===undefined?1:int(opts.candidates,'--candidates'),
    seed:opts.seed===undefined?undefined:int(opts.seed,'--seed'),
    intervalMs:opts.interval===undefined?5000:Number(opts.interval)*1000,
    timeoutMs:opts.timeout===undefined?30*60*1000:Number(opts.timeout)*60*1000,
-   log:m=>console.error(m)});
-  if(opts.json)console.log(JSON.stringify(note,null,1));
-  else{
-   for(const c of note.candidates){
-    console.log(c.n,c.run_id??'-',c.status,c.error??'',c.eligible?c.candidate+' SHA256 '+c.sha256:'반입 금지');
-    if(c.diagnostics?.length)console.log('진단 전용',c.diagnostics);
+   log:m=>console.error(m)};
+  const results=[];
+  let exitCode=0;
+  for(const entry of tasks){
+   let result;
+   try{result=await generate(entry,options);}
+   catch(error){
+    if(!results.length)throw error;
+    console.error(`${entry.task_id}: ${error.message}`);
+    exitCode=error.usage===false?1:2;
+    break;
    }
-   console.log('노트: '+file+' 사용자 검토 후에만 pick TASK.json N --approved --sha256 HASH');
+   const {note,file}=result;
+   let sheet,sheetError;
+   if(note.output_class!=='SFX'&&note.candidates.some(c=>c.eligible)){
+    try{sheet=await comparisonSheet(entry,{repo});}
+    catch(error){
+     sheetError=error.message;
+     console.error(`${entry.task_id} 비교 시트 실패: ${sheetError}. sheet 명령으로 다시 만들 수 있습니다.`);
+    }
+   }
+   results.push({...note,...(sheet?{comparison_sheet:sheet}:{}),...(sheetError?{comparison_sheet_error:sheetError}:{})});
+   if(!opts.json){
+    for(const c of note.candidates){
+     console.log(c.n,c.run_id??'-',c.status,c.error??'',c.eligible?c.candidate+' SHA256 '+c.sha256:'반입 금지');
+     if(c.diagnostics?.length)console.log('진단 전용',c.diagnostics);
+    }
+    if(sheet)console.log('비교 시트: '+sheet);
+    console.log('노트: '+file+' 사용자 검토 후에만 pick TASK.json N --approved --sha256 HASH');
+   }
+   const last=note.candidates.at(-1);
+   if(!last?.eligible||last.spec_errors?.length||sheetError){
+    exitCode=1;
+    break;
+   }
   }
-  return note.candidates.at(-1)?.eligible?0:1;
+  if(opts.json)console.log(JSON.stringify(tasks.length===1?results[0]:results,null,1));
+  return exitCode;
  }finally{server?.close();}
 }
 

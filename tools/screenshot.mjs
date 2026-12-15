@@ -4,6 +4,8 @@
 //   node tools/hfgs/screenshot.mjs --serve "npm run dev" --url http://localhost:5173 --selector "#contract-board" [--expect-text "계약"]
 //   node tools/hfgs/screenshot.mjs --file dist/index.html --selector canvas
 //   node tools/hfgs/screenshot.mjs --electron . --selector "#app"
+// --ready-selector: 클릭·시나리오 전에 앱의 준비 마커가 나타나기를 기다린다.
+// --steps: 같은 페이지에서 click / wait_for / shot을 순서대로 실행하는 JSON 파일.
 // --serve: 개발 서버를 이 도구가 직접 띄우고, --url이 응답할 때까지 기다렸다가 찍은 뒤 프로세스 트리째 종료한다.
 //   검사는 아무 때나 돌 수 있어야 하므로 떠 있는 서버에 기대지 않는다. 끝날 때 자식 프로세스를 남기지 않는다.
 // 실패 조건: 서버가 뜨지 않음, 페이지 오류(uncaught exception), 콘솔 error, 선택자 없음, 기대 문구 없음.
@@ -12,6 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {loadPlaywright} from './playwright.mjs';
 import {pathToFileURL} from 'node:url';
@@ -21,7 +24,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function parseArgs(argv){
  const o={timeout:15000,serveTimeout:60000};
  const keys={'--url':'url','--file':'file','--electron':'electron','--serve':'serve','--serve-timeout':'serveTimeout','--selector':'selector','--expect-text':'expectText','--name':'name','--timeout':'timeout','--width':'width','--height':'height'};
- Object.assign(keys,{'--layout':'layout','--baseline':'baseline','--max-diff':'maxDiff'});
+ Object.assign(keys,{'--layout':'layout','--baseline':'baseline','--max-diff':'maxDiff','--steps':'stepsFile','--ready-selector':'readySelector'});
  for(let i=0;i<argv.length;i++){
   if(argv[i]==='--click'&&argv[i+1]?.trim()){
    (o.clicks??=[]).push(argv[++i]);
@@ -32,9 +35,14 @@ export function parseArgs(argv){
   o[k]=argv[++i];
  }
  for(const k of ['timeout','serveTimeout','width','height'])if(o[k]!==undefined)o[k]=Number(o[k]);
+ if([o.timeout,o.serveTimeout].some(value=>!Number.isSafeInteger(value)||value<0))
+  throw Error('--timeout과 --serve-timeout은 밀리초 단위 0 이상의 정수');
  if([o.url,o.file,o.electron].filter(Boolean).length!==1)throw Error('--url, --file, --electron 중 하나만 지정');
  if(o.serve&&!o.url)throw Error('--serve에는 서버 주소(--url)가 필요');
  if(!o.selector)throw Error('--selector 필요');
+ for(const [key,flag] of [['stepsFile','--steps'],['readySelector','--ready-selector']])
+  if(o[key]!==undefined&&!o[key].trim())throw Error(`${flag} 값 필요`);
+ if(o.stepsFile&&o.clicks)throw Error('--steps에는 클릭을 JSON에 적을 것');
  for(const k of ['width','height'])if(o[k]!==undefined&&(o.electron||!Number.isSafeInteger(o[k])||o[k]<1))
   throw Error(`--${k}는 웹 전용 양의 정수`);
  if(o.maxDiff!==undefined){
@@ -43,6 +51,59 @@ export function parseArgs(argv){
  }
  if(o.baseline!==undefined&&(!o.baseline.trim()||o.electron))throw Error('--baseline은 웹 전용 PNG');
  return o;
+}
+
+const nonempty=value=>typeof value==='string'&&Boolean(value.trim());
+
+export function readSteps(file){
+ const steps=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(!Array.isArray(steps)||!steps.length)throw Error('steps는 비어 있지 않은 배열');
+ const names=new Set();
+ for(const [i,step] of steps.entries()){
+  const keys=Object.keys(step??{});
+  const key=keys[0],value=step?.[key];
+  const invalid=()=>{throw Error(`steps[${i}]: click, wait_for, shot 중 하나의 올바른 값 필요`);};
+  if(keys.length!==1)invalid();
+  if(key==='click'&&nonempty(value))continue;
+  if(key==='wait_for'&&value&&nonempty(value.selector)&&
+     Object.keys(value).every(k=>k==='selector'||k==='text')&&
+     (value.text===undefined||nonempty(value.text)))continue;
+  if(key==='shot'&&typeof value==='string'&&/^[A-Za-z0-9_-]{1,60}$/.test(value)&&!names.has(value)){
+   names.add(value);
+   continue;
+  }
+  invalid();
+ }
+ return steps;
+}
+
+async function waitForVisible(page,selector,text,timeout){
+ const locator=page.locator(selector);
+ if(text===undefined)return locator.first().waitFor({state:'visible',timeout});
+ const end=timeout===0?Infinity:performance.now()+timeout;
+ while(performance.now()<end){
+  for(const match of await locator.all()){
+   const remaining=end-performance.now();
+   if(remaining<=0)break;
+   if(await match.isVisible()){
+    const content=await match.innerText({timeout:timeout===0?0:Math.ceil(remaining)}).catch(()=>'');
+    if(content.includes(text))return;
+   }
+  }
+  await sleep(Math.max(0,Math.min(50,end-performance.now())));
+ }
+ throw Error(`${selector}에서 기대 문구를 찾지 못함: ${JSON.stringify(text)}`);
+}
+
+export async function runSteps(page,steps,{timeout,shot}){
+ for(const [i,step] of steps.entries()){
+  try{
+   if(step.click)await page.locator(step.click).click({timeout});
+   else if(step.wait_for)await waitForVisible(page,step.wait_for.selector,step.wait_for.text,timeout);
+   else await shot(step.shot);
+  }catch(e){return `시나리오 단계 ${i+1} 실패 (${Object.keys(step)[0]}): ${e.message}`;}
+ }
+ return null;
 }
 
 // 서버 명령을 셸로 띄운다. POSIX에서는 새 프로세스 그룹으로 띄워 나중에 그룹째 종료한다.
@@ -118,27 +179,39 @@ async function capture(o){
    const target=o.url??pathToFileURL(path.resolve(o.file)).href;
    await page.goto(target,{waitUntil:'load',timeout:o.timeout});
   }
+  if(o.readySelector){
+   try{await waitForVisible(page,o.readySelector,undefined,o.timeout);}
+   catch{return [...problems,`화면 준비 시간 초과: ${o.readySelector}`];}
+  }
+  const dir=process.env.HFGS_SCREENSHOT_DIR??path.join(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'screenshots');
+  const name=(o.name??o.selector).replace(/[^\w.-]+/g,'_').slice(0,60)||'screen';
+  const runId=`${Date.now()}-${randomUUID().slice(0,8)}`;
+  const shot=async(step,baseline=false)=>{
+   fs.mkdirSync(dir,{recursive:true});
+   const out=path.join(dir,`${name}-${runId}${step?'-step-'+step:''}.png`);
+   const image=await page.screenshot({path:out,timeout:o.timeout,fullPage:!o.electron,
+    ...(baseline?{animations:'disabled',caret:'hide'}:{})});
+   console.log(`스크린샷: ${out}`);
+   return image;
+  };
+  if(o.steps){
+   const failure=await runSteps(page,o.steps,{timeout:o.timeout,shot});
+   if(failure)return [...problems,failure];
+  }
   for(const selector of o.clicks??[]){
    try{await page.locator(selector).click({timeout:o.timeout});}
    catch(e){problems.push(`클릭 실패: ${selector} ${e.message}`);break;}
   }
-  if(o.clicks&&o.expectText)await page.locator(o.selector).filter({hasText:o.expectText}).first().waitFor({state:'visible',timeout:o.timeout}).catch(()=>{});
-  const el=await page.waitForSelector(o.selector,{state:'visible',timeout:o.timeout}).catch(()=>null);
-  if(!el)problems.push(`선택자가 보이지 않음: ${o.selector}`);
-  else if(o.expectText){
-   const text=await el.innerText();
-   if(!text.includes(o.expectText))problems.push(`기대 문구 없음: ${JSON.stringify(o.expectText)}`);
+  try{await waitForVisible(page,o.selector,o.expectText,o.timeout);}
+  catch{
+   const visible=await page.locator(o.selector).first().isVisible().catch(()=>false);
+   problems.push(visible&&o.expectText?`기대 문구 없음: ${JSON.stringify(o.expectText)}`:`선택자가 보이지 않음: ${o.selector}`);
   }
   if(o.layout){
    await page.evaluate(()=>document.fonts.ready.then(()=>true));
    problems.push(...await page.locator(o.layout).evaluateAll(checkLayout));
   }
-  const dir=process.env.HFGS_SCREENSHOT_DIR??path.join(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'screenshots');
-  fs.mkdirSync(dir,{recursive:true});
-  const name=(o.name??o.selector).replace(/[^\w.-]+/g,'_').slice(0,60)||'screen';
-  const out=path.join(dir,`${name}-${Date.now()}.png`);
-  const actual=await page.screenshot({path:out,fullPage:!o.electron,...(o.baseline?{animations:'disabled',caret:'hide'}:{})});
-  console.log(`스크린샷: ${out}`);
+  const actual=await shot(undefined,Boolean(o.baseline));
   if(o.baseline){
    // 게임이 변경한 DOM과 분리된 빈 페이지에서 두 PNG를 디코딩한다.
    const clean=await browser.newPage();
@@ -195,6 +268,7 @@ async function compareScreens(images){
 
 async function main(){
  const o=parseArgs(process.argv.slice(2));
+ if(o.stepsFile)o.steps=readSteps(o.stepsFile);
  let server,problems;
  try{
   if(o.serve){

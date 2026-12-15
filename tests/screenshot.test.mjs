@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {parseArgs,startServer,waitForUrl,stopServer} from '../tools/screenshot.mjs';
+import {parseArgs,readSteps,runSteps,startServer,waitForUrl,stopServer} from '../tools/screenshot.mjs';
 
 test('대상은 하나만, 선택자는 필수',()=>{
  assert.deepEqual(parseArgs(['--url','http://x','--selector','#a']),{timeout:15000,serveTimeout:60000,url:'http://x',selector:'#a'});
@@ -20,6 +20,33 @@ test('숫자 인자는 숫자로',()=>{
 test('--serve에는 --url이 필요',()=>{
  assert.equal(parseArgs(['--serve','npm run dev','--url','http://localhost:5173','--selector','#a']).serve,'npm run dev');
  assert.throws(()=>parseArgs(['--serve','npm run dev','--file','a.html','--selector','#a']),/--url/);
+});
+
+test('준비 선택자와 단계 파일을 받고 한 페이지에서 상태가 바뀔 때마다 캡처한다',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-steps-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'steps.json'),args=['--file','app.html','--selector','#hud','--steps',file,'--ready-selector','#hud[data-ready]'];
+ const opts=parseArgs(args);
+ assert.equal(opts.readySelector,'#hud[data-ready]');
+ assert.throws(()=>parseArgs([...args,'--click','#next']),/클릭을 JSON에/);
+ const steps=[{shot:'start'},{click:'#next'},{wait_for:{selector:'#hud',text:'결산 (2)'}},{shot:'end'}];
+ fs.writeFileSync(file,JSON.stringify(steps));
+ const seen=[];
+ const page={locator(selector){return {
+  async click(){seen.push(selector);},
+  async all(){
+   return [
+    {isVisible:async()=>false,async innerText(){assert.fail('hidden element');}},
+    {isVisible:async()=>true,async innerText(){seen.push(selector);return '결산 (2)';}}
+   ];
+  }
+ };}};
+ const options={timeout:50,shot:async name=>seen.push(name)};
+ assert.equal(await runSteps(page,readSteps(opts.stepsFile),options),null);
+ assert.deepEqual(seen,['start','#next','#hud','end']);
+ assert.match(await runSteps({locator(){throw Error('click failed');}},steps,options),/단계 2 실패.*click failed/);
+ fs.writeFileSync(file,JSON.stringify([{shot:'../escape'}]));
+ assert.throws(()=>readSteps(file),/steps\[0\]/);
 });
 
 // 서버 명령이 손자 프로세스를 띄워도(npm run dev → vite 같은 구조) 그룹째 종료되는지 본다.

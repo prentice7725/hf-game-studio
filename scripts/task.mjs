@@ -20,12 +20,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS} from './lib/checks.mjs';
+import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,visualPaths} from './lib/checks.mjs';
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
 import {assertIntegrated} from './lib/studio-report.mjs';
 import {isReview} from '../tools/quality-review.mjs';
+import {readSteps} from '../tools/screenshot.mjs';
 import {changeReport,describeChanges,validChangeProfile,CHANGE_PROFILES} from './lib/change-report.mjs';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
@@ -146,7 +147,8 @@ export function docContents(docs,picked,{repo}){
 }
 
 // 생성·조회·반입은 assets.mjs가 맡는다. workflow_id는 실험 동의 근거가 아니다.
-const PIPELINE_FIELDS=['project_id','output_class','duration_seconds','workflow_id','reference_image'];
+const PIPELINE_FIELDS=['project_id','output_class','duration_seconds','workflow_id','reference_image','reference_images'];
+export const pipelineReferences=p=>p?.reference_images??(p?.reference_image===undefined?[]:[p.reference_image]);
 // asset_generate 직후 상태는 STARTING이고, 생성 중에는 RUNNING이다. 둘 다 끝난 상태가 아니다.
 const PIPELINE_PENDING=['STARTING','RUNNING'];
 export function pipelineDirectives(p,{classes=[],repo=process.cwd(),scope=[],edit=false}={}){
@@ -161,26 +163,40 @@ export function pipelineDirectives(p,{classes=[],repo=process.cwd(),scope=[],edi
   if(typeof p.duration_seconds!=='number'||!(p.duration_seconds>0))fail('asset_pipeline.duration_seconds는 0보다 큰 초 단위 숫자');
  }
  if(p.workflow_id!==undefined&&!/^[a-z0-9][a-z0-9_]{0,63}$/.test(p.workflow_id))fail('asset_pipeline.workflow_id는 소문자·숫자·_로 된 워크플로 ID(예: codex_imagegen, grok_imagine)');
- if(edit&&!p.reference_image)fail('art-edit 작업은 asset_pipeline.reference_image(고칠 원본)가 필요함');
- let ref;
- if(p.reference_image!==undefined){
-  if(sfx)fail('asset_pipeline.reference_image는 이미지 작업에만 쓸 수 있음');
-  if(!str(p.reference_image)||path.isAbsolute(p.reference_image))fail('asset_pipeline.reference_image는 게임 저장소 기준 상대 경로');
-  if(!p.workflow_id)fail('asset_pipeline.reference_image에는 workflow_id가 필요: 참조 편집은 codex_imagegen·grok_imagine 같은 CLI provider로만 된다');
-  // 참조 이미지는 검사 기준이다. 범위 밖에 두고 verify에서 바뀌지 않았는지 본다.
-  if(scope.includes(p.reference_image))fail(`asset_pipeline.reference_image(${p.reference_image})가 scope.paths에 있음: 참조는 범위 밖에 둘 것`);
-  ref=path.resolve(repo,p.reference_image);
-  if(!fs.existsSync(ref))fail(`asset_pipeline.reference_image가 없음: ${p.reference_image}`);
+ if(p.reference_image!==undefined&&p.reference_images!==undefined)
+  fail('asset_pipeline.reference_image와 reference_images 중 하나만 지정');
+ const field=p.reference_images===undefined?'reference_image':'reference_images';
+ const refs=pipelineReferences(p);
+ if(p.reference_images!==undefined&&(!Array.isArray(p.reference_images)||!refs.length))
+  fail('asset_pipeline.reference_images는 비어 있지 않은 상대 경로 배열');
+ if(edit&&!refs.length)fail('art-edit 작업은 asset_pipeline.reference_image 또는 reference_images(고칠 원본)가 필요함');
+ if(refs.length&&sfx)fail(`asset_pipeline.${field}는 이미지 작업에만 쓸 수 있음`);
+ if(refs.length&&!p.workflow_id)fail(`asset_pipeline.${field}에는 workflow_id가 필요`);
+ const realPaths=new Set();
+ for(const ref of refs){
+  if(!str(ref)||path.isAbsolute(ref)||ref.includes(':')||ref.includes('\\')||
+     path.posix.normalize(ref)!==ref||ref.startsWith('../'))
+   fail(`asset_pipeline.${field}는 게임 저장소 기준 상대 경로`);
+  const file=path.resolve(repo,ref);
+  if(scope.some(item=>path.resolve(repo,item)===file))
+   fail(`asset_pipeline.${field}(${ref})가 scope.paths에 있음: 참조는 범위 밖에 둘 것`);
+  if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile())fail(`asset_pipeline.${field}가 없음: ${ref}`);
+  const real=fs.realpathSync(file),relative=path.relative(fs.realpathSync(repo),real);
+  if(path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep)||real!==file)
+   fail(`asset_pipeline.${field}는 게임 저장소 안의 일반 파일 경로: ${ref}`);
+  const key=process.platform==='win32'?real.toLowerCase():real;
+  if(realPaths.has(key))fail(`asset_pipeline.${field}에 중복 참조: ${ref}`);
+  realPaths.add(key);
  }
  const args=[`project_id "${p.project_id}"`,`requested_output_type "${p.output_class}"`,
   ...(p.duration_seconds!==undefined?[`duration_seconds ${p.duration_seconds}`]:[]),
   'reference images and design docs as absolute paths'];
  const noun=sfx?'sound effects':'images';
  return [
-  `Generate ${noun} only via assets.mjs generate TASK.json --repo REPO. Never call MCP directly. The script runs asset_build_brief (${args.join(', ')}) → finalize brief → asset_route → asset_generate → asset_inspect_run. Never ${sfx?'synthesize, record, download or edit audio':'draw, synthesize, download or edit images'} by any other means.`,
+  `Generate ${noun} via assets.mjs generate TASK.json --repo REPO. The script uses the Asset Pipeline MCP for asset_build_brief (${args.join(', ')}) → finalize brief → asset_route → asset_generate → asset_inspect_run and records the evidence for pick.`,
   ...(p.workflow_id?[`Use workflow_id "${p.workflow_id}" only.`]:[]),
-  `A workflow ID is not consent. Never set allow_experimental. Experimental routes without verifiable user consent are BLOCKED.`,
-  ...(ref?[`The script provides reference_image "${ref}" to asset_build_brief. Keep the character's identity, silhouette, palette and outfit from it; change only what the objective asks.`]:[]),
+  'Use --allow-experimental only when the user explicitly approves the named workflow for this task. The CLI records the consent with the submission.',
+  ...(refs.length?[`The script provides reference_image "${path.resolve(repo,refs[0])}" to asset_build_brief as the edit source. ${refs.length>1?'Additional references are ordered visual guides. ':''}Keep the character’s identity and change only what the objective asks.`]:[]),
   'Use one candidate by default, up to 8 only as explicitly authorized. The script records each intent before submission. Never resubmit on task retry.',
   `Use assets.mjs status TASK.json --repo REPO for stored run_id only. The script polls asset_inspect_run until its status is no longer ${PIPELINE_PENDING.join(' or ')} or the deadline expires. If run_id was lost, stop at UNKNOWN for manual reconciliation.`,
   'On FAILED, BLOCKED, UNAVAILABLE, TIMEOUT, UNKNOWN, unexpected status, integrity error, ambiguous delivery or pending technical review, stop and ask the user. No further submissions or provider changes.',
@@ -200,7 +216,7 @@ const expectArgs=input=>Object.entries(input.expect??{}).flatMap(([p,v])=>{
  return ['--expect',`${p}=${JSON.stringify(v)}`];
 });
 
-export function autoAcceptance(input,kind){
+export function autoAcceptance(input,kind,{repo=process.cwd()}={}){
  const out=[];
  if(input.simulation!==undefined){
   const {vectors,models}=input.simulation??{};
@@ -254,14 +270,15 @@ export function autoAcceptance(input,kind){
  if(kind.verify==='screenshot'&&input.screenshot!==undefined){
   const shots=Array.isArray(input.screenshot)?input.screenshot:[input.screenshot];
   if(!shots.length||shots.some(s=>!s||typeof s!=='object'))fail('screenshot 설정 필요');
-  if(input.kind==='ui-mockup'&&!shots.some(s=>s.click!==undefined&&str(s.expect_text)))
-   fail('ui-mockup에는 click과 결과 expect_text 필요');
-  for(const s of shots)out.push(screenshotCommand(s,input.task_id));
+  const plans=shots.map(s=>screenshotCommand(s,input.task_id,repo));
+  if(input.kind==='ui-mockup'&&!plans.some(p=>p.checksInteraction))
+   fail('ui-mockup에는 click과 결과 expect_text, 또는 클릭 후 wait_for.text가 필요');
+  out.push(...plans.map(p=>p.args));
  }
  return out;
 }
 
-function screenshotCommand(s,id){
+function screenshotCommand(s,id,repo){
   const args=['node',`${TOOLS_DIR}/screenshot.mjs`];
   const target=['url','file','electron'].filter(k=>s[k]!==undefined);
   if(target.length!==1||!str(s[target[0]]))fail('screenshot에는 url, file, electron 중 하나만 적을 것');
@@ -276,6 +293,19 @@ function screenshotCommand(s,id){
   args.push(`--${target[0]}`,s[target[0]],'--selector',s.selector);
   if(s.expect_text!==undefined&&!str(s.expect_text))fail('screenshot.expect_text 문구 필요');
   if(s.expect_text)args.push('--expect-text',s.expect_text);
+  if(s.ready_selector!==undefined){
+   if(!str(s.ready_selector))fail('screenshot.ready_selector 선택자 필요');
+   args.push('--ready-selector',s.ready_selector);
+  }
+  let steps=[];
+  if(s.steps!==undefined){
+   if(!str(s.steps)||path.isAbsolute(s.steps)||s.steps.includes(':')||s.steps.includes('\\')||
+      path.posix.normalize(s.steps)!==s.steps||s.steps.startsWith('../')||!s.steps.endsWith('.json'))
+    fail('screenshot.steps는 게임 저장소 기준 상대 JSON 경로');
+   if(s.click!==undefined)fail('screenshot.steps에는 클릭을 JSON에 적을 것');
+   steps=readSteps(path.join(repo,s.steps));
+   args.push('--steps',s.steps);
+  }
   for(const k of ['width','height'])if(s[k]!==undefined){
    if(s.electron||!Number.isSafeInteger(s[k])||s[k]<1)fail(`screenshot.${k}는 웹 전용 양의 정수`);
    args.push('--'+k,String(s[k]));
@@ -298,7 +328,9 @@ function screenshotCommand(s,id){
    args.push('--max-diff',String(s.max_diff));
   }
   args.push('--name',s.name??id);
-  return args;
+  const clickAt=steps.findIndex(step=>step.click);
+  return {args,checksInteraction:(s.click!==undefined&&str(s.expect_text))||
+   (clickAt>=0&&(str(s.expect_text)||steps.slice(clickAt+1).some(step=>step.wait_for?.text)))};
 }
 
 // 정적 검사: 작업과 상관없이 언제나 통과해야 하는 검사(타입 검사, 구조 검사). 수용 검사와 반대로 start 때 통과해야 한다.
@@ -352,8 +384,8 @@ function visualRule(input,kind,commands){
 
 // 검사 기준 파일. 작업 범위 밖에 있어야 하고 verify에서 바뀌지 않았어야 한다. extra는 정적 검사의 설정 파일.
 export function criteriaFiles(input,kind,extra=[]){
- const files=[input.schema,input.simulation?.vectors,input.assets_manifest,input.asset_pipeline?.reference_image,...extra];
- if(kind.verify==='screenshot')for(const shot of [input.screenshot].flat())if(shot?.baseline)files.push(shot.baseline);
+ const files=[input.schema,input.simulation?.vectors,input.assets_manifest,...pipelineReferences(input.asset_pipeline),...extra];
+ if(kind.verify==='screenshot')for(const shot of [input.screenshot].flat())files.push(shot?.baseline,shot?.steps);
  if(kind.verify==='dialogue')files.push(input.glossary??'design/glossary.md');
  return [...new Set(files.filter(Boolean))];
 }
@@ -418,7 +450,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  const rules=[...(kind.rules??[]),...(role?roleDirectives(role,root):[]),...pipeline,...(input.rules??[]),
   ...(leadWrites?['You are the writer for this task: the lead is a Google-family model, so no separate writer is called. Use only names and terms from the glossary and world docs; list any new proper noun for the user to approve.']:[])];
 
- const auto=autoAcceptance(input,kind);
+ const auto=autoAcceptance(input,kind,{repo});
  // red-first: start는 손대기 전 트리에서 수용 검사가 모두 통과하면 거절한다(맞는 결과와 엉터리 결과를 가르지 못하는 검사).
  // 이미 있는 파일을 형식 검사만으로 고치는 작업은 처음부터 통과하므로 미리 알린다.
  if(baselineWarning&&auto.length&&!input.acceptance_commands?.length&&input.baseline_green===undefined){
@@ -587,8 +619,8 @@ export function check(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},che
 export function visualEvidence(results,{repo=process.cwd()}={}){
  const out=[];
  for(const r of results.filter(r=>passed(r)&&isVisualCheck(r.command))){
-  for(const m of r.output_tail.matchAll(/^(?:스크린샷|화면|프레임): (.+\.png)\s*$/gm)){
-   const file=path.resolve(repo,m[1].trim());
+  for(const shot of r.visual_paths??visualPaths(r.output_tail)){
+   const file=path.resolve(repo,shot);
    if(!fs.existsSync(file))continue;
    out.push({command:r.command,file:slashPath(file),sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')});
   }

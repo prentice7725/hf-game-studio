@@ -195,7 +195,7 @@ test('art-edit: 참조 이미지와 workflow_id가 필수이고, 참조는 검�
  const p=plan(g,{repo});
  const rules=p.rules.join(' ');
  assert.match(rules,/workflow_id "codex_imagegen"/);
- assert.match(rules,/not consent.*BLOCKED/);
+ assert.match(rules,/--allow-experimental only when the user explicitly approves the named workflow/);
  assert.doesNotMatch(rules,/allow_experimental[" ]*[:=] *true|copy the produced/);
  for(const expected of ['assets.mjs generate','assets.mjs status','Never resubmit','UNKNOWN','TRANSPARENT_DELIVERY','--from FILE --conversion','--approved --sha256 HASH','game_ready=false'])assert.ok(rules.includes(expected),expected);
  assert.ok(p.rules.some(c=>c.includes(`reference_image "${path.join(repo,'design','refs','merc.png')}"`)));

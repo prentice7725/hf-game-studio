@@ -24,7 +24,9 @@ async function boot(): Promise<void> {
     scale: {mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH},
     scene: [],
   });
-  game.scene.add('ContractBoard', ContractBoardScene, true, {merc});
+  await new Promise<void>(stageReady => {
+    game.scene.add('ContractBoard', ContractBoardScene, true, {merc, stageReady});
+  });
 
   renderContracts(merc, contracts.contracts, c => {
     (game.scene.getScene('ContractBoard') as ContractBoardScene).showContract(c);
@@ -35,6 +37,7 @@ async function boot(): Promise<void> {
     }
   });
   setStatus(`ready · 용병 ${mercs.mercenaries.length} · 계약 ${contracts.contracts.length}`);
+  document.getElementById('hud')?.setAttribute('data-stage-ready', 'true');
 }
 
 boot().catch(e => { console.error(e); setStatus(`boot failed: ${e.message}`); });

@@ -8,6 +8,7 @@
 // WAV는 fmt·data 청크에서 채널·샘플레이트·길이를 읽는다. 소리 품질은 사람이 들어서 확인한다.
 import {loadPlaywright} from './playwright.mjs';
 import {renderGeometry,inspectSvg} from './geometry.mjs';
+import {crc32,inflateSync} from 'node:zlib';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
@@ -26,6 +27,93 @@ export function readPng(buf){
   at+=12+len;
  }
  return {width,height,colorType,alpha};
+}
+
+const channelsByType={0:1,2:3,3:1,4:2,6:4};
+const depthsByType={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
+const adam7=[[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]];
+
+function paeth(left,up,corner){
+ const estimate=left+up-corner;
+ const a=Math.abs(estimate-left),b=Math.abs(estimate-up),c=Math.abs(estimate-corner);
+ return a<=b&&a<=c?left:b<=c?up:corner;
+}
+
+function unfilter(row,prior,stride,filter){
+ if(filter===0)return;
+ if(filter<1||filter>4)throw Error('잘못된 PNG 필터');
+ for(let i=0;i<row.length;i++){
+  const left=i>=stride?row[i-stride]:0,up=prior[i],corner=i>=stride?prior[i-stride]:0;
+  const delta=filter===1?left:filter===2?up:filter===3?(left+up)>>1:paeth(left,up,corner);
+  row[i]+=delta;
+ }
+}
+
+function sample(row,depth,index){
+ if(depth===16)return row.readUInt16BE(index*2);
+ if(depth===8)return row[index];
+ const bit=index*depth;
+ return (row[bit>>3]>>(8-depth-(bit&7)))&((1<<depth)-1);
+}
+
+// Count alpha=0 on decoded samples, including palette and color-key transparency.
+function transparentPixelRatio(buf,{width,height,colorType}){
+ const depth=buf[24],interlace=buf[28],channels=channelsByType[colorType];
+ if(!width||!height||!depthsByType[colorType]?.includes(depth)||buf[26]||buf[27]||interlace>1)
+  throw Error('지원하지 않는 PNG 헤더');
+ const data=[];
+ let transparency,palette,ended=false;
+ for(let at=8;at+12<=buf.length;){
+  const len=buf.readUInt32BE(at),end=at+8+len;
+  if(end+4>buf.length||crc32(buf.subarray(at+4,end))!==buf.readUInt32BE(end))
+   throw Error('손상된 PNG 청크');
+  const type=buf.toString('latin1',at+4,at+8),body=buf.subarray(at+8,end);
+  if(type==='tRNS')transparency=body;
+  if(type==='PLTE')palette=body;
+  if(type==='IDAT')data.push(body);
+  if(type==='IEND'){ended=true;break;}
+  at=end+4;
+ }
+ if(!ended||!data.length)throw Error('PNG 이미지 데이터 없음');
+ const colors=palette?.length/3;
+ if(colorType===3&&(!Number.isInteger(colors)||colors<1||colors>2**depth))
+  throw Error('잘못된 PNG 팔레트');
+ if(transparency){
+  const valid=colorType===3?transparency.length>0&&transparency.length<=colors:
+   (colorType===0||colorType===2)&&transparency.length===channels*2;
+  if(!valid)throw Error('잘못된 PNG 투명색');
+ }
+ const colorKey=transparency&&colorType!==3?
+  Array.from({length:channels},(_,i)=>transparency.readUInt16BE(i*2)):null;
+ const alphaChannel=colorType===4||colorType===6;
+ const passes=(interlace?adam7:[[0,0,1,1]]).map(([x,y,dx,dy])=>{
+  const columns=Math.ceil((width-x)/dx),rows=Math.ceil((height-y)/dy);
+  return {columns,rows,bytes:Math.ceil(columns*channels*depth/8)};
+ }).filter(p=>p.columns>0&&p.rows>0);
+ const expected=passes.reduce((total,p)=>total+(p.bytes+1)*p.rows,0);
+ if(expected>256*1024*1024)throw Error('PNG 픽셀 데이터가 검사 한도를 초과함');
+ const pixels=inflateSync(Buffer.concat(data),{maxOutputLength:expected});
+ if(pixels.length!==expected)throw Error('잘못된 PNG 픽셀 데이터 길이');
+ let at=0,clear=0;
+ const stride=Math.ceil(channels*depth/8);
+ for(const {columns,rows,bytes} of passes){
+  let prior=Buffer.alloc(bytes);
+  for(let y=0;y<rows;y++){
+   const row=pixels.subarray(at+1,at+1+bytes);
+   unfilter(row,prior,stride,pixels[at]);
+   at+=bytes+1;
+   for(let x=0;x<columns;x++){
+    if(alphaChannel&&sample(row,depth,x*channels+channels-1)===0)clear++;
+    else if(colorType===3){
+     const index=sample(row,depth,x);
+     if(index>=colors)throw Error('잘못된 PNG 팔레트 인덱스');
+     if(transparency?.[index]===0)clear++;
+    }else if(colorKey?.every((value,i)=>sample(row,depth,x*channels+i)===value))clear++;
+   }
+   prior=row;
+  }
+ }
+ return clear/(width*height);
 }
 
 export function readWav(buf){
@@ -51,6 +139,14 @@ function checkPng(spec,buf){
  if(spec.width!==undefined&&png.width!==spec.width)errors.push(`너비 ${png.width}, 기대 ${spec.width}`);
  if(spec.height!==undefined&&png.height!==spec.height)errors.push(`높이 ${png.height}, 기대 ${spec.height}`);
  if(spec.alpha===true&&!png.alpha)errors.push('투명 채널 없음(배경 제거 필요)');
+ if(spec.min_alpha_ratio!==undefined){
+  const min=spec.min_alpha_ratio;
+  if(!Number.isFinite(min)||min<0||min>1)errors.push('min_alpha_ratio는 0~1 사이의 숫자');
+  else try{
+   const ratio=transparentPixelRatio(buf,png);
+   if(ratio<min)errors.push(`완전 투명 픽셀 비율 ${(ratio*100).toFixed(2)}% < ${min*100}%`);
+  }catch(e){errors.push(`PNG 픽셀 검사 실패: ${e.message}`);}
+ }
  return errors;
 }
 
@@ -66,6 +162,7 @@ function checkWav(spec,buf){
 }
 
 export function checkAsset(spec,read=f=>fs.readFileSync(f)){
+ if(spec.min_alpha_ratio!==undefined&&!/\.png$/i.test(spec.file))return ['min_alpha_ratio는 PNG 전용'];
  let buf;
  try{buf=read(spec.file);}catch(e){return [e.code==='ENOENT'?'파일 없음':e.message];}
  const errors=spec.file.toLowerCase().endsWith('.wav')?checkWav(spec,buf):checkPng(spec,buf);
@@ -90,7 +187,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
  for(const spec of targets){
   let errors=[];
   if(/\.svg$/i.test(spec.file)){
-   if(!fs.existsSync(spec.file))errors.push('파일 없음');
+   if(spec.min_alpha_ratio!==undefined)errors.push('min_alpha_ratio는 PNG 전용');
+   else if(!fs.existsSync(spec.file))errors.push('파일 없음');
    else{
     const buf=fs.readFileSync(spec.file),source=buf.toString('utf8');
     if(spec.max_kb!==undefined&&buf.length>spec.max_kb*1024)errors.push('SVG 용량 초과');

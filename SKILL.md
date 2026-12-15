@@ -8,13 +8,11 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 `HFGS`는 이 디렉터리, `REPO`는 게임 저장소다.
 
-요청에 맞는 보조 스킬을 직접 읽고 실행한다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
+해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-세부 절차는 해당 작업의 문서만 읽는다. 내부 명령은 리드가 실행한다.
+해당 문서만 읽고 리드가 명령을 실행한다.
 
 ## 경계
-
-스크립트가 막는 것도 있고 리드가 지켜야 하는 것도 있다. 어느 쪽이든 넘지 않는다.
 
 - **커밋·푸시는 사용자가 시킬 때만 한다.** 준비 변경(애드온, 마일스톤 문서, 갱신한 도구)과 끝난 작업은 다음 작업을 start하기 전에 사용자에게 커밋을 묻는다. 리뷰는 시작 커밋과의 diff를 보므로 커밋하지 않은 변경은 다음 리뷰에 섞인다.
 - **변경은 `scope.paths` 안에서만 한다.** 작업 파일과 작업 중 메모는 게임 저장소 밖(`~/.hf-game-studio/` 아래 등)이나 `.gitignore`된 곳에 둔다.
@@ -59,7 +57,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 | economy-data | 리드 | economy-designer | 스키마(+`expect`) | `schema` |
 | level | 리드 | level-designer | 스키마(`schema` 있을 때) | |
 | art-image | asset-pipeline | technical-artist | PNG 매니페스트 | `assets_manifest`, `asset_pipeline` |
-| art-edit | asset-pipeline(CLI provider) | technical-artist | PNG 매니페스트 | 위 + `asset_pipeline.reference_image`, `workflow_id` |
+| art-edit | asset-pipeline(CLI provider) | technical-artist | PNG 매니페스트 | 위 + `asset_pipeline.reference_image` 또는 `reference_images`, `workflow_id` |
 | sfx | asset-pipeline | sound-designer | WAV 매니페스트 | `assets_manifest`, `asset_pipeline` |
 | art-vector | 리드 | technical-artist | SVG 렌더 검사 | `assets_manifest` |
 | art-procedural | 리드 | technical-artist | SVG 재현·렌더 검사 | `assets_manifest` |
@@ -76,13 +74,11 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 ## 검토 스킬
 
-차별화·전제 전환은 [문샷 기획과 반론](skills/gs-moonshot/SKILL.md)을 쓴다.
+기획은 [문샷](skills/gs-moonshot/SKILL.md), 목표 화면 재현은 [Dream Loop](skills/gs-dream-loop/SKILL.md).
 
 필요한 부분만 읽는다. `gs-balance-check` 수치·전략, `gs-design-review` GDD 구현성, `gs-scope-check` 범위, `gs-inspect` 문서·코드·작업 기록·실험 차이. `gs-research`와 `gs-experiment`는 조사 노트와 실험 카드를 design/에 쓴다.
 
 ## 필요할 때 읽는 문서
-
-해당 문서만 읽는다.
 
 | 상황 | 문서 |
 |---|---|
