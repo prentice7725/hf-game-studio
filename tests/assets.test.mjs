@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,noteFile,PENDING} from '../scripts/assets.mjs';
 import {createHash} from 'node:crypto';
 import {STUDIO_ROOT} from '../scripts/task.mjs';
@@ -37,7 +38,10 @@ const reply=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,r
 const tool=(id,value,isError=false)=>reply(id,{content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value)}],...(isError?{isError:true}:{structuredContent:value})});
 readline.createInterface({input:process.stdin}).on('line',line=>{
  const msg=JSON.parse(line);
- if(msg.method==='initialize')return reply(msg.id,{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'fake',version:'0'}});
+ if(msg.method==='initialize'){
+  fs.appendFileSync(path.join(dir,'sessions.txt'),String(process.pid)+'\\n');
+  return reply(msg.id,{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'fake',version:'0'}});
+ }
  if(msg.id===undefined)return;
  if(msg.method!=='tools/call')return reply(msg.id,{});
  const {name,arguments:args}=msg.params;log(name,args);
@@ -48,13 +52,15 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  }
  if(name==='asset_route'){
   if(process.env.FAKE_ROUTE==='BLOCKED')return tool(msg.id,{status:'BLOCKED',selected_workflow:null,missing_requirements:['ComfyUI is not reachable']});
-  return tool(msg.id,{status:'ROUTED',selected_workflow:args.brief.workflow_preferences?.id??'anima_base',selected_pipeline:args.brief.output_class});
+  return tool(msg.id,{status:'ROUTED',selected_workflow:args.brief.workflow_preferences?.id??'anima_base',selected_pipeline:args.brief.output_class,
+   ...(process.env.FAKE_EXPERIMENTAL?{workflow_status:'EXPERIMENTAL'}:{}),
+   ...(process.env.FAKE_REFERENCE_CAP?{max_reference_images:Number(process.env.FAKE_REFERENCE_CAP)}:{})});
  }
  if(name==='asset_generate'){
   if(process.env.FAKE_RUN==='BLOCKED')return tool(msg.id,{status:'BLOCKED',run_id:null,outputs:[],review_items:['missing provider']});
   const run_id=String(Object.keys(runs).length+1).padStart(32,'0');
   runs[run_id]={left:Number(process.env.FAKE_PENDING??1),seed:args.seed};
-  return tool(msg.id,{run_id,status:'RUNNING',workflow_id:'anima_base',outputs:[],review_items:[]});
+  return tool(msg.id,{run_id,status:'RUNNING',workflow_id:args.brief.workflow_preferences?.id??'anima_base',outputs:[],review_items:[]});
  }
  if(name==='asset_inspect_run'){
   const run=runs[args.run_id];
@@ -401,6 +407,53 @@ test('F2 실험 동의가 없는 강등 경로는 차단하며 일반 작업 재
  h.hooks.route={workflow_status:'EXPERIMENTAL'};
  await assert.rejects(h.run({candidates:3}),/BLOCKED/);
  h.check(0);
+});
+
+test('여러 작업이 MCP 세션을 공유하고 다중 참조·실험 동의·비교 시트를 기록한다',t=>{
+ const {dir,env}=repo(t);
+ const first=example('merc-portrait-variant.json'),second=example('merc-portrait-pipeline.json');
+ const {reference_image,...pipeline}=first.asset_pipeline;
+ const uniform='design/refs/uniform.png';
+ fs.writeFileSync(path.join(dir,uniform),png(128,128));
+ first.asset_pipeline={...pipeline,reference_images:[reference_image,uniform]};
+ second.asset_pipeline={...second.asset_pipeline,workflow_id:'grok_imagine'};
+ const paths=[first,second].map((task,i)=>{
+  const file=path.join(dir,`task${i}.json`);
+  fs.writeFileSync(file,JSON.stringify(task));
+  return file;
+ });
+ const run=(server,...extra)=>spawnSync(process.execPath,[
+  path.join(STUDIO_ROOT,'scripts','assets.mjs'),'generate',...paths,'--repo',dir,'--interval','0','--json',...extra
+ ],{encoding:'utf8',env:{...env,HFGS_ASSET_MCP:JSON.stringify(server)}});
+
+ const legacy=fake(t,{env:{FAKE_PENDING:'0'}});
+ const unsupported=run(legacy.server,'--allow-experimental');
+ assert.equal(unsupported.status,1,unsupported.stderr);
+ assert.match(unsupported.stderr,/max_reference_images/);
+ assert.equal(legacy.calls().some(c=>c.name==='asset_generate'),false);
+
+ const adapter=fake(t,{env:{FAKE_PENDING:'0',FAKE_EXPERIMENTAL:'1',FAKE_REFERENCE_CAP:'2'}});
+ const declined=run(adapter.server);
+ assert.equal(declined.status,1,declined.stderr);
+ assert.equal(adapter.calls().some(c=>c.name==='asset_generate'),false);
+ const result=run(adapter.server,'--allow-experimental');
+ assert.equal(result.status,0,result.stderr);
+ assert.equal(fs.readFileSync(path.join(adapter.dir,'sessions.txt'),'utf8').trim().split('\n').length,2);
+ const [a,b]=JSON.parse(result.stdout);
+ assert.deepEqual([a.candidates[0].run_id,b.candidates[0].run_id].map(id=>Number(id)),[1,2]);
+ assert.equal(a.experimental_consent.source,'--allow-experimental');
+ assert.equal(a.experimental_consent.workflow_id,pipeline.workflow_id);
+ assert.equal(b.experimental_consent.workflow_id,second.asset_pipeline.workflow_id);
+ assert.equal(a.reference_sha256.length,2);
+ const submitted=adapter.calls().filter(c=>c.name==='asset_generate');
+ assert.deepEqual(submitted[0].args.brief.source,{
+  type:'REFERENCE_IMAGE',paths:[path.join(dir,reference_image)],references:[path.join(dir,uniform)]
+ });
+ assert.ok(submitted.every(c=>c.args.brief.workflow_preferences.allow_experimental===true));
+ const sheet=fs.readFileSync(a.comparison_sheet,'utf8');
+ assert.match(sheet,/repeating-conic-gradient/);
+ assert.ok(sheet.includes(uniform)&&sheet.includes(a.candidates[0].sha256));
+ assert.equal(fs.existsSync(path.join(dir,a.file)),false);
 });
 
 test('F3 실패 원본, 구형 응답, 역할·QA·해시·검토 상태 이상은 진단만 허용한다',async t=>{

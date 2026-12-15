@@ -44,7 +44,7 @@ export function planTeam(input,role,lookup){
  if(![0,1,2].includes(deputies))throw Error('team.deputies는 0, 1, 2 중 하나');
  const assign=(job,i,deputy)=>{
   fields(job,['role','provider','assignment']);
-  if(!text(job.role)||!/^[a-z][a-z0-9-]*$/.test(job.role)||!deputy&&job.role.endsWith('-deputy'))
+  if(!text(job.role)||job.role!=='3d-artist'&&!/^[a-z][a-z0-9-]*$/.test(job.role)||!deputy&&job.role.endsWith('-deputy'))
    throw Error('team.role 오류');
   if(job.provider!==undefined&&!pool.includes(job.provider))throw Error('team.provider가 pool에 없음');
   if(job.assignment!==undefined&&!text(job.assignment))throw Error('team.assignment 오류');

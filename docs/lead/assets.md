@@ -6,17 +6,22 @@
 
 ## 후보 생성과 복구
 
-`asset_pipeline`에 `project_id`와 `output_class`를 지정한다. 효과음(`SFX`)은 `duration_seconds`로 길이를 정한다. 음악·음성은 사양서로만 다룬다. 참조 편집은 `workflow_id`와 `reference_image`가 모두 필요하다. 현재 작업 형식으로는 실험 동의 출처를 검증할 수 없어 실험 경로는 `BLOCKED`로 중단한다.
+`asset_pipeline`에 `project_id`와 `output_class`를 지정한다. 효과음(`SFX`)은 `duration_seconds`로 길이를 정한다. 음악·음성은 사양서로 다룬다. 참조 편집에는 `workflow_id`와 단일 `reference_image` 또는 순서가 있는 `reference_images` 배열을 적는다. 배열의 첫 항목은 편집 원본이고 나머지는 시각 기준본이다. 모든 참조는 게임 저장소 안의 파일이며 작업 범위 밖에 둔다.
 
 ```bash
 node "$HFGS/scripts/assets.mjs" generate TASK.json --repo "$REPO"
+node "$HFGS/scripts/assets.mjs" generate TASK1.json TASK2.json --repo "$REPO" --candidates 3
 node "$HFGS/scripts/assets.mjs" status TASK.json --repo "$REPO"
+node "$HFGS/scripts/assets.mjs" sheet TASK.json --repo "$REPO"
 ```
 
-- 생성은 첫 명령으로 한 번만 요청한다. 기본 후보는 1개다. 사용자가 허용한 수만큼만 `--candidates N`(최대 8)으로 지정하고 필요하면 `--seed S`를 붙인다. 스크립트가 매니페스트의 `prompt`로 brief를 만들고 납품 조건을 반영한 뒤 경로를 결정한다. MCP를 직접 호출하지 않는다.
+- 작업별 납품 파일은 하나다. `generate`에 작업 파일을 여러 개 주면 같은 게임 저장소의 작업을 하나의 Asset Pipeline MCP 세션에서 순서대로 처리한다. `--candidates N`은 작업당 후보 수이며 기본 1개, 최대 8개다. `--seed S`를 지정하면 각 작업에서 같은 시작 시드를 쓴다. 작업마다 기존 후보 기록과 상태를 유지한다.
+- 사용자에게 해당 작업과 워크플로의 실험 실행을 명시적으로 승인받은 경우에만 `generate`에 `--allow-experimental`을 추가한다. 플래그는 호출에 포함된 모든 작업에 적용되므로 각 작업의 `workflow_id`와 사용자 승인을 확인한다. 스크립트는 워크플로와 플래그, 기록 시각을 제출 노트에 저장한다.
+- 이미지 후보 생성 뒤에는 원본·기준본·후보를 체커보드 위에 배치한 HTML 비교 시트가 저장된다. 후보 번호와 SHA-256을 함께 표시하며, 이미지를 누르면 원본 해상도로 열 수 있다. `status`로 후보를 복구한 뒤에는 `sheet`로 다시 만들 수 있다.
 - `PIXEL_STATIC`은 `resolution` 키를 유지한다. `krea2_pixel64`를 명시하면 `[64,64]`, 크기 미지정이면 `null`이다. 납품 크기 128을 생성 크기로 쓰지 않는다. `alpha`와 `max_kb`는 납품 조건으로 유지한다.
 - 제출 전 후보별 의도를 `HFGS_HOME/assets/<task_id>.json`에 기록한다. 중단 후에는 두 번째 명령으로 저장된 `run_id`만 조회한다. ID 없이 `UNKNOWN`이면 의도 ID·시드·워크플로·시각을 서버 기록과 수동 대조한다. 작업 재시도 때도 재제출하지 않는다.
 - 기한 내 `STARTING`·`RUNNING`만 반복 조회한다. 실패·차단·시간 초과·알 수 없는 상태·무결성 오류·납품 역할 불명·기술 검토 대기 시 후속 후보 생성도 중단한다.
+- PNG 매니페스트의 선택 항목 `"min_alpha_ratio": 0.15`는 완전 투명 픽셀(`alpha == 0`)이 전체의 15% 이상이어야 한다는 뜻이다. 0~1 사이 숫자를 쓰며, 양수는 투명 납품을 요청한다. 생성 후보 검사, 반입, 매니페스트 검사에서 같은 기준을 적용한다.
 
 ## 사용자 선택과 반입
 
@@ -31,3 +36,20 @@ node "$HFGS/scripts/assets.mjs" pick TASK.json N --repo "$REPO" --approved --sha
 일반 PNG의 비율을 유지한 최근접 축소만 `--from FILE --conversion RECORD.json`으로 허용한다. 변환본은 게임 저장소 밖에 두고 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`와 사용자 확인 `approved_by_user: true`가 필요하다. 픽셀과 효과음에는 사용할 수 없다.
 
 반입 시 실행 결과·해시·규격·대상 경로와 기존 파일을 재검사한다. 변경되면 멈춘다. 반입 후 출처와 복사본 해시를 기록하며 엔진의 `game_ready`는 그대로 둔다.
+
+## Asset Pipeline에 넘길 다중 참조 요구사항
+
+HFGS의 `reference_images: ["design/refs/source.png", "design/refs/uniform.png"]`는 다음 brief의 `source`로 전달된다. 경로는 모두 절대 경로다.
+
+```json
+{
+  "type": "REFERENCE_IMAGE",
+  "paths": ["/game/design/refs/source.png"],
+  "references": ["/game/design/refs/uniform.png"]
+}
+```
+
+- `asset_route`와 `asset_generate`가 같은 사전 검증을 사용한다. 첫 파일을 편집 원본으로, `references`의 파일을 입력 순서대로 시각 기준으로 해석한다. 현재 `nonpixel_image.preflight_reference`는 추가 참조를 거부하고 CLI provider는 첫 경로만 첨부한다. 지원하는 provider에서 검증한 파일을 모두 실제 편집 호출에 첨부해야 한다.
+- 선택한 워크플로가 해당 요청을 처리할 수 있을 때 `asset_route`의 `ROUTED` 응답에 정수 `max_reference_images`를 반환한다. 이 수에는 편집 원본이 포함된다. 미지원 provider, 한도 초과, 손상된 이미지, 허용 루트 밖 파일은 생성 작업을 시작하기 전에 `BLOCKED`와 사유를 반환한다. 이 필드가 없는 엔진에서는 HFGS가 다중 참조 생성을 제출하기 전에 중단한다. `moss_image_edit`의 로컬 라우팅에서 원본 포함 최대 4장과 512×512 투명 납품 프로필 응답을 확인했다.
+- 실행 기록에는 편집 원본과 기준본의 순서, 역할, SHA-256을 남긴다. 실험 워크플로는 명시적 ID와 `workflow_preferences.allow_experimental: true`가 있을 때만 사용한다. 기존 `asset_inspect_run`의 기술 QA, 납품 역할, 후보 해시, 사람 검토 절차를 유지한다.
+- 엔진 회귀 테스트에서 두 장의 실제 첨부 순서, 단일 참조 호환, 미지원·한도 초과 시 생성 호출 0회, 실험 동의가 없을 때 차단을 확인한다. 외부 생성 비용 없이 가짜 provider로 계약을 확인할 수 있다.

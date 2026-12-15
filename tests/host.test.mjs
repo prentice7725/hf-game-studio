@@ -207,6 +207,8 @@ test('Codex UUIDv7 현재 대화만 식별하고 최신 총괄과 다른 선언�
  fs.writeFileSync(file,row('session_meta',{id})+turn('gpt-6-luna')+turn('gpt-6.3-astra')+row('message',{model:'other'}));
  assert.equal(hostModel('codex',env),'gpt-6.3-astra');
  assert.equal(hostModel('claude',env),undefined);
+ fs.appendFileSync(file,row('response_item',{image:'a'.repeat(5*1024*1024)}));
+ assert.equal(hostModel('codex',env),'gpt-6.3-astra');
  fs.appendFileSync(file,turn('gpt-6-luna'));
  assert.throws(()=>assertLeadModel(hostModel('codex',env)),/LEAD_MODEL/);
  assert.throws(()=>hostModel('codex',{...env,HFGS_HOST_MODEL:'gpt-6.3-astra'}),/DIRECTOR_CHANGED/);

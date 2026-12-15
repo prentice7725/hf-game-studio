@@ -1,6 +1,6 @@
 # hf-game-studio
 
-[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.2.0` でビルドできます。
+[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.3.0` でビルドできます。
 
 [한국어](README.md) · [English](README.en.md)
 

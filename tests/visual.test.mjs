@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {autoAcceptance,loadKinds} from '../scripts/task.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {autoAcceptance,criteriaFiles,loadKinds,visualEvidence} from '../scripts/task.mjs';
+import {runChecks} from '../scripts/lib/checks.mjs';
 import {parseArgs,checkLayout} from '../tools/screenshot.mjs';
 import {compileTokens} from '../tools/design-tokens.mjs';
 import tokens from '../templates/design/visual/tokens.json' with {type:'json'};
@@ -21,6 +25,27 @@ test('목업은 초기 상태와 클릭 후 상태를 별도로 캡처한다',()
  for(const screenshot of [undefined,[],task.screenshot[0],{...shot,click:[]},{...shot,expect_text:''}])
   assert.throws(()=>commands({...task,screenshot}));
  assert.throws(()=>commands({...task,no_visual_check:'skip'}));
+});
+
+test('화면 시나리오를 검사 기준 파일로 삼으며 긴 검사 출력에서도 모든 캡처를 기록한다',t=>{
+ const repo=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-scenario-'));
+ t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ const steps='steps.json',kind=loadKinds().kinds['ui-mockup'];
+ fs.writeFileSync(path.join(repo,steps),JSON.stringify([
+  {click:'#open'},{wait_for:{selector:'#details',text:'열림'}},{shot:'details'}
+ ]));
+ const {click,expect_text,...shot}=task.screenshot[1];
+ const input={...task,screenshot:{...shot,steps,ready_selector:'#app[data-ready]'}};
+ assert.deepEqual(criteriaFiles(input,kind),[steps]);
+ const checks=autoAcceptance(input,kind,{repo});
+ const opts=parseArgs(checks[0].slice(2));
+ assert.equal(opts.stepsFile,steps);
+ assert.equal(opts.readySelector,'#app[data-ready]');
+ for(const name of ['first.png','last.png'])fs.writeFileSync(path.join(repo,name),name);
+ const result=runChecks(repo,checks,{spawn:()=>({
+  status:0,stdout:`스크린샷: first.png\n${'x'.repeat(2100)}\n스크린샷: last.png\nOK`
+ })});
+ assert.deepEqual(visualEvidence(result,{repo}).map(shot=>path.basename(shot.file)),['first.png','last.png']);
 });
 test('레이아웃은 맞닿은 패널을 허용하고 겹침·넘침·화면 이탈을 보고한다',()=>{
  const box=left=>({id:String(left),getBoundingClientRect:()=>({left,right:left+20,top:0,bottom:10,width:20,height:10})});

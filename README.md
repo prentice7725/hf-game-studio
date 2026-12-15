@@ -30,7 +30,7 @@ AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
 
 ### 배포본으로 설치하거나 업데이트하기
 
-Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.2.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
+Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.3.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
 
 **Codex와 Claude Code의 로컬 플러그인**
 
@@ -44,7 +44,7 @@ claude plugin marketplace add .
 claude plugin install hf-game-studio@hf-studio
 ```
 
-새 세션에서 총괄 스킬과 보조 스킬 18개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
+새 세션에서 총괄 스킬과 보조 스킬 19개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
 
 **독립 스킬**
 
@@ -143,6 +143,7 @@ node scripts/assets.mjs pick TASK.json 1 --repo GAME --approved --sha256 CANDIDA
 | 스킬 | 하는 일 |
 |---|---|
 | `/gs-inspect` | 설계 문서와 코드를 대조해 어긋난 곳과 다음에 확인할 질문을 냄 |
+| `/gs-dream-loop` | [목표 화면과 실제 캡처 비교](docs/dream-loop.md), Blender·Godot 예제, 독립 비평과 재검증 |
 | `/gs-moonshot` | 핵심 규칙을 바꿀 세 가지 제안과 반례, 최소 실험을 비교 |
 | `/gs-visual-review` | 화면의 시선 유도와 장면 판독성 |
 | `/gs-ui-review` | 입력 동선과 오류 복구 |

@@ -26,7 +26,7 @@
 
 ## 검사 규칙
 
-- **검사 기준은 범위 밖에.** `schema`, `assets_manifest`, 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, `static_config`), `glossary`(대사 검사의 용어집, 기본 `design/glossary.md`), `asset_pipeline.reference_image`는 `scope.paths`에 둘 수 없고(plan이 거절), verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
+- **검사 기준은 범위 밖에.** `schema`, `assets_manifest`, 정적 검사의 설정 파일, `glossary`, 화면 시나리오(`screenshot.steps`), `asset_pipeline.reference_image`와 `reference_images`의 각 경로는 `scope.paths`에 둘 수 없고, verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
 - **규칙 코드는 구조 검사가 본다.** `setup`이 까는 `design/structure.json`대로 `tools/hfgs/check-structure.mjs`가 규칙 폴더(`prototype/src/rules/`, `scripts/rules/`)의 화면 코드·`phaser` import, 난수·시계 직접 사용, `@ts-ignore`, Godot 장면 노드 상속·장면 트리 읽기를 줄 번호와 함께 잡는다. 난수와 시각은 인자로 받는다. 정규식 검사라 실수를 잡는 장치이지 리뷰를 대신하지 않는다.
 - **문서 읽기.** 작업에 필요한 GDD·세계관 섹션을 `context_sections`에 적는다(`{"design/gdd.md": ["수치와 공식"]}`). plan이 줄 범위를 찾아 그 범위만 읽게 하고, 작가 brief에도 같은 지시가 들어간다. 40KB가 넘는 문서는 섹션을 안 적어도 통째로 읽지 않는다. 리드도 `grep -n '^#'`로 제목을 보고 필요한 섹션만 읽는다.
 - **수용 검사는 셸 없이 돈다.** 명령 문자열을 bash 따옴표 규칙대로 인자로 나눠 바로 실행하므로 Windows에서도 `&`·`%`·`"`가 든 기대값이 그대로 넘어간다. 앞에 붙인 `NAME=값`은 환경변수가 된다(`GODOT_AI_PORT=8001 node tools/hfgs/godot-playtest.mjs ...`). 셸로 도는 것은 셸 문법이 있는 명령(따옴표 밖의 파이프·리다이렉트·`&&`·줄바꿈·글롭·`$`, 큰따옴표 안이라도 이스케이프되지 않은 `$`·백틱, 따옴표 밖의 `#` 주석, 따옴표 밖 역슬래시 뒤의 공백·따옴표처럼 bash 이스케이프로 읽히는 것)과 실행 파일을 못 찾는 명령(셸 내장 명령, 진입점을 풀 수 없는 배치 래퍼)뿐이다. 상대 경로 실행 파일과 PATH의 상대 항목은 게임 저장소 기준이다. `node`·`npm`·`npx`는 지금 도는 node로 실행한다.
