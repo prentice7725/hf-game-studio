@@ -21,7 +21,7 @@ import os from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
-import {spawn as spawnChild} from 'node:child_process';
+import {spawn as spawnChild,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
 import {resolveHost,normalizeHost} from './lib/host.mjs';
@@ -760,6 +760,26 @@ function converted(from,conversion,c,input,ctx){
   reviewed_by:proof.reviewed_by,approved_by_user:true}};
 }
 
+function publishNewFile(tmp,dest){
+ try{fs.linkSync(tmp,dest);}
+ catch(e){
+  if(process.platform!=='win32'||!['EISDIR','EPERM','ENOSYS','ENOTSUP','EOPNOTSUPP'].includes(e.code)||
+     !stat(tmp)?.isFile()||stat(dest))throw e;
+  // Windows File.Move refuses an existing destination and renames within this directory, including on exFAT.
+  const powershell=path.join(process.env.SystemRoot??'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  const move=spawnSync(powershell,['-NoProfile','-NonInteractive','-Command',
+   "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [IO.File]::Move($env:HFGS_PICK_TEMP_FILE, $env:HFGS_PICK_DEST_FILE)"],{
+   env:{...process.env,HFGS_PICK_TEMP_FILE:tmp,HFGS_PICK_DEST_FILE:dest},
+   encoding:'utf8',windowsHide:true
+  });
+  if(move.error)throw move.error;
+  if(move.status!==0){
+   if(stat(dest))conflict('반입 중 대상 파일이 생김: '+dest);
+   fail('새 파일 반입 실패: '+(move.stderr?.trim()||move.signal||move.status),false);
+  }
+ }
+}
+
 export async function pick(task,n,{repo=process.cwd(),approved=false,sha256,from,conversion,env=process.env,client}={}){
  if(approved!==true)fail('pick에는 --approved가 필요함: 사용자가 직접 시각·청취 검토 후 고른 경우만 허용');
  let chosen;
@@ -795,7 +815,7 @@ export async function pick(task,n,{repo=process.cwd(),approved=false,sha256,from
   fs.writeFileSync(tmp,data,{flag:'wx'});
   try{
    ctx.recheck();
-   if(note.target_sha256===null)fs.linkSync(tmp,dest);
+   if(note.target_sha256===null)publishNewFile(tmp,dest);
    else fs.renameSync(tmp,dest);
   }finally{if(stat(tmp))fs.unlinkSync(tmp);}
   const digest=sha(regular(dest));
