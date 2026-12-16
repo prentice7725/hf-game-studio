@@ -547,6 +547,26 @@ test('pick: 사용자 확인과 정확한 해시, 저장본과 같은 실행의 
  }
 });
 
+test('pick: Windows에서 하드링크 실패 후 새 파일만 반입한다',{skip:process.platform!=='win32'},async t=>{
+ const supported=harness(t),occupied=harness(t);
+ await supported.run();
+ await occupied.run();
+ const originalLink=fs.linkSync;
+ t.mock.method(fs,'linkSync',(source,dest)=>{
+  if(![supported.dest,occupied.dest].includes(dest))return originalLink(source,dest);
+  if(dest===occupied.dest)fs.writeFileSync(dest,'concurrent file',{flag:'wx'});
+  throw Object.assign(Error('hard links unsupported'),{code:'EISDIR'});
+ });
+ const result=await supported.choose();
+ assert.equal(digest(fs.readFileSync(result.dest)),supported.sha256);
+ assert.equal(supported.read().picked.sha256,supported.sha256);
+ await assert.rejects(occupied.choose());
+ assert.equal(fs.readFileSync(occupied.dest,'utf8'),'concurrent file');
+ assert.equal(occupied.read().picked,undefined);
+ for(const {dest} of [supported,occupied])
+  assert.deepEqual(fs.readdirSync(path.dirname(dest)),[path.basename(dest)]);
+});
+
 test('pick: 생성 후 변경된 해시, 증거, 규격, 경로와 변환 파일을 거절한다',async t=>{
  for(const change of ['candidate','source','fresh','saved','spec','from','destination','link']){
   const h=harness(t);
