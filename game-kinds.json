@@ -166,6 +166,32 @@
         "Read numbers, text and dialogue from the same data files Godot will read; never hard-code them."
       ]
     },
+    "web-code": {
+      "owner": "lead",
+      "role": "gameplay-programmer",
+      "production": true,
+      "static": [
+        "gameCheck",
+        "structure"
+      ],
+      "rules": [
+        "Keep rules independent of rendering and cover them with Vitest. Profile before adding WASM or GPU compute."
+      ]
+    },
+    "web-scene": {
+      "owner": "lead",
+      "role": "ui-programmer",
+      "production": true,
+      "static": [
+        "gameCheck",
+        "structure"
+      ],
+      "rules": [
+        "Keep rules independent of rendering and cover them with Vitest. Profile before adding WASM or GPU compute."
+      ],
+      "verify": "screenshot",
+      "visual_check": "screenshot"
+    },
     "godot-code": {
       "$comment": "Godot 본편의 GDScript·C# 작업(규칙, 데이터 읽기, 시스템). 검사는 tools/hfgs/godot-check.mjs(문법 + gdUnit4 + 헤드리스 부팅)이고 GODOT_BIN이 필요하다.",
       "owner": "lead",

@@ -218,6 +218,7 @@ const expectArgs=input=>Object.entries(input.expect??{}).flatMap(([p,v])=>{
 
 export function autoAcceptance(input,kind,{repo=process.cwd()}={}){
  const out=[];
+ if(kind.production)out.push(['npm','--prefix','game','test']);
  if(input.simulation!==undefined){
   const {vectors,models}=input.simulation??{};
   if(!str(vectors)||!Array.isArray(models)||!models.length||!models.every(str))fail('simulation.vectors와 models 배열 필요');
@@ -338,6 +339,8 @@ function screenshotCommand(s,id,repo){
 // (엄격도나 구조 규칙을 느슨하게 고쳐 통과시키는 길을 막는다).
 const readJson=file=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}};
 export const AUTO_STATIC={
+ gameCheck:{when:()=>true,command:['npm','--prefix','game','run','build'],
+  config:['game/tsconfig.json','game/vite.config.ts','game/package.json']},
  typecheck:{when:repo=>typeof readJson(path.join(repo,'prototype','package.json'))?.scripts?.typecheck==='string',
   command:['npm','--prefix','prototype','run','typecheck'],config:['prototype/tsconfig.json']},
  structure:{when:repo=>fs.existsSync(path.join(repo,'design','structure.json')),
@@ -394,7 +397,11 @@ export function criteriaFiles(input,kind,extra=[]){
 export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},baselineWarning=true,host=resolveHost().host}={}){
  const table=loadKinds(root);
  if(!input||typeof input!=='object')fail('작업 파일이 객체가 아님');
- const kind=table.kinds[input.kind];
+ let kind=table.kinds[input.kind];
+ if(['shader','vfx','motion'].includes(input.kind)&&input.target!==undefined){
+  if(!['web','godot'].includes(input.target))fail('효과 target은 web 또는 godot');
+  if(input.target==='web')kind={...kind,production:true,static:['gameCheck','structure'],verify:'screenshot',visual_check:'screenshot'};
+ }
  if(!kind)fail(`알 수 없는 kind: ${input.kind} (가능: ${Object.keys(table.kinds).join(', ')})`);
  if(!TASK_ID.test(input.task_id??''))fail('task_id는 영문·숫자·_-로 80자 이내');
  if(!str(input.objective))fail('objective 필요');

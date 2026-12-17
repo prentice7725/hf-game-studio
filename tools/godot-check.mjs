@@ -127,7 +127,7 @@ export function shotPrefix({platform=process.platform,env=process.env,has=cmd=>s
 export function takeShot(bin,project,outDir,opts={}){
  fs.mkdirSync(outDir,{recursive:true});
  const base=path.join(outDir,`boot-${Date.now()}.png`);
- const r=godot(bin,['--path',project,'--rendering-driver','opengl3','--resolution','1280x720','--write-movie',base,'--fixed-fps','10','--quit-after','10'],{project,prefix:shotPrefix(),...opts});
+ const r=godot(bin,['--path',project,'--rendering-driver','opengl3','--resolution','1280x720','--write-movie',base,'--fixed-fps','10','--quit-after','10'],{project,...opts,prefix:opts.prefix??shotPrefix()});
  const made=fs.readdirSync(outDir).filter(f=>f.startsWith(path.basename(base,'.png'))&&f.endsWith('.png'));
  const problems=[];
  if(ERROR_PATTERN.test(r.output))problems.push('스크립트 오류: '+(r.output.split(/\r?\n/).find(l=>ERROR_PATTERN.test(l))??'').trim());

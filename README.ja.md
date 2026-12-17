@@ -1,6 +1,6 @@
 # hf-game-studio
 
-[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.3.0` でビルドできます。
+[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.4.0` でビルドできます。
 
 [한국어](README.md) · [English](README.en.md)
 
@@ -45,6 +45,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 設計ドキュメントのひな形(`design/`)、チェックツール(`tools/hfgs/`)、補助スキル(既定は `.claude/skills/gs-*`、`--host` により変化)が入ります。既存のファイルは上書きしません。
 
 - Web プロトタイプ(Phaser 4)も入れるなら `--phaser`
+- Web 本編は `--game=phaser` または `--game=babylon` で `game/` に導入します。
 - Godot 4.7 の本編も入れるなら `--godot`
 
 ### Claude Code 以外のツールで使う
@@ -99,7 +100,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 実験は安いものから行います。シミュレーションで答えが出れば画面は作りません。
 
 ```text
-シミュレーション → Web プロトタイプ → Godot 本編
+シミュレーション → 必要に応じて試作 → Phaser / Babylon.js / Godot 本編
 ```
 
 ## 強制されるルール

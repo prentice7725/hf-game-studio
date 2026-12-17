@@ -131,7 +131,7 @@ wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 
 | `acceptance_commands`, `acceptance_map` | 직접 적는 검사(명령 문자열, 또는 셸 없이 그대로 도는 인자 배열 `["node","-e","..."]`)와 기준↔검사 연결. map은 검사를 표시 문자열이나 같은 배열로 가리키고, `"@auto"`는 자동으로 만든 검사 전부 |
 | `static_commands`, `static_config`, `static_off` | 정적 검사: 작업과 상관없이 언제나 통과해야 하는 검사(타입 검사, 린트). 형식은 `acceptance_commands`와 같고 자동 정적 검사에 더해진다. `static_config`는 그 설정 파일(검사 기준 파일이 됨). `"static_commands": []`는 자동 정적 검사를 끄고, 그때는 `static_off`에 이유가 필요 |
 | `check_timeout_minutes` | 검사 하나의 시간 제한(분, 1~120의 정수, 기본 10). 정적 검사와 수용 검사 모두에 적용되고 `start`·`check`·`verify`와 리뷰가 돌리는 검사가 같은 값을 쓴다. 긴 플레이테스트나 내보내기처럼 원래 오래 걸리는 검사가 있는 작업은 늘리고, 금방 끝나야 하는 검사만 있는 작업은 줄여 멈춘 검사를 일찍 드러낸다. 제한을 넘긴 검사는 `ERR(timeout)`으로 나오고 출력 끝에 제한 값이 적힌다 |
-| `no_visual_check` | web-prototype·godot-scene에서 화면 검사를 건너뛰는 이유(규칙 함수만 고침 등). 리뷰어에게 넘어감 |
+| `no_visual_check` | web-prototype·web-scene·godot-scene에서 화면 검사를 건너뛰는 이유(규칙 함수만 고침 등). 리뷰어에게 넘어감 |
 | `allow_out_of_scope` | 범위 밖이지만 바뀌어도 되는 파일 |
 | `after` | 이 작업보다 먼저 끝나 커밋돼 있어야 하는 작업의 `task_id` 배열. `wave.mjs`가 웨이브를 나눌 때 읽는다 |
 | `baseline_green` | 처음부터 검사가 통과하는 게 맞는 이유(리팩터 등). 적으면 red-first를 건너뜀 |
@@ -157,6 +157,8 @@ wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 
 | art-image | asset-pipeline | PNG 매니페스트 | `assets_manifest`, `asset_pipeline` |
 | art-edit | asset-pipeline(Codex·Grok CLI provider) | PNG 매니페스트 | 위 + `reference_image` 또는 `reference_images`, `workflow_id` |
 | sfx | asset-pipeline | WAV 매니페스트 | `assets_manifest`, `asset_pipeline` |
+| web-code | 리드 | game/ Vitest, 빌드, 구조 검사 | [웹 본편](lead/web.md) |
+| web-scene | 리드 | web-code와 화면 검사 | `screenshot` 또는 `no_visual_check` |
 | web-prototype | Claude (Phaser 4) | 스크린샷 (타입 검사, 구조 검사) | `screenshot` 또는 `no_visual_check` |
 | code | Claude | `acceptance_commands`의 테스트 (구조 검사) | |
 | godot-code | Claude (Godot 4.7) | `godot-check.mjs all`(+`schema` 있으면 데이터 검사) (구조 검사) | |

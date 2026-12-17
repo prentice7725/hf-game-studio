@@ -2,9 +2,11 @@
 
 리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
 
-**읽을 때:** 게임 저장소를 처음 준비하거나, 새 단계(웹 프로토타입, Godot 본편)나 새 마일스톤을 시작할 때.
+**읽을 때:** 게임 저장소를 처음 준비하거나, 새 단계(웹 프로토타입, 웹 또는 Godot 본편)나 새 마일스톤을 시작할 때.
 
 ## 도구와 템플릿 깔기
+
+[본편 엔진 선택](web.md)을 먼저 확인한다. 웹 본편은 `--game=phaser` 또는 `--game=babylon`으로 game/에 설치한다.
 
 `node $HFGS/scripts/setup.mjs $REPO`: 검사 도구(`tools/hfgs/`), 설계 문서 뼈대(`design/`), 리드 검토 스킬(호스트의 스킬 폴더 `gs-*`. `--host=claude|codex|agy|gemini|all`로 정하고, 없으면 지금 호스트)을 깐다. 있는 파일은 덮어쓰지 않는다. 웹 프로토타입 단계면 `--phaser`를 붙여 `prototype/`에 Phaser 4 템플릿을 깔고 그 안에서 `npm install`을 한다(스크린샷 검사용 Playwright는 저장소 루트에 `npm i -D playwright && npx playwright install chromium`). Godot 본편 단계면 `--godot`을 붙여 루트에 Godot 4.7 템플릿을 깔고, `node tools/hfgs/godot-addons.mjs .`로 애드온(gdUnit4, Dialogic 2, Aseprite Wizard, godot-ai)을 받고, `GODOT_BIN`을 Godot 4.7 실행 파일로 둔다. 이미 있는 `.gitignore`에는 템플릿의 없는 줄(`.godot/`, `shots/`, gdUnit4의 `reports/`)만 더한다. **준비 단계에서 바뀐 것(애드온 등)은 첫 작업을 시작하기 전에 커밋한다.** 리뷰는 시작 커밋과의 diff를 보므로 커밋하지 않으면 애드온 수천 파일이 리뷰 대상에 섞인다(start가 경고한다). Godot은 애드온을 깐 뒤 에디터를 한 번 열어 닫고, 에디터가 저장한 형태(`.uid` 파일, `main.tscn`의 uid 등)까지 이 준비 커밋에 넣는다. 그러지 않으면 에디터로 실행할 때마다 템플릿 장면이 다시 저장되어 범위 밖 변경이 생긴다.
 
