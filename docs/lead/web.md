@@ -67,3 +67,25 @@ Babylon.js 샘플은 WebGL로 시작한다. `?webgpu`로 WebGPU를 요청할 수
 CPU 병목은 할당·알고리즘·배치부터 개선한다. 연산량이 큰 경우에만 같은 입력으로 WASM 전송 비용을 포함해 비교한다. 병렬 시각 효과는 WebGPU 연산 결과를 GPU에 유지할 수 있는 경우부터 검토한다. 기존 측정보다 좋아진 근거가 없으면 의존성을 추가하지 않는다.
 
 `npm --prefix game run check` 후 game/dist/를 HTTP로 제공한다. 데스크톱 실행 실험은 game/에서 `npm i -D electron` 후 `npm run desktop`을 쓴다. 출시 전 저장 복구, 해상도, 입력, 오디오, 오프라인 실행, 장시간 메모리, 장치 손실과 재시작을 실기에서 검증한다. 설치 패키지 생성, 서명과 스토어 연동은 별도다.
+
+
+## Windows x64 휴대용 폴더
+
+Windows x64와 Node x64에서만 실행한다. Electron은 해당 게임에서만 선택해 설치한다. 아래 ID는 예시다. 게임마다 고유하고 업데이트 중에는 바뀌지 않는 ID를 정한다. 소문자로 시작하는 소문자·숫자·하이픈 2~48자를 허용한다. 게임 저장소 루트에서 실행한다.
+
+```sh
+npm --prefix game install -D --save-exact electron@45.8.1
+npm --prefix game run check
+npm --prefix game run package:win -- --id orbit-demo
+```
+
+- `game/release/orbit-demo/orbit-demo.exe`로 실행한다. 배포할 때는 폴더 전체를 압축한다. 재빌드 전에 이전 폴더를 보관할 위치로 옮긴다. 같은 폴더를 덮어쓰지 않는다. 의존성 설치와 최초 런타임 다운로드에는 네트워크가 필요할 수 있다.
+- 런타임에는 서버가 필요 없다. 배포판은 dist 목록에 있는 파일만 hfgame://local/에서 읽고 렌더러 외부 요청을 차단한다. 원본 data/의 공개 범위를 먼저 점검한다. 브라우저나 기존 desktop 미리보기와 저장소가 다르다.
+- 패키지의 Orbit 예제에서는 Space로 정지·재개하고 S로 각도를 저장한다. 재시작하면 저장한 각도에서 정지한다. Babylon은 자체 포함 GLB를 data/model.glb에 둔 뒤 빌드하고 실행 파일에 `--model`을 주면 모델을 연다. 모델 화면에는 궤도 제어와 저장이 없다.
+- 엔진별 숨김 검사는 Studio의 `tests/web-production.desktop.mjs`를 사용한다. Playwright가 있는 Studio 환경에서 아래 명령에 실행 파일과 새 결과 폴더를 넘긴다. 두 엔진의 기본 Orbit 장면을 대상으로 하며 Babylon은 model.glb도 필요하다. 시험용 삼각형은 `tests/web-model-fixture.mjs`의 modelGlb(true)로 만들 수 있다.
+
+```sh
+node tests/web-production.desktop.mjs <실행파일> <결과폴더> 120
+```
+
+실행·키 입력·창 크기 복귀·저장 복구·120초 진행을 확인하고 JSON과 PNG를 남긴다. 하드웨어 표시 FPS, 장시간 안정성, 서명, 오디오, Steam, 라이선스 검토는 별도다. 실제 배포 전에 사용 중인 Electron과 서드파티 고지 목록을 검토한다.

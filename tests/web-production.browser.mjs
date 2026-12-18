@@ -1,3 +1,4 @@
+import {modelGlb} from './web-model-fixture.mjs';
 // Run in the existing Playwright job with NODE_PATH pointing at its installation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,24 +104,3 @@ for(const engine of ['phaser','babylon'])test('built web game: '+engine,t=>{
  verify(read('triangle'),'smoke');
  assert.ok(fs.statSync(path.join(shots,'triangle','frame.png')).size>0);
 });
-
-// Self-contained glTF binary fixture with either one triangle or an empty scene.
-function modelGlb(triangle){
- const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[triangle?{mesh:0}:{}]};
- if(triangle)Object.assign(doc,{
-  meshes:[{primitives:[{attributes:{POSITION:0}}]}],
-  accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[0,0,0],max:[1,1,0]}],
-  bufferViews:[{buffer:0,byteLength:36}],buffers:[{byteLength:36}]
- });
- const json=JSON.stringify(doc);
- const length=Math.ceil(json.length/4)*4;
- const bytes=Buffer.alloc(20+length+(triangle?44:0),32);
- const word=(v,i)=>bytes.writeUInt32LE(v,i);
- word(0x46546c67,0);word(2,4);word(bytes.length,8);
- word(length,12);word(0x4e4f534a,16);bytes.write(json,20);
- if(triangle){
-  word(36,20+length);word(0x004e4942,24+length);
-  [0,0,0,1,0,0,0,1,0].forEach((v,i)=>bytes.writeFloatLE(v,28+length+4*i));
- }
- return bytes;
-}
