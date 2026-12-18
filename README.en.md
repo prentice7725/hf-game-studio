@@ -1,6 +1,6 @@
 # hf-game-studio
 
-[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.3.0`.
+[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.4.0`.
 
 [한국어](README.md) · [日本語](README.ja.md)
 
@@ -45,6 +45,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <game repo>
 This adds design document templates (`design/`), check tools (`tools/hfgs/`) and helper skills (`.claude/skills/gs-*` by default, depending on `--host`). Existing files are not overwritten.
 
 - Add `--phaser` for a web prototype (Phaser 4)
+- Use `--game=phaser` or `--game=babylon` for a production web game in `game/`.
 - Add `--godot` for the main game in Godot 4.7
 
 ### With a tool other than Claude Code
@@ -99,7 +100,7 @@ When several tasks do not depend on each other, ask the lead to "run them as a w
 Experiments start with the cheapest step. If a simulation answers the question, no screen is built.
 
 ```text
-simulation → web prototype → Godot game
+simulation → optional prototype → Phaser / Babylon.js / Godot game
 ```
 
 ## Enforced rules

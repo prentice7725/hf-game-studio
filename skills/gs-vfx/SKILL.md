@@ -1,8 +1,10 @@
 ---
 name: gs-vfx
-description: Godot 2D 입자 효과의 수명과 반복 재생을 검증한다. HF Game Studio의 VFX 요청에 쓴다.
+description: 웹 및 Godot 2D 입자 효과의 수명과 반복 재생을 검증한다. HF Game Studio의 VFX 요청에 쓴다.
 ---
 # VFX
+
+웹 본편에서는 `target: "web"`을 지정하고 docs/lead/web.md에 따라 실제 장면을 검사한다. 아래 Godot 전용 샘플은 적용하지 않는다.
 
 이 작업의 종류는 `vfx`다. 설치된 메인 hf-game-studio의 docs/lead/effects.md에서 미리보기와 게임 적용 절차를 확인하고 직접 수행한다. 메인 스킬 안에서 읽고 있다면 두 단계 위가 스튜디오 루트다. 게임에 복사된 스킬 경로를 스튜디오 루트로 간주하지 않는다.
 

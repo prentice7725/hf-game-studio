@@ -14,6 +14,17 @@
       ]
     },
     {
+      "name": "game-rules",
+      "files": ["game/src/rules/**/*.ts"],
+      "exclude": ["**/*.test.ts"],
+      "forbid_imports": ["phaser", "@babylonjs/core", "@babylonjs/loaders", "game/src/view", "game/src/scenes/**", "game/src/ui/**"],
+      "forbid_patterns": [
+        {"pattern": "Math\\.random\\(", "why": "난수는 인자로 받는다"},
+        {"pattern": "Date\\.now\\(|new Date\\(", "why": "시각은 인자로 받는다"},
+        {"pattern": "@ts-ignore|@ts-expect-error", "why": "타입 오류는 고친다", "in_comments": true}
+      ]
+    },
+    {
       "name": "godot-rules",
       "files": ["scripts/rules/**/*.gd"],
       "forbid_patterns": [

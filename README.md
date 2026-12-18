@@ -34,7 +34,7 @@ AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
 
 ### 배포본으로 설치하거나 업데이트하기
 
-Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.3.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
+Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.4.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
 
 **Codex와 Claude Code의 로컬 플러그인**
 
@@ -79,6 +79,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 - [UI 컴포넌트와 Showcase](docs/lead/visual.md#ui-showcase)를 설치하려면 `--ui`. 설치 후 `ui/index.html`을 연다.
 - 웹 프로토타입(Phaser 4)도 깔려면 `--phaser`
+- [웹 본편](docs/lead/web.md)은 2D `--game=phaser`, 3D `--game=babylon`으로 `game/`에 설치한다.
 - Godot 4.7 본편도 깔려면 `--godot`
 
 ### Claude Code가 아닌 도구에서
@@ -167,7 +168,7 @@ PNG 매니페스트에 `"min_alpha_ratio": 0.15`를 지정하면 완전 투명 �
 실험은 싼 것부터 합니다. 시뮬레이션으로 답이 나오면 화면을 만들지 않습니다.
 
 ```text
-시뮬레이션 → 웹 프로토타입 → Godot 본편
+시뮬레이션 → 필요시 프로토타입 → Phaser / Babylon.js / Godot 본편
 ```
 
 ## 지켜지는 규칙

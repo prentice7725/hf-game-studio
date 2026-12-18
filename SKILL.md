@@ -1,6 +1,6 @@
 ---
 name: hf-game-studio
-description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Claude·Grok·Gemini 전문가와 부책임자를 구성해 작업을 완수한다. 기획·대사·애셋·밸런스·프로토타입, UI 쇼케이스, Godot 셰이더·VFX·모션 제작, 수치 시뮬레이션과 플레이테스트에 쓴다.
+description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Claude·Grok·Gemini 전문가와 부책임자를 구성해 작업을 완수한다. 기획·대사·애셋·밸런스·프로토타입, UI 쇼케이스, 웹·Godot 셰이더·VFX·모션 제작, 수치 시뮬레이션과 플레이테스트에 쓴다.
 ---
 # hf-game-studio
 
@@ -26,7 +26,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 ## 처음 한 번
 
-1. `node $HFGS/scripts/setup.mjs $REPO`로 검사 도구(`tools/hfgs/`), 설계 문서 뼈대(`design/`), 검토 스킬(`gs-*`)을 깐다. 웹 프로토타입 단계는 `--phaser`, Godot 본편 단계는 `--godot`을 붙인다. 준비 단계에서 바뀐 것은 첫 작업 전에 커밋한다.
+1. `node $HFGS/scripts/setup.mjs $REPO`로 검사 도구(`tools/hfgs/`), 설계 문서 뼈대(`design/`), 검토 스킬(`gs-*`)을 깐다. 실험은 `--phaser`, 본편은 `--game=phaser`, `--game=babylon`, `--godot` 중 선택한다. 준비 단계에서 바뀐 것은 첫 작업 전에 커밋한다.
 2. 사용자와 `design/glossary.md`, `design/world.md`, `design/gdd.md`, `design/art-bible.md`를 채운다. 모든 모델이 읽는 단일 원본이다. 결과물 형식은 `design/schemas/*.schema.json`과 `design/asset-manifest.json`에 먼저 적는다. 이 파일들이 수용 검사의 기준이 된다.
 3. 전문가(리뷰어 CLI, 작가 CLI, asset-pipeline MCP)가 준비됐는지 본다.
 4. 마일스톤은 `$HFGS/examples/milestone-1.md`처럼 작게 작업 목록으로 적고 사용자 승인을 받는다. 게이트는 이것 하나다.
@@ -64,11 +64,13 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 | art-direction | 리드 | art-director | 토큰 검증·사용자 선택 기록 | |
 | ui-component | 리드 | ui-designer | 웹 컴포넌트·Showcase 화면 검사 | `screenshot`(또는 `no_visual_check`) |
 | ui-mockup | 리드 | ui-designer | 클릭 후 화면 검사 | `screenshot` |
-| web-prototype | 리드 (Phaser 4, `prototype/`) | ui-programmer | 스크린샷 + `acceptance_commands`의 Vitest. 정적: 타입 검사·구조 검사 | `screenshot`(또는 `no_visual_check`) |
+| web-prototype | 리드 | ui-programmer | 실험용 Phaser | `screenshot` |
+| web-code | 리드 | gameplay-programmer | Vitest·빌드 | |
+| web-scene | 리드 | ui-programmer | Vitest·빌드 | `screenshot` |
 | code | 리드 | gameplay-programmer | `acceptance_commands`의 테스트. 정적: 구조 검사 | |
-| shader | 리드 | technical-artist | Godot 검사 | 화면 검사 |
-| vfx | 리드 | technical-artist | Godot 검사 | 화면 검사 |
-| motion | 리드 | motion-designer | Godot 검사 | 화면 검사 |
+| shader | 리드 | technical-artist | Godot 또는 target=web | 화면 검사 |
+| vfx | 리드 | technical-artist | Godot 또는 target=web | 화면 검사 |
+| motion | 리드 | motion-designer | Godot 또는 target=web | 화면 검사 |
 | godot-code | 리드 (Godot 4.7, 루트) | gameplay-programmer | `godot-check.mjs all`(문법+gdUnit4+헤드리스 부팅, `GODOT_BIN` 필요). 정적: 구조 검사 | |
 | godot-scene | 리드 (Godot 4.7) | ui-programmer | `godot-check.mjs all`; 화면 동작은 `acceptance_commands`의 `godot-playtest.mjs`, 모양은 `shot` 프레임을 사람이 봄. 정적: 구조 검사 | `godot-playtest.mjs`나 `godot-check.mjs shot` 수용 검사(또는 `no_visual_check`) |
 
@@ -91,6 +93,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 | `art-image`·`art-edit`·`sfx` 작업을 한다 | [docs/lead/assets.md](docs/lead/assets.md) |
 | 셰이더·VFX·모션 | [docs/lead/effects.md](docs/lead/effects.md) |
 | gs-ui, /gs-art-direction, 목업, 토큰, SVG, 화면 비교, Godot 입력, 시뮬레이션 | [docs/lead/visual.md](docs/lead/visual.md) |
+| 엔진 선택·웹 본편·성능 변경 전 필독 | [docs/lead/web.md](docs/lead/web.md) |
 | `web-prototype` 작업을 한다 | [docs/lead/prototype.md](docs/lead/prototype.md) |
 | `godot-code`·`godot-scene` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |
 | Claude Code가 아닌 호스트가 리드다, 리뷰가 작성자 계열을 못 정해 멈췄다 | [docs/lead/hosts.md](docs/lead/hosts.md) |

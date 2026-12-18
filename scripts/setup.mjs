@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 게임 저장소에 hf-game-studio를 깐다. 이미 있는 파일은 덮어쓰지 않는다(--force면 검사 도구와 스킬만 갱신).
-// 사용법: node scripts/setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot] [--ui]
+// 사용법: node scripts/setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot | --game=phaser|babylon] [--ui]
 //   --host=호스트             리드 스킬을 깔 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). all이면 모든 호스트 폴더에 깐다
 //   --phaser[=폴더]           웹 프로토타입 템플릿(templates/phaser)을 <저장소>/<폴더>(기본 prototype)에 깐다. 있는 파일은 건너뛴다
 //   --ui                      토큰 기반 웹 컴포넌트와 Showcase를 ui/에 설치한다
@@ -98,6 +98,22 @@ export function installPhaser(repo,{dir=PHASER_DIR,root=STUDIO_ROOT,log=console.
  return installTemplate('phaser',repo,dir,{root,log});
 }
 
+// A production install never overlays an unrelated app or a different engine.
+function checkGame(repo,engine){
+ if(!['phaser','babylon'].includes(engine))throw Error('--game=phaser 또는 --game=babylon 필요');
+ const dir=path.join(repo,'game');
+ if(!fs.existsSync(dir))return;
+ if(fs.lstatSync(dir).isDirectory()&&!fs.readdirSync(dir).length)return;
+ const file=path.join(dir,'package.json');
+ if(!fs.lstatSync(dir).isDirectory()||!fs.existsSync(file)||JSON.parse(fs.readFileSync(file,'utf8')).hfEngine!==engine)
+  throw Error('game/에 다른 프로젝트가 있음. 기존 파일을 보존합니다.');
+}
+
+export function installGame(repo,engine,opts={}){
+ checkGame(repo,engine);
+ return [...installTemplate('web/shared',repo,'game',opts),...installTemplate('web/'+engine,repo,'game',opts)];
+}
+
 // Godot 본편 템플릿. 저장소 루트에 깐다(project.godot가 루트여야 data/·assets/가 res:// 안에 들어온다).
 // Godot이 가져오면 안 되는 폴더(프로토타입, 검사 도구, node_modules)에는 .gdignore를 둔다.
 export const GDIGNORE_DIRS=['prototype','tools','node_modules','docs'];
@@ -128,12 +144,18 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
  const phaserFlag=args.find(a=>a==='--phaser'||a.startsWith('--phaser='));
  const phaser=phaserFlag?(phaserFlag.includes('=')?phaserFlag.slice('--phaser='.length):PHASER_DIR):null;
  const godot=args.includes('--godot');
+ const games=args.filter(a=>a.startsWith('--game='));
+ const engine=games[0]?.slice(7);
  const hostFlag=args.find(a=>a.startsWith('--host='));
- const unknown=args.find(a=>a.startsWith('--')&&a!=='--force'&&a!=='--ui'&&a!=='--godot'&&a!==phaserFlag&&a!==hostFlag);
+ const unknown=args.find(a=>a.startsWith('--')&&a!=='--force'&&a!=='--ui'&&a!=='--godot'&&a!==games[0]&&a!==phaserFlag&&a!==hostFlag);
  if(unknown){console.error(`알 수 없는 인자: ${unknown}`);process.exit(2);}
  const repo=args.find(a=>!a.startsWith('--'));
- if(!repo||(phaser!==null&&!phaser)){console.error('사용법: setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot] [--ui]');process.exit(2);}
+ if(!repo||(phaser!==null&&!phaser)){console.error('사용법: setup.mjs <게임 저장소> [--host=claude|codex|agy|gemini|all] [--force] [--phaser | --phaser=폴더] [--godot | --game=phaser|babylon] [--ui]');process.exit(2);}
  try{
+  if(games.length){
+   if(games.length!==1||godot||phaser?.toLowerCase()==='game')throw Error('--game 옵션 또는 설치 경로가 충돌합니다');
+   checkGame(repo,engine);
+  }
   let host=hostFlag?.slice('--host='.length);
   if(host!=='all'){
    const resolved=resolveHost({flag:host});
@@ -149,6 +171,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   if(phaser){
    installPhaser(path.resolve(repo),{dir:phaser});
    console.log(`\n프로토타입: cd ${phaser} && npm install. 스크린샷 검사에는 저장소 루트에서 npm i -D playwright && npx playwright install chromium`);
+  }
+  if(engine){
+   installGame(path.resolve(repo),engine);
+   console.log('웹 본편: cd game && npm install && npm run check');
   }
   if(godot){
    installGodot(path.resolve(repo));

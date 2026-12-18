@@ -1,0 +1,29 @@
+{
+  "name": "game-phaser",
+  "private": true,
+  "type": "module",
+  "description": "Web production starter",
+  "scripts": {
+    "dev": "vite --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name game",
+    "check": "npm test && npm run build",
+    "measure": "node measure.mjs",
+    "desktop": "electron .",
+    "package:win": "node package-windows.mjs"
+  },
+  "dependencies": {
+    "phaser": "4.3.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.0",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  },
+  "hfEngine": "phaser",
+  "main": "desktop.cjs",
+  "version": "0.1.0"
+}

@@ -453,7 +453,7 @@ const STRUCTURE='node tools/hfgs/check-structure.mjs design/structure.json';
 
 test('모든 kind의 static·visual_check는 아는 이름이다',()=>{
  for(const [name,k] of Object.entries(loadKinds().kinds)){
-  for(const s of k.static??[])assert.ok(['typecheck','structure'].includes(s),`${name}: static ${s}`);
+  for(const s of k.static??[])assert.ok(['typecheck','gameCheck','structure'].includes(s),`${name}: static ${s}`);
   assert.ok(k.visual_check===undefined||['screenshot','godot'].includes(k.visual_check),`${name}: visual_check`);
  }
 });
