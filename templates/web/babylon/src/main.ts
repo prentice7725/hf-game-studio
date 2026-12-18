@@ -9,7 +9,7 @@ import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {ImportMeshAsync} from '@babylonjs/core/Loading/sceneLoader';
 import '@babylonjs/loaders/glTF';
-import {frame,ready,failed} from './view';
+import {frame,ready,failed,type FallbackReason} from './view';
 
 const stage=document.querySelector('#stage')!;
 const query=new URLSearchParams(location.search);
@@ -17,13 +17,23 @@ async function start(){
  let canvas=document.createElement('canvas');
  stage.replaceChildren(canvas);
  let engine:Engine|WebGPUEngine|undefined;
- if(query.has('webgpu')&&await WebGPUEngine.IsSupportedAsync){
+ const requestedApi=query.has('webgpu')?'webgpu':'webgl';
+ let fallbackReason:FallbackReason=null;
+ if(requestedApi==='webgpu'){
+  try{
+   if(!await WebGPUEngine.IsSupportedAsync)fallbackReason='unsupported';
+  }catch{
+   fallbackReason='probe-failed';
+  }
+ }
+ if(requestedApi==='webgpu'&&!fallbackReason){
   try{
    engine=new WebGPUEngine(canvas);
    await engine.initAsync();
   }catch(error){
    console.warn('WebGPU unavailable',error);
-   engine?.dispose();
+   fallbackReason='init-failed';
+   try{engine?.dispose();}catch(cleanup){console.warn('WebGPU cleanup failed',cleanup);}
    canvas=document.createElement('canvas');
    stage.replaceChildren(canvas);
    engine=undefined;
@@ -63,7 +73,15 @@ async function start(){
  window.addEventListener('resize',()=>device.resize());
  await scene.whenReadyAsync();
  scene.render();
- ready(engine?'WebGPU':'WebGL');
+ if(device instanceof WebGPUEngine){
+  const info=device.getInfo();
+  const label=[info.vendor,info.renderer,info.version].filter(v=>v&&!v.startsWith('unknown ')).join(' ');
+  ready('WebGPU',{engine:'babylon',requestedApi,actualApi:'webgpu',fallbackReason,device:label||null});
+ }else{
+  const renderer=device.getGlInfo().renderer;
+  ready('WebGL',{engine:'babylon',requestedApi,actualApi:device.webGLVersion===2?'webgl2':'webgl1',
+   fallbackReason,device:renderer&&!/^unknown|^WebKit WebGL/i.test(renderer)?renderer:null});
+ }
  device.runRenderLoop(()=>{animate();scene.render();});
 }
 start().catch(failed);

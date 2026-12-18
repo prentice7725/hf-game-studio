@@ -11,14 +11,24 @@ export function frame(ms:number){
  angle=advance(angle,Math.min(ms,100)/1000,paused);
  return angle;
 }
-export function ready(renderer:string){
+export type FallbackReason='unsupported'|'probe-failed'|'init-failed'|'engine-unsupported'|null;
+type RenderInfo={
+ engine:'phaser'|'babylon';
+ requestedApi:'webgl'|'webgpu';
+ actualApi:'webgl1'|'webgl2'|'webgpu';
+ fallbackReason:FallbackReason;
+ device:string|null;
+};
+export function ready(renderer:string,info:RenderInfo){
+ hud.dataset.renderInfo=JSON.stringify(info);
  hud.textContent='ready / '+renderer;
- hud.dataset.stageReady='true';
  toggle.disabled=false;
+ hud.dataset.stageReady='true';
 }
 export function failed(error:unknown){
  console.error(error);
  hud.textContent='Load failed';
  delete hud.dataset.stageReady;
+ delete hud.dataset.renderInfo;
  toggle.disabled=true;
 }
