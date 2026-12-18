@@ -13,7 +13,17 @@ class Orbit extends Phaser.Scene {
    this.add.circle(208,0,16,0xffb06c),
    this.add.circle(208,-34,5,0xffb06c,0.6)
   ]);
-  this.game.events.once(Phaser.Core.Events.POST_RENDER,()=>ready('Phaser'));
+  this.game.events.once(Phaser.Core.Events.POST_RENDER,()=>{
+   const gl=(this.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).gl;
+   const debug=gl.getExtension('WEBGL_debug_renderer_info');
+   const gpu=new URLSearchParams(location.search).has('webgpu');
+   ready('Phaser',{
+    engine:'phaser',requestedApi:gpu?'webgpu':'webgl',
+    actualApi:gl.getParameter(gl.VERSION).startsWith('WebGL 2')?'webgl2':'webgl1',
+    fallbackReason:gpu?'engine-unsupported':null,
+    device:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)||null:null
+   });
+  });
  }
  update(_time:number,delta:number){this.satellite.rotation=frame(delta);}
 }

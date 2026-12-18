@@ -12,7 +12,8 @@
     "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name game",
     "check": "npm test && npm run build",
     "measure": "node measure.mjs",
-    "desktop": "electron ."
+    "desktop": "electron .",
+    "package:win": "node package-windows.mjs"
   },
   "dependencies": {
     "phaser": "4.3.0"
