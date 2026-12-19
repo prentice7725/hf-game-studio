@@ -36,6 +36,17 @@ test('규격에 맞으면 통과',()=>{
  assert.deepEqual(checkAsset({file:'a.png',width:64,height:64,alpha:true,max_kb:10},()=>png(64,64,6)),[]);
 });
 
+test('alpha:false는 알파 채널이나 tRNS가 있는 PNG를 막고 RGB PNG만 통과시킨다',()=>{
+ const spec={file:'goal.png',width:1280,height:720,alpha:false};
+ assert.deepEqual(checkAsset(spec,()=>png(1280,720,6)),['불투명이어야 하는데 투명 정보 있음(색 형식 6, 알파 없이 다시 저장 필요)']);
+ assert.deepEqual(checkAsset(spec,()=>png(1280,720,4)),['불투명이어야 하는데 투명 정보 있음(색 형식 4, 알파 없이 다시 저장 필요)']);
+ assert.deepEqual(checkAsset(spec,()=>png(1280,720,2,[['tRNS',Buffer.alloc(6)]])),['불투명이어야 하는데 투명 정보 있음(tRNS 청크, 알파 없이 다시 저장 필요)']);
+ assert.deepEqual(checkAsset(spec,()=>png(1280,720,3,[['PLTE',Buffer.alloc(3)],['tRNS',Buffer.alloc(1)]])),['불투명이어야 하는데 투명 정보 있음(tRNS 청크, 알파 없이 다시 저장 필요)']);
+ assert.deepEqual(checkAsset(spec,()=>png(1280,720,2)),[]);
+ // alpha를 생략하면 투명도를 따지지 않는다.
+ assert.deepEqual(checkAsset({file:'goal.png',width:1280,height:720},()=>png(1280,720,6)),[]);
+});
+
 function encodedPng({width,height,colorType,depth=8,interlace=0,rows,palette,transparency}){
  const chunk=(type,body)=>{
   const data=Buffer.concat([Buffer.from(type),Buffer.from(body)]),meta=Buffer.alloc(8);
