@@ -5,6 +5,7 @@
 //   {"assets":[{"file":"assets/merc/idle.png","width":128,"height":128,"alpha":true,"max_kb":256},
 //              {"file":"assets/sfx/sword.wav","min_seconds":0.5,"max_seconds":2,"channels":2,"sample_rate":44100,"max_kb":512}]}
 // 정적 SVG는 Chromium으로 렌더링한다. PNG는 IHDR 헤더에서 크기를, 색 형식(회색+알파, RGBA) 또는 tRNS 청크로 투명도를 읽는다.
+// PNG의 "alpha":true는 투명 정보를 요구하고, "alpha":false는 색 형식 4·6과 tRNS를 FAIL로 막는다. 생략하면 투명도를 보지 않는다.
 // WAV는 fmt·data 청크에서 채널·샘플레이트·길이를 읽는다. 소리 품질은 사람이 들어서 확인한다.
 import {loadPlaywright} from './playwright.mjs';
 import {renderGeometry,inspectSvg} from './geometry.mjs';
@@ -139,6 +140,8 @@ function checkPng(spec,buf){
  if(spec.width!==undefined&&png.width!==spec.width)errors.push(`너비 ${png.width}, 기대 ${spec.width}`);
  if(spec.height!==undefined&&png.height!==spec.height)errors.push(`높이 ${png.height}, 기대 ${spec.height}`);
  if(spec.alpha===true&&!png.alpha)errors.push('투명 채널 없음(배경 제거 필요)');
+ // alpha:false는 불투명 납품 조건이다. 픽셀이 모두 불투명해도 알파 채널이나 tRNS가 있으면 엔진이 투명 텍스처로 다룰 수 있으니 형식 자체를 막는다.
+ if(spec.alpha===false&&png.alpha)errors.push(`불투명이어야 하는데 투명 정보 있음(${png.colorType===4||png.colorType===6?`색 형식 ${png.colorType}`:'tRNS 청크'}, 알파 없이 다시 저장 필요)`);
  if(spec.min_alpha_ratio!==undefined){
   const min=spec.min_alpha_ratio;
   if(!Number.isFinite(min)||min<0||min>1)errors.push('min_alpha_ratio는 0~1 사이의 숫자');
