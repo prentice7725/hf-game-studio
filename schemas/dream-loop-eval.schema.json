@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "properties": {
+    "composition": {
+      "type": "number"
+    },
+    "lighting": {
+      "type": "number"
+    },
+    "materials": {
+      "type": "number"
+    },
+    "details": {
+      "type": "number"
+    },
+    "observed": {
+      "type": "string"
+    },
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "blocker": {
+      "type": "boolean"
+    },
+    "regression_detected": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "discrepancies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "minor",
+              "major",
+              "blocker"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "fix_hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "region",
+          "category",
+          "severity",
+          "evidence",
+          "fix_hint"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "composition",
+    "lighting",
+    "materials",
+    "details",
+    "observed",
+    "fixes",
+    "blocker",
+    "regression_detected",
+    "discrepancies"
+  ],
+  "additionalProperties": false
+}

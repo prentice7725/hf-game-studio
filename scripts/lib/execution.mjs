@@ -1,0 +1,204 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {readPng} from '../../tools/check-assets.mjs';
+
+const text=v=>typeof v==='string'&&v.trim().length>0;
+const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const types=['visual','playtest','human'];
+const reviews=['self','independent','cross_family'];
+export function protectedFile(repo,file){
+ if(!text(file)||path.isAbsolute(file)||file.includes('\\')||file.split('/').some(s=>!s||s==='.'||s==='..'))throw Error('INVALID_PROTECTED_PATH: '+file);
+ const root=fs.realpathSync(repo),full=path.join(root,file);
+ if(!fs.lstatSync(full).isFile()||fs.realpathSync(full)!==full)throw Error('INVALID_PROTECTED_PATH: '+file);
+ return file;
+}
+function normalizeSources(repo,sources){
+ if(!Array.isArray(sources)||!sources.length)throw Error('SOT_SOURCES_REQUIRED');
+ return sources.map(s=>{
+  if(!object(s)||Object.keys(s).some(k=>!['path','source','version','section','checked_at','status','required','allow_review'].includes(k))||
+     !text(s.source)||!text(s.version)||!text(s.section)||!text(s.checked_at)||!['verified','unavailable'].includes(s.status)||typeof s.required!=='boolean'||s.allow_review!==undefined&&typeof s.allow_review!=='boolean')
+   throw Error('INVALID_SOT_SOURCE');
+  if(s.status==='verified'&&!s.path)throw Error('SOT_EXCERPT_REQUIRED');
+  return {...s,...(s.path?{path:protectedFile(repo,s.path)}:{})};
+ });
+}
+export const policyFile='design/execution.json';
+export function contractHash(value){
+ return createHash('sha256').update(JSON.stringify(value,(_,v)=>object(v)
+  ?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v)).digest('hex');
+}
+export function executionPlan(input,repo){
+ if(input.execution===undefined)return undefined;
+ const e=input.execution;
+ if(!object(e)||Object.keys(e).some(k=>!['version','mode','review','evidence','sources','experiment','budget','parallel_write'].includes(k))||e.version!==1)
+  throw Error('INVALID_EXECUTION: execution.version=1과 지원 필드 필요');
+ const mode=e.mode??'STANDARD',review=e.review??'self',evidence=e.evidence??{};
+ if(!['DIRECT','STANDARD','EXPERIMENT','STUDIO'].includes(mode))throw Error('UNSUPPORTED_EXECUTION_MODE: '+mode);
+ if(mode!=='STUDIO'&&input.team!==undefined)throw Error('EXECUTION_TEAM_CONFLICT');
+ if(mode==='STUDIO'&&(!object(input.team)||!Array.isArray(input.team.specialists)||!input.team.specialists.length||!Array.isArray(input.team.pool)))throw Error('STUDIO_EXPLICIT_TEAM_REQUIRED');
+ if(mode==='STUDIO'&&input.team.pool.includes('gemini')&&!input.team.gemini_backend)throw Error('STUDIO_GEMINI_ROUTE_REQUIRED');
+ if(mode==='EXPERIMENT'&&!text(e.experiment)||mode!=='EXPERIMENT'&&e.experiment!==undefined)throw Error('EXPERIMENT_CARD_REQUIRED');
+ if(mode==='STUDIO'&&(!object(e.budget)||Object.keys(e.budget).some(k=>k!=='calls')||!Number.isSafeInteger(e.budget.calls)||e.budget.calls<1||e.budget.calls>100)||
+    mode!=='STUDIO'&&e.budget!==undefined)throw Error('INVALID_STUDIO_BUDGET');
+ if(e.parallel_write!==undefined&&(!object(e.parallel_write)||Object.keys(e.parallel_write).some(k=>k!=='interface_files')||
+    !Array.isArray(e.parallel_write.interface_files)||!e.parallel_write.interface_files.length||
+    new Set(e.parallel_write.interface_files).size!==e.parallel_write.interface_files.length))
+  throw Error('INVALID_PARALLEL_WRITE_INTERFACE');
+ if(!reviews.includes(review)||!object(evidence))throw Error('INVALID_EXECUTION: review 또는 evidence');
+ const ids=input.success_criteria.map(c=>c.split(':',1)[0]);
+ if(new Set(ids).size!==ids.length)throw Error('INVALID_EXECUTION: 중복 수용 기준 ID');
+ for(const [ac,needed] of Object.entries(evidence))
+  if(!ids.includes(ac)||!Array.isArray(needed)||!needed.length||new Set(needed).size!==needed.length||
+     !needed.every(t=>types.includes(t)))throw Error('INVALID_EXECUTION: evidence '+ac);
+ const file=path.join(repo,policyFile);
+ if(fs.existsSync(file)){
+  const policy=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(!object(policy)||Object.keys(policy).some(k=>k!=='minimum_review')||!reviews.includes(policy.minimum_review))
+   throw Error('INVALID_EXECUTION_POLICY');
+  if(reviews.indexOf(review)<reviews.indexOf(policy.minimum_review))throw Error('REVIEW_POLICY_REQUIRED: '+policy.minimum_review);
+ }
+ return {version:1,mode,review,evidence,additional_model_calls:e.budget?.calls??0,
+  ...(e.sources!==undefined?{sources:normalizeSources(repo,e.sources)}:{}),
+  ...(mode==='EXPERIMENT'?{experiment:protectedFile(repo,e.experiment)}:{}),
+  ...(mode==='STUDIO'?{budget:{calls:e.budget.calls}}:{}),
+  ...(e.parallel_write?{parallel_write:{interface_files:e.parallel_write.interface_files.map(f=>protectedFile(repo,f))}}:{})};
+}
+export function unclassified(plan){
+ return plan.success_criteria.map(c=>c.split(':',1)[0])
+  .filter(ac=>!plan.acceptance_map?.[ac]?.length&&!plan.execution.evidence[ac]?.length);
+}
+export function planContract(plan){
+ const fields=['kind','objective','scope','allow_out_of_scope','success_criteria','criteria_files','acceptance_commands','acceptance_map','static_commands','static_off','execution','team','change_profile','no_visual_check','check_timeout_minutes'];
+ return contractHash(Object.fromEntries(fields.map(key=>[key,plan[key]])));
+}
+export function assertContract(state,input,plan){
+ if(!state?.contract){
+  if(state&&input.execution!==undefined)throw Error('PLAN_CHANGED: 신규 실행 계약은 start 필요');
+  return;
+ }
+ if(contractHash(input)!==state.contract.input_sha256||plan&&planContract(plan)!==state.contract.plan_sha256)
+  throw Error('PLAN_CHANGED: 시작한 작업 계약과 다름. 기준 변경 사유를 남기고 새 task_id로 검증할 것');
+}
+// O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
+export function reserveStudioCall(state,home){
+ const limit=state.plan.execution?.budget?.calls;
+ if(!limit)return null;
+ const directory=path.join(home,'calls',state.task_id+'-'+contractHash(state.budget_epoch??state.started_at).slice(0,16));
+ fs.mkdirSync(directory,{recursive:true,mode:0o700});
+ for(let index=1;index<=limit;index++){
+  try{
+   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,at:new Date().toISOString()}),{flag:'wx',mode:0o600});
+   return index;
+  }catch(e){if(e.code!=='EEXIST')throw e;}
+ }
+ throw Object.assign(Error('STUDIO_BUDGET_EXHAUSTED'),{code:'STUDIO_BUDGET_EXHAUSTED',retryable:false});
+}
+export function fileHash(file){
+ if(!fs.lstatSync(file).isFile())throw Error('일반 증거 파일 필요: '+file);
+ return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+export function normalizeEvidence(record,plan,repo){
+ if(!object(record)||!text(record.observation))throw Error('증거 관찰 내용 필요');
+ const {type,ac,by}=record;
+ if(type==='experiment_result'){
+  if(plan.execution.mode!=='EXPERIMENT'||by!=='lead'||!['supported','rejected','inconclusive'].includes(record.result)||!Array.isArray(record.measurements))
+   throw Error('INVALID_EXPERIMENT_RESULT');
+  const expected=plan.execution.experiment_measures;
+  if(record.measurements.length!==expected.length||new Set(record.measurements.map(m=>m.id)).size!==expected.length)throw Error('실험 측정 누락');
+  const measurements=expected.map(m=>{
+   const got=record.measurements.find(x=>x.id===m.id);
+   if(!got||!text(got.actual)||!text(got.expected)||!text(got.evidence)||got.by!==(m.type==='human'?'user':'lead'))throw Error('실험 측정 근거 필요: '+m.id);
+   return {id:m.id,by:got.by,actual:got.actual,expected:got.expected,evidence:got.evidence};
+  });
+  return {type,by,result:record.result,observation:record.observation,measurements};
+ }
+ if(type==='structure_review'){
+  if(by!=='lead'||!text(record.boundaries)||!['confirmed','rejected'].includes(record.decision))throw Error('구조 변경 수동 검토 근거 필요');
+  return {type,by,observation:record.observation,boundaries:record.boundaries,decision:record.decision};
+ }
+ if(type==='self_review'){
+  if(plan.execution.review!=='self'||by!=='lead'||!text(record.boundaries)||!text(record.risks))
+   throw Error('자체 검토의 diff, 경계값, 잔여 위험 기록 필요');
+  return {type,by,observation:record.observation,boundaries:record.boundaries,risks:record.risks};
+ }
+ if(!plan.execution.evidence[ac]?.includes(type))throw Error('요청된 수용 기준의 증거 유형 필요');
+ if(type==='human'){
+  if(by!=='user'||!['confirmed','rejected'].includes(record.decision))throw Error('실제 사용자 확인 또는 거부 필요');
+  return {type,ac,by,decision:record.decision,observation:record.observation};
+ }
+ if(by!=='lead'||!text(record.build)||!text(record.scene)||!Array.isArray(record.inputs)||
+    !record.inputs.every(text)||!text(record.file))throw Error('빌드·장면·입력 순서·증거 파일 필요');
+ if(type==='visual'&&(!Array.isArray(record.viewport)||record.viewport.length!==2||
+    !record.viewport.every(n=>Number.isSafeInteger(n)&&n>0)))throw Error('화면 크기 필요');
+ if(type==='playtest'&&(!text(record.expected)||!text(record.actual)))throw Error('기대 결과와 실제 결과 필요');
+ if(!['confirmed','rejected'].includes(record.decision))throw Error('관찰의 확인 또는 거부 판정 필요');
+ const file=path.resolve(repo,record.file),sha256=fileHash(file);
+ if(type==='visual'){const dimensions=readPng(fs.readFileSync(file));if(!dimensions.width||!dimensions.height)throw Error('PNG 화면 증거 필요');}
+ return {type,ac,by,decision:record.decision,observation:record.observation,build:record.build,scene:record.scene,inputs:record.inputs,
+  file,sha256,...(type==='visual'?{viewport:record.viewport}:{expected:record.expected,actual:record.actual})};
+}
+export function matchingReview(state,dir){
+ if(!fs.existsSync(dir))return undefined;
+ return fs.readdirSync(dir).filter(name=>name.endsWith('.json')).flatMap(name=>{
+  try{return [JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'))];}catch{return [];}
+ }).filter(r=>r.kind==='review'&&r.task_id===state.task_id&&r.verification_id===state.verify.id&&
+  r.repo===state.repo&&r.base===state.verify.base&&r.coverage==='FULL'&&r.author_family&&r.reviewer_family&&(state.plan.execution.review!=='cross_family'||r.author_family!==r.reviewer_family))
+ .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))).at(-1);
+}
+export function decision(state,{current,review,records=[],studioError}={}){
+ const missing=[], add=(type,reason,ac)=>missing.push({...(ac?{ac}:{}),type,reason});
+ let failed=false,blocked=false;
+ const plan=state.plan,v=state.verify;
+ if(studioError){blocked=true;add('studio',studioError);}
+ for(const source of plan.execution.sources??[]){
+  if(source.required&&source.status!=='verified'){blocked=true;add('source','SOT_UNAVAILABLE:'+source.source);}
+ }
+ if(state.held){blocked=true;add('verification','TASK_HELD');}
+ if(!v){blocked=true;add('verification','VERIFY_REQUIRED');}
+ else if(!current){blocked=true;add('verification','VERIFICATION_CHANGED');}
+ if(v&&current&&!v.ok){
+  failed=(v.check_results??[]).some(r=>r.exit_code===1)||Boolean(v.errors?.length);
+  blocked||=(v.check_results??[]).some(r=>![0,1].includes(r.exit_code));
+  if(!failed&&!blocked)failed=true;
+  add('verification',failed?'CHECK_FAILED':'CHECK_UNAVAILABLE');
+ }
+ if(v&&current&&v.ok){
+  const notes=records.filter(r=>r.verification_id===v.id);
+  if(v.structure?.enforcement){
+   const policy=v.structure.enforcement;
+   for(const item of policy.blocked??[]){failed=true;add('structure','STRUCTURE_BLOCKED:'+item.type+':'+item.path+':'+item.detail);}
+   if(policy.status==='UNKNOWN'){
+    const manual=notes.find(r=>r.type==='structure_review');
+    if(manual?.decision==='rejected'){failed=true;add('structure','STRUCTURE_REVIEW_REJECTED');}
+    else if(manual?.decision!=='confirmed'){blocked=true;add('structure','STRUCTURE_UNKNOWN');}
+   }
+  }
+  for(const [ac,needed] of Object.entries(plan.execution.evidence)){
+   for(const type of needed){
+    const record=notes.find(r=>r.ac===ac&&r.type===type);
+    const confirmation=type==='human'?review?.confirmations?.[ac]:undefined;
+    if(record?.decision==='rejected'||confirmation?.status==='rejected'){failed=true;add(type,'OBSERVATION_REJECTED',ac);continue;}
+    if(type==='human'&&confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note))continue;
+    if(!record){add(type,'OBSERVATION_MISSING',ac);continue;}
+    if(record.file){
+     try{if(fileHash(record.file)!==record.sha256)throw Error('changed');}
+     catch{add(type,'EVIDENCE_CHANGED',ac);}
+    }
+   }
+  }
+  if(plan.execution.mode==='EXPERIMENT'&&!notes.some(r=>r.type==='experiment_result'))add('experiment','EXPERIMENT_RESULT_MISSING');
+  if(plan.execution.review==='self'){
+   if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');
+  }else if(!review){blocked=true;add('review','INDEPENDENT_REVIEW_UNAVAILABLE');}
+  else{
+   if(review.verdict!=='pass'&&!(review.findings??[]).length){failed=true;add('review','REVIEW_REJECTED');}
+   for(const f of review.findings??[]){
+    if(!f.disposition||f.disposition==='act'||(f.disposition==='consider'&&!text(f.reason)))
+     add('review','FINDING_UNRESOLVED:'+f.id);
+   }
+  }
+ }
+ const status=failed?'FAILED':blocked?'BLOCKED':missing.length?'PENDING':'DONE';
+ return {task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,next:missing[0]?.reason??null};
+}

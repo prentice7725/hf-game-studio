@@ -15,6 +15,14 @@
 
 The other models can't edit files. They only return results. Images and sounds are kept only after a person has seen or heard them.
 
+## Single-model execution contract v1 (opt-in)
+
+Add `"execution": {"version":1,"mode":"STANDARD","review":"self"}` to a task to let the current session implement, check and review its work directly. DIRECT and STANDARD make zero additional model calls by default. An execution contract can require independent review. `task.mjs finish` checks automated results and the required observations, confirmations and reviews against the verified revision.
+
+EXPERIMENT protects its experiment card and records a separate hypothesis result. STUDIO requires explicit roles and an additional-call budget. Experimental parallel writing uses isolated Git worktrees, protected interfaces and integration checks.
+
+[Execution contract](docs/lead/task.md#실행-계약-v1) · [Inventory example](examples/vnext-inventory/README.md)
+
 ## Dream Loop
 
 Ask `$gs-dream-loop Compare this target image with the game at the same camera angle`. Approve the reference views and round limit first. Independent Codex sessions then compare in-game captures with the target, and the workflow checks each view's score and the recorded FPS before another round. [Workflow and Blender-to-Godot example](docs/dream-loop.md)

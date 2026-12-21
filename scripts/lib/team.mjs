@@ -20,7 +20,7 @@ function fields(obj,allowed){
 
 export function planTeam(input,role,lookup){
  const team=input.team===undefined?{}:input.team;
- fields(team,['pool','specialists','deputies','models','context','gemini_backend']);
+ fields(team,['pool','specialists','deputies','models','context','gemini_backend','efforts']);
  if(team.gemini_backend!==undefined&&!['agy','api'].includes(team.gemini_backend))throw Error('team.gemini_backend는 agy 또는 api');
  const pool=team.pool===undefined?providers:team.pool;
  if(!Array.isArray(pool)||!pool.length||!pool.every(p=>providers.includes(p))||new Set(pool).size!==pool.length)
@@ -28,6 +28,9 @@ export function planTeam(input,role,lookup){
  const models=team.models===undefined?{}:team.models;
  fields(models,pool);
  if(!Object.values(models).every(text)||team.context!==undefined&&!text(team.context))throw Error('team.models 또는 context 오류');
+ const efforts=team.efforts??{};
+ fields(efforts,pool);
+ if(!Object.values(efforts).every(e=>['none','low','medium','high','xhigh','max'].includes(e)))throw Error('team.efforts: 지원하는 추론 강도 필요');
  const primary=role||'game-designer';
  const count=input.success_criteria.length;
  const broad=input.difficulty==='hard'||count>=5||input.change_profile==='ARCHITECTURE';
@@ -54,6 +57,6 @@ export function planTeam(input,role,lookup){
    assignment:job.assignment??(deputy?'Synthesize the specialist reports.':'Produce a concrete deliverable for your role and the relevant criteria.'),
    rules:lookup(job.role)};
  };
- return {models,...(team.gemini_backend?{gemini_backend:team.gemini_backend}:{}),context:team.context??'',specialists:jobs.map((j,i)=>assign(j,i,false)),
+ return {models,...(Object.keys(efforts).length?{efforts}:{}),...(team.gemini_backend?{gemini_backend:team.gemini_backend}:{}),context:team.context??'',specialists:jobs.map((j,i)=>assign(j,i,false)),
   deputies:['integration-deputy','quality-deputy'].slice(0,deputies).map((role,i)=>assign({role},i,true))};
 }

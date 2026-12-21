@@ -286,3 +286,16 @@ test('review: 검사가 만든 파일도 리뷰어가 보는 목록에 들어간
  review({repo:dir,base:'HEAD',criteria:['AC1: x'],checks:['node -e "require(\'fs\').writeFileSync(\'made-by-check.txt\',\'x\')"']},{invoke,dir:tmp()});
  assert.ok(seen.untracked.includes('made-by-check.txt'));
 });
+
+test('typed retry preserves known token use and marks missing cost',()=>{
+ let count=0;
+ const response=retrying(()=>{
+  if(count++===0)throw Object.assign(Error('transient'),{retryable:true,usage:{promptTokenCount:3},duration_ms:40});
+  return {result:{ok:true},usage:{promptTokenCount:7,candidatesTokenCount:2},duration_ms:60,cost_usd:0.02};
+ },{log:()=>{}});
+ assert.equal(response.attempt_usage.calls,2);
+ assert.equal(response.attempt_usage.usage.input_tokens,10);
+ assert.equal(response.attempt_usage.usage.cost_usd,0.02);
+ assert.equal(response.attempt_usage.missing.cost_usd,1);
+ assert.equal(response.attempt_usage.duration_ms,100);
+});

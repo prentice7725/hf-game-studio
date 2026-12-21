@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>가방 검증</title><style>
+body{font:18px system-ui;margin:2rem;background:#edf2f5;color:#19313b}
+#bag{max-width:28rem;background:white;border:1px solid #b3c3c8;border-radius:8px;padding:1.5rem}
+#warning{color:#a02a16;min-height:1.7em;margin:1rem 0}
+button{font:inherit;padding:.5rem 1rem}
+</style></head>
+<body><section id="bag"><h1>가방</h1><p>수량 <output id="quantity">0</output></p><button id="add">추가</button><p role="alert" id="warning"></p></section>
+<script type="module">
+import {addItem} from './bag.mjs';
+let quantity=0;
+document.querySelector('#add').onclick=()=>{
+ const next=addItem(quantity);quantity=next.quantity;
+ document.querySelector('#quantity').textContent=quantity;
+ document.querySelector('#warning').textContent=next.warning;
+};
+document.querySelector('#bag').dataset.ready='true';
+</script></body></html>

@@ -66,10 +66,10 @@ function sessionModel(env){
 }
 
 export const HOSTS={
- claude:{label:'Claude Code',family:'anthropic',skills:'.claude/skills'},
- codex:{label:'Codex',family:'openai',skills:'.codex/skills'},
- agy:{label:'Antigravity',family:'google',skills:'.agents/skills'},
- gemini:{label:'Gemini CLI',family:'google',skills:'.gemini/skills'}
+ claude:{label:'Claude Code',family:'anthropic',skills:'.claude/skills',projectSkills:'.claude/skills',userSkills:'.claude/skills'},
+ codex:{label:'Codex',family:'openai',skills:'.codex/skills',projectSkills:'.codex/skills',userSkills:'.codex/skills'},
+ agy:{label:'Antigravity',family:'google',skills:'.agents/skills',projectSkills:'.agents/skills',userSkills:'.gemini/config/skills'},
+ gemini:{label:'Gemini CLI',family:'google',skills:'.gemini/skills',projectSkills:'.gemini/skills',userSkills:'.gemini/skills'}
 };
 const ALIASES={'claude-code':'claude',claudecode:'claude',antigravity:'agy','gemini-cli':'gemini'};
 export const HOST_ENV='HFGS_HOST';
@@ -85,6 +85,7 @@ export function normalizeHost(value){
 export function resolveHost({flag,env=process.env}={}){
  if(flag!==undefined&&flag!==null&&flag!=='')return {host:normalizeHost(flag),source:'flag'};
  if(env[HOST_ENV])return {host:normalizeHost(env[HOST_ENV]),source:'env'};
+ if(env.CLAUDECODE==='1'&&inCodex(env))throw Error('HOST_SIGNAL_CONFLICT: --host 또는 HFGS_HOST 명시 필요');
  if(env.CLAUDECODE==='1')return {host:'claude',source:'detected'};
  if(inCodex(env))return {host:'codex',source:'detected'};
  return {host:'claude',source:'default'};
@@ -139,4 +140,16 @@ export function assertDirector(model,host){
  const r=assertLeadModel(model);
  if(host!=='agy'&&r.family!==HOSTS[host]?.family)throw Error('LEAD_HOST_MISMATCH: 리드 호스트와 모델 계열이 다름');
  return r;
+}
+
+// Opt-in local execution records unknown model IDs without assuming a provider family.
+export function assertLocalDirector(model,host,env=process.env){
+ const declared=model==='unknown'?null:model;
+ if(env.HFGS_DIRECTOR_ALLOWLIST!==undefined){
+  const allow=env.HFGS_DIRECTOR_ALLOWLIST.split(',').map(id=>id.trim()).filter(Boolean);
+  if(!declared||!allow.includes(declared))throw Error('DIRECTOR_NOT_ALLOWED: HFGS_DIRECTOR_ALLOWLIST');
+ }
+ const family=familyOf(null,declared);
+ if(family&&host!=='agy'&&family!==HOSTS[host]?.family)throw Error('LEAD_HOST_MISMATCH: 리드 호스트와 모델 계열이 다름');
+ return {base:declared?.trim().toLowerCase()||null,family};
 }

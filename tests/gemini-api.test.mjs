@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {ADAPTERS,geminiAdapter} from '../scripts/lib/adapters/index.mjs';
 import {call} from '../scripts/lib/gemini-call.mjs';
 import {write,review,familyOf,WRITE_SCHEMA} from '../scripts/consult.mjs';
@@ -21,7 +22,7 @@ test('Gemini 경로 선택과 키 격리',()=>{
  assert.throws(()=>geminiAdapter('other'));
  assert.throws(()=>api.probe({model:'gemini-test'},{}),/GEMINI_NO_KEY/);
  assert.throws(()=>api.probe({model:'../other'},env),/GEMINI_NO_MODEL/);
- assert.throws(()=>api.probe({reasoning_effort:'high'},env),/effort/);
+ assert.deepEqual(api.probe({reasoning_effort:'high'},env).warnings,['THINKING_UNSUPPORTED']);
  assert.deepEqual(cliEnv(api.auth,{...env,GOOGLE_APPLICATION_CREDENTIALS:'other',XAI_API_KEY:'secret'}),{GEMINI_API_KEY:env.GEMINI_API_KEY,PYTHONDONTWRITEBYTECODE:'1'});
  assert.ok(api.probe({},env).prefix_args[0].endsWith('gemini-call.mjs'));
 });
@@ -100,4 +101,35 @@ test('gemini-api 작가: 큰 문서는 섹션을 적어야 하고, 비밀 파일
  assert.throws(()=>write({task:'x',context_docs:['.env']},{repo:dir,writer:'gemini-api',model:'gemini-test'},{invoke,dir:tmp()}),/비밀 파일은 작가에게 보내지 않음/);
  assert.throws(()=>review({repo:dir,base:'HEAD',reviewer:'gemini-api',criteria:['AC1: x']},{invoke}),/리뷰를 맡길 수 없음/);
  assert.equal(familyOf('gemini-api'),'google');
+});
+
+test('vNext Gemini: 승인된 순서 있는 미디어, 미지원 effort와 구조화 종료 사유',async t=>{
+ const root=tmp();t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9kAAAAASUVORK5CYII=','base64');
+ const file=path.join(root,'view.png');fs.writeFileSync(file,bytes);
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const approvedInputs={root,files:[{id:'view',path:file,mimeType:'image/png',sha256:digest}]};
+ const media=[{id:'view',label:'target'},{id:'view',label:'current'}];
+ const request={model:'gemini-test',prompt:'check',schema:WRITE_SCHEMA,media,reasoning_effort:'xhigh'};
+ let calls=0;
+ const fetch=async(_url,init)=>{
+  calls++;
+  const body=JSON.parse(init.body);
+  assert.deepEqual(body.contents[0].parts.map(p=>p.text??p.inlineData.mimeType),['check','target','image/png','current','image/png']);
+  assert.equal(body.generationConfig.thinkingConfig,undefined);
+  return Response.json({candidates:[{finishReason:'SAFETY'}],usageMetadata:{promptTokenCount:9},modelVersion:'gemini-test-1'});
+ };
+ const result=await call(request,{env,approvedInputs,fetch});
+ assert.deepEqual(result.warnings,['THINKING_UNSUPPORTED']);
+ assert.throws(()=>api.parse(JSON.stringify(result)),e=>e.code==='OUTPUT_BLOCKED'&&e.usage.promptTokenCount===9&&!e.retryable);
+ fs.writeFileSync(file,'changed');
+ await assert.rejects(call(request,{env,approvedInputs,fetch}),/MEDIA_CHANGED/);
+ assert.equal(calls,1);
+});
+
+test('Gemini strictly validates structured JSON and schema',()=>{
+ const request=api.command({prompt:'x',schema:{type:'object',required:['answer'],properties:{answer:{type:'string'}},additionalProperties:false},options:{model:'gemini-test'}});
+ assert.throws(()=>api.parse(JSON.stringify({finish_reason:'STOP',text:'{"wrong":"x"}',usage:{promptTokenCount:7}}),request),e=>e.code==='INVALID_RESULT'&&e.usage.promptTokenCount===7);
+ assert.throws(()=>api.parse(JSON.stringify({finish_reason:'STOP',text:'preface {"answer":"x"}'}),request),/JSON/);
+ assert.equal(api.parse(JSON.stringify({finish_reason:'STOP',text:'{"answer":"x"}'}),request).result.answer,'x');
 });

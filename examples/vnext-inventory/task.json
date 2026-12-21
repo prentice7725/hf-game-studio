@@ -1,0 +1,41 @@
+{
+  "task_id": "bag-limit-12",
+  "kind": "code",
+  "objective": "12개까지 담고 13번째 시도에 수량 유지 및 가방 경고",
+  "change_profile": "PATCH",
+  "scope": {
+    "paths": [
+      "bag.mjs"
+    ]
+  },
+  "success_criteria": [
+    "AC1: 12개까지 담으며 13번째 요청에도 수량은 12개다.",
+    "AC2: 13번째 요청의 경고가 가방 안에 표시된다."
+  ],
+  "acceptance_commands": [
+    [
+      "node",
+      "--test",
+      "bag.test.mjs"
+    ]
+  ],
+  "acceptance_map": {
+    "AC1": [
+      [
+        "node",
+        "--test",
+        "bag.test.mjs"
+      ]
+    ]
+  },
+  "execution": {
+    "version": 1,
+    "mode": "DIRECT",
+    "review": "self",
+    "evidence": {
+      "AC2": [
+        "visual"
+      ]
+    }
+  }
+}

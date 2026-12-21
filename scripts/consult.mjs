@@ -32,7 +32,9 @@ import {runChecks} from './lib/checks.mjs';
 export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
-import {loadKinds,docDirectives,docContents,stateFile} from './task.mjs';
+import {buildReviewBundle} from './lib/review-bundle.mjs';
+import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
+import {reserveStudioCall} from './lib/execution.mjs';
 import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
 
@@ -116,20 +118,41 @@ export const USAGE_LIMIT=/usage[ _-]?limit|insufficient[ _-]?quota|exceeded (?:y
 export function retrying(run,{log=console.error,other='다른 계열(--reviewer agy 등)'}={}){
  try{return run();}
  catch(e){
+  if(e.retryable===false)throw e;
   if(USAGE_LIMIT.test(e.message)){e.message+=` (사용량 한도: 다시 불러도 같다. ${other}로 바꿀 것)`;throw e;}
-  if(!TRANSIENT.test(e.message))throw e;
+  if(e.retryable!==true&&!TRANSIENT.test(e.message))throw e;
   log(`일시 오류라 한 번 다시 부름: ${e.message.slice(0,200)}`);
-  try{return run();}
-  catch(e2){if(TRANSIENT.test(e2.message))e2.message+=` (다시 불러도 일시 오류: 잠시 뒤에 하거나 ${other}로 바꿀 것)`;throw e2;}
+  try{
+   const result=run();
+   if(!result||typeof result!=='object')return result;
+   return {...result,attempt_usage:aggregateAttempts(e,result)};
+  }
+  catch(e2){
+   e2.attempt_usage=aggregateAttempts(e,e2);
+   if(TRANSIENT.test(e2.message))e2.message+=` (다시 불러도 일시 오류: 잠시 뒤에 하거나 ${other}로 바꿀 것)`;throw e2;}
  }
+}
+
+function aggregateAttempts(...attempts){
+ const usage=attempts.map(a=>normalizeUsage(a.usage,a.cost_usd));
+ const merged={},missing={};
+ for(const field of ['input_tokens','output_tokens','cost_usd']){
+  const values=usage.map(u=>u[field]).filter(Number.isFinite);
+  merged[field]=values.length?values.reduce((a,b)=>a+b,0):null;
+  missing[field]=attempts.length-values.length;
+ }
+ const durations=attempts.map(a=>a.duration_ms).filter(Number.isFinite);
+ return {usage:merged,duration_ms:durations.length?durations.reduce((a,b)=>a+b,0):null,missing,calls:attempts.length};
 }
 
 // 전문가 호출을 작업 트리 비교로 감싼다. 바뀌었으면 답을 버리고 실패시킨다.
 function guarded(repo,run,{git=gitOut}={}){
  const before=snapshot(repo,{git});
- const out=run();
- if(snapshot(repo,{git})!==before)fail('전문가가 실행되는 동안 저장소가 바뀜: 답을 버림. git status로 바뀐 내용을 확인하고 되돌릴 것');
- return out;
+ let failure;
+ try{return run();}catch(e){failure=e;throw e;}
+ finally{
+  if(snapshot(repo,{git})!==before)throw Object.assign(new Error('전문가가 실행되는 동안 저장소가 바뀜: 답을 버림. git status로 바뀐 내용을 확인할 것'+(failure?' (원래 오류: '+failure.message+')':''),{cause:failure}),{code:'REVIEW_SNAPSHOT_CHANGED',retryable:false});
+ }
 }
 
 // review --task: verify가 남긴 작업 기록에서 리뷰 입력을 읽는다. 수용 검사는 저장된 형태(문자열이나 인자 배열) 그대로 runChecks에 간다.
@@ -139,6 +162,10 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
  if(!fs.existsSync(file))fail(`작업 기록 없음: ${file} (task.mjs start·verify를 먼저)`);
  const state=JSON.parse(fs.readFileSync(file,'utf8'));
  if(!state.verify?.ok)fail(`verify를 통과하지 않은 작업: ${taskId}. task.mjs verify가 통과한 뒤 리뷰할 것`);
+ if(state.contract){
+  if(state.plan.execution.review==='self')fail('SELF_REVIEW_REQUIRED: 현재 세션에서 관찰을 기록할 것');
+  if(!state.verify.id||verificationIdentity(state.repo,state)!==state.verify.id)fail('VERIFICATION_CHANGED');
+ }
  // 정적 검사(타입·구조) 결과도 넘겨 리뷰어가 타입 오류를 다시 찾지 않게 한다. 예전 기록에는 static_commands가 없다.
  const notes=[
   ...(state.plan.no_visual_check?[`No visual check was run for this task (the author's stated reason: ${state.plan.no_visual_check}). Judge whether the change really leaves the screen unchanged.`]:[]),
@@ -147,7 +174,7 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
  ];
  // 작성자는 그 작업을 시작한 리드다. 예전 기록에는 host가 없다.
  // 검사 시간 제한도 작업 파일에서 정한 값을 그대로 쓴다. verify에서 통과한 검사가 리뷰에서 시간 초과로 실패하지 않는다.
- return {repo:state.repo,base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),...(state.host_model?{authorModel:state.host_model}:{}),
+ return {repo:state.repo,...(state.contract?{taskState:state}:{}),base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),...(state.host_model?{authorModel:state.host_model}:{}),
   ...(state.plan.check_timeout_minutes?{checkTimeoutMs:state.plan.check_timeout_minutes*60*1000}:{})};
 }
 
@@ -161,8 +188,14 @@ export function timeoutMsFrom(minutes){
  return n*60*1000;
 }
 
-export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
+export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
+ if(taskState){
+  if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
+  if(authorModel!==taskState.host_model||author!==taskState.host||
+     (taskState.plan.execution.review==='cross_family'&&!familyOf(null,authorModel)))fail('REVIEW_AUTHOR_UNVERIFIED');
+  if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
+ }
  author??=host;
  if(author===host)authorModel??=hostModel(host,env);
  if(!reviewer){
@@ -173,33 +206,51 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const adapter=ADAPTERS[reviewer];
  if(!adapter)fail(`알 수 없는 리뷰어: ${reviewer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
  // 리뷰어는 바뀐 파일을 직접 읽어야 한다. 파일을 읽지 못하는 Gemini API는 이 명령에서 글쓰기 전용이다.
- if(adapter.reader==='inline')fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, grok, agy 중에서 고를 것`);
+ if(adapter.reader==='inline'&&!taskState)fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, grok, agy 중에서 고를 것`);
+ if(taskState&&reviewer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');
  const noId=criteria.find(c=>!/^AC\d+:/.test(c));
  if(noId)fail(`성공 기준은 "AC1: ..."처럼 ID로 시작해야 함: ${noId}`);
  const options={...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{}),...(timeoutMs?{timeout_ms:timeoutMs}:{})};
+ if(taskState&&reviewer==='agy'&&env.HFGS_AGY_BUNDLE_VERIFIED_VERSION){
+  options.payloadMode='temp-dir';options.verifiedVersion=env.HFGS_AGY_BUNDLE_VERIFIED_VERSION;
+ }
  const reviewerModel=model??adapter.DEFAULT_MODEL??null;
+ const reviewerFamily=taskState?(familyOf(null,reviewerModel)??'unknown'):familyOf(reviewer,reviewerModel);
+ if(taskState?.plan.execution.review==='cross_family'&&reviewerFamily==='unknown')fail('REVIEW_MODEL_UNVERIFIED');
  // agy는 Gemini도 Claude도 돌릴 수 있어 CLI 이름만으로는 작성자 계열을 알 수 없다.
  if(author==='agy'&&!authorModel)fail(`작성자가 agy면 작성한 모델을 적을 것(agy는 Gemini와 Claude를 모두 돌린다): --author-model <모델>${author===host?`, 리드가 agy면 ${HOST_MODEL_ENV}=<모델>을 환경에 둬도 됨`:''}`);
- const authorFamily=familyOf(author,authorModel);
+ const authorFamily=taskState&&taskState.plan.execution.review==='independent'?(familyOf(null,authorModel)??'unknown'):familyOf(author,authorModel);
  if(!authorFamily)fail(`작성자 계열을 알 수 없음: ${author}${authorModel?' '+authorModel:''}`);
- if(authorFamily===familyOf(reviewer,reviewerModel))fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
+ if(authorFamily===reviewerFamily&&taskState?.plan.execution.review!=='independent')fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
  const before=changes(repo,base,git);
  if(!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
  const checks=runChecks(repo,commands,{spawn,...(checkTimeoutMs?{timeoutMs:checkTimeoutMs}:{})});
+ if(taskState&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,taskState,git)!==taskState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
  const {diff,changed,untracked}=commands.length?changes(repo,base,git):before;
- const prompt=reviewPrompt({criteria,base,diff,untracked,changed,checks,notes,reviewer});
- const r=guarded(repo,()=>retrying(()=>invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS})),{git});
+ const bundle=adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
+ const sources=taskState?.plan.execution.sources??[];
+ const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
+ const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
+ const prompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
+ const r=retrying(()=>guarded(repo,()=>{
+  if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
+  if(taskState?.plan.execution.mode==='STUDIO')reserveStudioCall(taskState,homeDir(env));
+  return invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+ },{git}));
+ const actualFamily=r.model_version?familyOf(null,r.model_version):null;
+ if(taskState&&actualFamily&&reviewerFamily!=='unknown'&&actualFamily!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
+ if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!r.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
  const {verdict,advisory}=judge(r.result);
- const report={kind:'review',created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,author,author_model:authorModel??null,
+ const report={kind:'review',...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   criteria,checks,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
- return {report,file:saveReport(report,dir),warnings:r.warnings??[]};
+ return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
 }
 
 // 보고서에 남기는 사용량. 재지 못한 값은 null이다(lib/usage.mjs).
-const metered=r=>({usage:normalizeUsage(r.usage,r.cost_usd),duration_ms:typeof r.duration_ms==='number'?r.duration_ms:null});
+const metered=r=>({usage:r.attempt_usage?.usage??normalizeUsage(r.usage,r.cost_usd),duration_ms:r.attempt_usage?.duration_ms??(typeof r.duration_ms==='number'?r.duration_ms:null),...(r.attempt_usage?{attempt_usage:r.attempt_usage}:{})});
 
 export const WRITE_SCHEMA={type:'object',properties:{content:{type:'string'},new_terms:{type:'array',items:{type:'object',properties:{term:{type:'string'},definition:{type:'string'}},required:['term','definition'],additionalProperties:false}},notes:{type:'string'}},required:['content','new_terms','notes'],additionalProperties:false};
 const WRITE_ORDERS=[
@@ -252,7 +303,7 @@ export function write(brief,{repo,writer,model,effort,host,timeoutMs},{invoke=in
  const r=guarded(repo,()=>retrying(()=>invoke(adapter,{repo,prompt,schema:WRITE_SCHEMA,options,timeoutMs:options.timeout_ms}),{other:'다른 작가(--writer codex 등)'}),{git});
  if((brief.format??'markdown')==='json'){try{JSON.parse(r.result.content);}catch(e){fail(`작가가 낸 content가 JSON이 아님: ${e.message}`);}}
  const report={kind:'write',created_at:new Date().toISOString(),repo,adapter:writer,model:model??adapter.DEFAULT_MODEL??process.env[adapter.MODEL_ENV??'']??null,brief,...r.result,session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
- return {report,file:saveReport(report,dir),warnings:r.warnings??[]};
+ return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
 }
 
 // 리드가 지적마다 처분을 남긴다. 기각과 계약 오독에는 이유가 필요하다.

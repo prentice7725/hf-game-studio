@@ -32,7 +32,7 @@ export function plan(root=STUDIO_ROOT,{host='claude'}={}){
  };
  dir('tools',TOOLS_DIR,true);
  dir('templates/design','design',false);
- for(const h of hostList(host))dir('skills',HOSTS[h].skills,true);
+ for(const h of hostList(host))dir('skills',HOSTS[h].projectSkills,true);
  return files;
 }
 
@@ -162,7 +162,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
    if(hostWarning(resolved))console.error('경고: '+hostWarning(resolved)+' (스킬은 .claude/skills에 깜)');
    host=resolved.host;
   }
-  console.log(`리드 스킬 위치: ${hostList(host).map(h=>`${HOSTS[h].skills} (${HOSTS[h].label})`).join(', ')}`);
+  console.log(`리드 스킬 위치: ${hostList(host).map(h=>`${HOSTS[h].projectSkills} (${HOSTS[h].label})`).join(', ')}`);
   install(path.resolve(repo),{force,host});
   if(args.includes('--ui')){
    installUI(path.resolve(repo));

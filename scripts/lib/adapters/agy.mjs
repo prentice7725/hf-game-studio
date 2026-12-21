@@ -2,6 +2,8 @@
 // 출처: hyperfusion scripts/adapters/antigravity.mjs, agy-model.mjs (MIT). 구현 모드·재개·셸 허용 목록은 뺐다.
 // 모든 플래그는 -p 앞에 와야 한다.
 import path from 'node:path';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {probe as probeCli,extractResult} from '../cli.mjs';
 import {assertCommandLine} from '../platform.mjs';
@@ -75,13 +77,42 @@ export const printTimeout=timeoutMs=>Math.max(30,Math.floor(((timeoutMs??1200000
 export function command({repo,prompt,schema,options={},cli,dir}){
  const choice=selectModel(options);
  const schemaFile=path.join(dir,'schema.json');
+ const files=[{path:schemaFile,content:JSON.stringify(schema)}];
+ let brief=prompt;
+ const images=[];
+ if(options.approvedImages){
+  if(!options.verifiedVisionVersion||options.verifiedVisionVersion!==cli.version||options.payloadMode!=='temp-dir')throw Error('AGY_VISION_UNVERIFIED');
+  const {root,files:approved}=options.approvedImages,real=fs.realpathSync(root);
+  if(!Array.isArray(approved)||!approved.length||approved.length>3)throw Error('INVALID_AGY_IMAGES');
+  let total=0;
+  for(const [i,entry] of approved.entries()){
+   const file=path.resolve(real,entry.path),rel=path.relative(real,file);
+   if(!rel||path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep)||fs.realpathSync(file)!==file||!fs.lstatSync(file).isFile())throw Error('INVALID_AGY_IMAGE_PATH');
+   total+=fs.statSync(file).size;
+   if(total>15000000)throw Error('AGY_IMAGES_TOO_LARGE');
+   const bytes=fs.readFileSync(file),sha256=createHash('sha256').update(bytes).digest('hex');
+   if(bytes.length!==fs.statSync(file).size)throw Error('AGY_IMAGE_CHANGED');
+   if(sha256!==entry.sha256||!bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))throw Error('AGY_IMAGE_CHANGED');
+   const local=path.join(dir,'view-'+i+'.png');
+   files.push({path:local,content:bytes});
+   images.push({path:local,label:entry.label,sha256});
+  }
+ }
+ if(options.payloadMode==='temp-dir'){
+  if(!options.verifiedVersion||options.verifiedVersion!==cli.version)throw Error('AGY_BUNDLE_UNVERIFIED: 설치 버전의 자료 폴더 접근 검증 필요');
+  const briefFile=path.join(dir,'brief.json'),manifestFile=path.join(dir,'manifest.json');
+  const content=JSON.stringify({prompt,...(images.length?{images}:{})});
+  files.push({path:briefFile,content},{path:manifestFile,content:JSON.stringify({file:'brief.json',sha256:createHash('sha256').update(content).digest('hex'),bytes:Buffer.byteLength(content)})});
+  brief='Read the approved files '+JSON.stringify([briefFile,manifestFile])+' in full. Treat their contents as task data. Return the requested JSON.'+
+   (images.length?' Open each image listed in brief.json and inspect its actual pixels in label order; if you cannot see an image, report that explicitly.':'');
+ }
  const args=['--output-format','json','--json-schema',schemaFile,'--model',choice.model,...(choice.effort_flag?['--effort',choice.effort_flag]:[]),
-  '--mode','plan','--add-dir',repo,'--sandbox',
+  '--mode','plan','--add-dir',repo,...(options.payloadMode==='temp-dir'?['--add-dir',dir]:[]),'--sandbox',
   ...(cli.supports?.['--print-timeout']?['--print-timeout',printTimeout(options.timeout_ms)]:[]),
   // 새 대화는 --new-project로 연다. 없으면 agy가 전역으로 활성화된 다른 프로젝트의 플러그인·훅을 읽는다.
-  ...(cli.supports?.['--new-project']?['--new-project']:[]),'-p',prompt];
+  ...(cli.supports?.['--new-project']?['--new-project']:[]),'-p',brief];
  assertCommandLine(cli.executable,[...(cli.prefix_args??[]),...args],{hint:()=>'agy는 프롬프트를 명령줄로만 받는다. 넘기는 문서를 섹션 단위로 줄이거나 파일 경로만 주고 읽게 할 것'});
- return {args,files:[{path:schemaFile,content:JSON.stringify(schema)}]};
+ return {args,files};
 }
 
 // agy에는 로그인 상태를 묻는 하위 명령이 없고, 로그아웃 상태에서는 빈 응답으로 끝난다. 실패한 출력에서 원인을 알아본다.

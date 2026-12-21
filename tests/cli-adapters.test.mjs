@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {probe} from '../scripts/lib/cli.mjs';
+import {createHash} from 'node:crypto';
 import * as codex from '../scripts/lib/adapters/codex.mjs';
 import * as agy from '../scripts/lib/adapters/agy.mjs';
 import * as grok from '../scripts/lib/adapters/grok.mjs';
@@ -74,6 +75,18 @@ test('agy: plan 모드·샌드박스·새 프로젝트, 프롬프트는 -p 마�
  assert.deepEqual(r.args.slice(-2),['-p','P']);
 });
 
+test('agy: 검증된 버전의 장문 요청은 임시 파일과 해시를 사용한다',()=>{
+ const prompt='긴 검토 자료'.repeat(30000),version='test-version';
+ const request={repo:'/r',prompt,schema,cli:{...cli,version},dir:'/d',options:{payloadMode:'temp-dir',verifiedVersion:version}};
+ const result=agy.command(request);
+ assert.ok(result.args.at(-1).length<1000);
+ assert.equal(result.args.filter(a=>a==='--add-dir').length,2);
+ assert.equal(JSON.parse(result.files[1].content).prompt,prompt);
+ const manifest=JSON.parse(result.files[2].content);
+ assert.equal(manifest.sha256,createHash('sha256').update(result.files[1].content).digest('hex'));
+ assert.equal(manifest.bytes,Buffer.byteLength(result.files[1].content));
+ assert.throws(()=>agy.command({...request,options:{...request.options,verifiedVersion:'other'}}),/AGY_BUNDLE_UNVERIFIED/);
+});
 test('agy: structured_output 또는 응답 텍스트의 JSON, 로그아웃 진단',()=>{
  assert.deepEqual(agy.parse(JSON.stringify({conversation_id:'c',structured_output:{a:1}})).result,{a:1});
  assert.deepEqual(agy.parse(JSON.stringify({conversation_id:'c',response:'done {"a":2}'})).result,{a:2});

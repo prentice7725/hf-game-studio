@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {plan,start,check,verify,hold,acTable,pipelineDirectives,loadKinds,roleDirectives,slashPath,reviewCommand,sections,dirtyPaths,hashFiles,inScope,stateFile,LARGE_DOC_BYTES,STUDIO_ROOT} from '../scripts/task.mjs';
+import {plan,start,check,verify,finish,recordEvidence,hold,acTable,pipelineDirectives,loadKinds,roleDirectives,slashPath,reviewCommand,sections,dirtyPaths,hashFiles,inScope,stateFile,LARGE_DOC_BYTES,STUDIO_ROOT} from '../scripts/task.mjs';
 import {displayCheck} from '../scripts/lib/checks.mjs';
+import {review,reviewInputFromTask} from '../scripts/consult.mjs';
 const shown=p=>p.acceptance_commands.map(displayCheck);
 
 const example=name=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',name)));
@@ -635,4 +636,137 @@ test('godot_tests: 자동 검사에 --require를 붙이고(godot_project 기준�
  assert.ok(plain.some(w=>/godot_tests에 적을 것/.test(w)),'새 테스트 없이 자동 검사만 있으면 경고');
  const quiet=[];plan(g,{repo,warn:m=>quiet.push(m),baselineWarning:false});
  assert.ok(!quiet.some(w=>/godot_tests/.test(w)),'check·verify에서는 경고하지 않음');
+});
+
+test('vNext: 실행 계약으로 단독 작업을 끝내고 증거 변경을 감지한다',t=>{
+ const {dir,env}=gameRepo(t), opts={repo:dir,env:{...env,HFGS_HOST_MODEL:''}};
+ const input=codeTask({task_id:'bag-limit-12',objective:'가방 상한 12와 경고',
+  success_criteria:['AC1: 수량 상한','AC2: 경고 노출'],
+  acceptance_map:{AC1:[RED]},execution:{version:1,mode:'DIRECT',review:'self',evidence:{AC2:['visual']}}});
+ for(const count of [1,7]){
+  const criteria=Array.from({length:count},(_,i)=>'AC'+(i+1)+': 확인');
+  const p=plan({...input,success_criteria:criteria,acceptance_map:Object.fromEntries(criteria.map((_,i)=>['AC'+(i+1),[RED]])),execution:{version:1}},{repo:dir});
+  assert.equal(p.team,undefined);
+  assert.equal(p.execution.mode,'STANDARD');
+ }
+ const started=start(input,opts);
+ assert.equal(started.state.host_model,'unknown');
+ assert.equal(started.plan.team,undefined);
+ fs.writeFileSync(path.join(dir,'out.txt'),'12');
+ assert.equal(verify(input,opts).ok,true);
+ const pending=finish(input,opts);
+ assert.equal(pending.status,'PENDING');
+ assert.ok(pending.missing.some(m=>m.ac==='AC2'&&m.type==='visual'));
+ const png=path.join(env.HFGS_HOME,'warning.png');
+ fs.writeFileSync(png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9kAAAAASUVORK5CYII=','base64'));
+ recordEvidence(input,{...opts,record:{ac:'AC2',type:'visual',by:'lead',decision:'confirmed',build:'bag-r1',scene:'bag',inputs:['fill','add'],viewport:[1,1],file:png,observation:'경고가 보인다'}});
+ recordEvidence(input,{...opts,record:{type:'self_review',by:'lead',observation:'diff 확인',boundaries:'12와 13',risks:'없음'}});
+ assert.equal(finish(input,opts).status,'DONE');
+ assert.deepEqual(finish(input,opts),finish(input,opts));
+ fs.writeFileSync(path.join(dir,'out.txt'),'13');
+ assert.equal(finish(input,opts).status,'BLOCKED');
+ assert.throws(()=>verify({...input,acceptance_commands:[node('process.exit(0)')],acceptance_map:{AC1:[node('process.exit(0)')]}},opts),/PLAN_CHANGED/);
+ assert.throws(()=>verify({...input,execution:undefined},opts),/PLAN_CHANGED/);
+ assert.throws(()=>start({...input,objective:'changed contract'},{...opts,restart:true}),/PLAN_CHANGED/);
+});
+
+test('vNext: 호스트·승인 정책과 수용 기준을 명시적으로 적용한다',t=>{
+ const {dir,env}=gameRepo(t);
+ const opts={repo:dir,env:{...env,HFGS_HOST_MODEL:''}};
+ const input=codeTask({task_id:'policy-t',acceptance_map:{AC1:[RED]},execution:{version:1}});
+ assert.throws(()=>start(input,{...opts,env:{...opts.env,HFGS_DIRECTOR_ALLOWLIST:'claude-opus-5-5'}}),/DIRECTOR_NOT_ALLOWED/);
+ assert.throws(()=>plan({...input,team:{}},opts),/EXECUTION_TEAM_CONFLICT/);
+ assert.throws(()=>plan({...input,execution:{version:1,mode:'STUDIO'}},opts),/STUDIO_EXPLICIT_TEAM_REQUIRED/);
+ const prose=plan({...input,kind:'gdd',execution:{version:1}},opts);
+ assert.equal(prose.team,undefined);
+ assert.equal(prose.write_brief,undefined);
+ const manual={...input,execution:{version:1,evidence:{AC1:['human']},review:'self'}};
+ start(manual,opts);
+ fs.writeFileSync(path.join(dir,'out.txt'),'done');
+ verify(manual,opts);
+ assert.throws(()=>recordEvidence(manual,{...opts,record:{type:'human',ac:'AC1',by:'lead',decision:'confirmed',observation:'looks good'}}),/사용자/);
+ recordEvidence(manual,{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'12/13',risks:'none'}});
+ assert.equal(finish(manual,opts).status,'PENDING');
+ recordEvidence(manual,{...opts,record:{type:'human',ac:'AC1',by:'user',decision:'confirmed',observation:'사용자가 확인함'}});
+ assert.equal(finish(manual,opts).status,'DONE');
+ fs.writeFileSync(path.join(dir,'unexpected.txt'),'extra');
+ assert.equal(finish(manual,opts).status,'BLOCKED');
+ assert.equal(verify(manual,opts).ok,false);
+});
+
+test('vNext: 독립 검토가 없으면 완료할 수 없다',t=>{
+ const {dir,env}=gameRepo(t),opts={repo:dir,env};
+ fs.writeFileSync(path.join(dir,'.env'),'SENSITIVE_FIXTURE_DO_NOT_SEND=secret');
+ const input=codeTask({task_id:'independent-t',acceptance_map:{AC1:[RED]},execution:{version:1,review:'cross_family'}});
+ start(input,opts); fs.writeFileSync(path.join(dir,'out.txt'),'done');verify(input,opts);
+ assert.equal(finish(input,opts).status,'BLOCKED');
+ const state=JSON.parse(fs.readFileSync(stateFile(input.task_id,env),'utf8'));
+ const reports=path.join(env.HFGS_HOME,'reviews');fs.mkdirSync(reports);
+ const other={kind:'review',task_id:'some-other-task',verification_id:state.verify.id,repo:state.repo,base:state.verify.base,verdict:'pass',findings:[],created_at:new Date().toISOString(),coverage:'FULL',author_family:'anthropic',reviewer_family:'openai'};
+ fs.writeFileSync(path.join(reports,'other.json'),JSON.stringify(other));
+ assert.equal(finish(input,opts).status,'BLOCKED');
+ const result=review({...reviewInputFromTask(input.task_id,{env}),reviewer:'gemini-api',model:'gemini-test'}, {env,invoke:(adapter,{prompt})=>{
+  assert.equal(adapter.name,'gemini-api');
+  const bundle=JSON.parse(prompt);
+  assert.ok(bundle.files.some(f=>f.file==='out.txt'&&f.content==='done'));
+  assert.ok(!prompt.includes('SENSITIVE_FIXTURE_DO_NOT_SEND'));
+  assert.equal(bundle.manifest.coverage,'FULL');
+  return {result:{summary:'ok',verdict:'pass',blocking_criteria:[],findings:[],confidence:'high'}};
+ }});
+ assert.equal(result.report.verification_id,state.verify.id);
+ assert.equal(finish(input,opts).status,'DONE');
+});
+
+test('P1 PATCH counts only structural changes added by the task',t=>{
+ const {dir,git,env}=gameRepo(t),opts={repo:dir,env};
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({dependencies:{}}));
+ git('add','package.json');git('commit','-qm','manifest');
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({dependencies:{existing:'1'}}));
+ const input=codeTask({task_id:'structure-vnext',scope:{paths:['out.txt','package.json']},acceptance_map:{AC1:[RED]},execution:{version:1}});
+ start(input,opts);
+ fs.writeFileSync(path.join(dir,'out.txt'),'done');
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({dependencies:{existing:'2',added:'1'}}));
+ const verified=verify(input,opts);
+ assert.equal(verified.ok,true);
+ assert.deepEqual(verified.structure.enforcement.blocked.map(x=>x.detail),['added (dependencies)']);
+ assert.equal(finish(input,opts).status,'FAILED');
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({dependencies:{existing:'2'}}));
+ assert.equal(verify(input,opts).structure.enforcement.blocked.length,0);
+ recordEvidence(input,{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'one dependency',risks:'none'}});
+ assert.equal(finish(input,opts).status,'DONE');
+});
+
+test('P1 source excerpts and experiment cards are protected; result is separate from finish',t=>{
+ const {dir,git,env}=gameRepo(t),opts={repo:dir,env};
+ const cardPath='design/experiments/EXP-001-test.json';
+ fs.mkdirSync(path.dirname(path.join(dir,cardPath)),{recursive:true});
+ fs.writeFileSync(path.join(dir,'design/source.md'),'# Rules\nOriginal rule');
+ const card={id:'EXP-001',question:'Does this change work?',sot_anchor:{'design/source.md':['Rules']},origin:'fixture',hypothesis:'The existing change will work',falsified_if:'The change produces no effect',rung:'sim',measures:[{id:'M1',type:'sim',check:RED,what:'Compare output'}],scope:{paths:['out.txt']},budget:{tasks:1}};
+ fs.writeFileSync(path.join(dir,cardPath),JSON.stringify(card));
+ git('add','.');git('commit','-qm','card and excerpt');
+ const source={path:'design/source.md',source:'Drive ACTIVE/SOT',version:'1',section:'Rules',checked_at:'2026-12-21',status:'verified',required:true};
+ const input=codeTask({task_id:'experiment-vnext',acceptance_map:{AC1:[RED]},execution:{version:1,mode:'EXPERIMENT',experiment:cardPath,sources:[source]}});
+ const initial=start(input,opts);
+ assert.ok(initial.plan.criteria_files.includes(cardPath));assert.ok(initial.plan.criteria_files.includes(source.path));
+ fs.writeFileSync(path.join(dir,'out.txt'),'done');
+ assert.equal(verify(input,opts).ok,true);
+ recordEvidence(input,{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'result',risks:'none'}});
+ assert.equal(finish(input,opts).status,'PENDING');
+ recordEvidence(input,{...opts,record:{type:'experiment_result',by:'lead',result:'rejected',observation:'Hypothesis did not hold',measurements:[{id:'M1',by:'lead',expected:'improvement',actual:'no improvement',evidence:'local test'}]}});
+ assert.equal(finish(input,opts).status,'DONE');
+ fs.writeFileSync(path.join(dir,cardPath),JSON.stringify({...card,hypothesis:'Alter the hypothesis'}));
+ assert.equal(finish(input,opts).status,'BLOCKED');
+});
+
+test('P1 independent same-family review requires a fresh CLI session',t=>{
+ const {dir,env}=gameRepo(t),opts={repo:dir,env};
+ const input=codeTask({task_id:'same-family',acceptance_map:{AC1:[RED]},execution:{version:1,review:'independent'}});
+ start(input,opts);fs.writeFileSync(path.join(dir,'out.txt'),'done');verify(input,opts);
+ const request={...reviewInputFromTask(input.task_id,{env}),reviewer:'claude',model:'claude-opus-5-5'};
+ const result={summary:'ok',verdict:'pass',blocking_criteria:[],findings:[],confidence:'high'};
+ assert.throws(()=>review(request,{env,invoke:()=>({result})}),/INDEPENDENT_SESSION_UNVERIFIED/);
+ assert.equal(finish(input,opts).status,'BLOCKED');
+ const reviewed=review(request,{env,invoke:()=>({result,session_id:'fresh-independent-session'})});
+ assert.equal(reviewed.report.author_family,reviewed.report.reviewer_family);
+ assert.equal(finish(input,opts).status,'DONE');
 });

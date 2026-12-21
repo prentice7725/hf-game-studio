@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {waves,strands,writeSet,worktreePath,ignoredDirs,open,land,close,reviewGap} from '../scripts/wave.mjs';
-import {plan,start,verify,readState,STUDIO_ROOT} from '../scripts/task.mjs';
+import {recordEvidence,plan,start,verify,readState,STUDIO_ROOT} from '../scripts/task.mjs';
 
 const T=(id,o={})=>({id,after:[],writes:[`${id}.txt`],criteria:[],lanes:[],...o});
 const shape=w=>w.map(x=>x.map(t=>t.id));
@@ -276,4 +276,35 @@ test('after: task.mjs plan이 형식을 보고, 예시 마일스톤은 데이터
  const ex=f=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',f),'utf8'));
  assert.deepEqual(ex('contract-data.json').after,['M1-T1-merc-data']);
  assert.deepEqual(ex('contract-board-ui.json').after,['M1-T1-merc-data','M1-T1b-contract-data']);
+});
+
+test('vNext parallel write protects the interface, isolates changes and integrates both checks',async t=>{
+ const {dir,git,env,task}=gameRepo(t);
+ fs.writeFileSync(path.join(dir,'src','interface.md'),'# Fixed interface');
+ git('add','src/interface.md');git('commit','-qm','interface');
+ const build=(id,file,value)=>{
+  const spec=task(id,file,value,{execution:{version:1,parallel_write:{interface_files:['src/interface.md']}}});
+  spec.input.acceptance_map={AC1:spec.input.acceptance_commands};
+  fs.writeFileSync(spec.file,JSON.stringify(spec.input));
+  return spec;
+ };
+ const left=build('parallel-left','src/left.txt','left'),right=build('parallel-right','src/right.txt','right');
+ const shared=build('shared-settings','project.godot','settings');
+ assert.throws(()=>open([left.file,shared.file],{repo:dir,env}),/PARALLEL_WRITE_LEAD_ONLY/);
+ const opened=open([left.file,right.file],{repo:dir,env});
+ const paths=opened.worktrees.map(w=>w.path);
+ assert.notEqual(paths[0],paths[1]);
+ const specs=[left,right];
+ for(let i=0;i<2;i++)start(specs[i].input,{repo:paths[i],env});
+ await Promise.all(specs.map((s,i)=>fs.promises.writeFile(path.join(paths[i],s.input.scope.paths[0]),i===0?'left':'right')));
+ assert.equal(fs.existsSync(path.join(paths[0],'src/right.txt')),false);
+ assert.equal(fs.existsSync(path.join(paths[1],'src/left.txt')),false);
+ for(let i=0;i<2;i++){
+  const v=verify(specs[i].input,{repo:paths[i],env});assert.equal(v.ok,true);
+  recordEvidence(specs[i].input,{repo:paths[i],env,record:{type:'self_review',by:'lead',observation:'only one file',boundaries:'fixed interface',risks:'none'}});
+ }
+ const result=land([left.file,right.file],{repo:dir,env});
+ assert.equal(result.ok,true);
+ assert.equal(fs.readFileSync(path.join(dir,'src/left.txt'),'utf8'),'left');
+ assert.equal(fs.readFileSync(path.join(dir,'src/right.txt'),'utf8'),'right');
 });

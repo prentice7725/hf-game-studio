@@ -31,6 +31,9 @@ test('호스트는 --host, HFGS_HOST, Claude Code 감지, 기본값 순서로 �
  assert.deepEqual(resolveHost({env:{HFGS_HOST:'agy',CLAUDECODE:'1'}}),{host:'agy',source:'env'});
  assert.deepEqual(resolveHost({env:{CLAUDECODE:'1'}}),{host:'claude',source:'detected'});
  assert.deepEqual(resolveHost({env:{}}),{host:'claude',source:'default'});
+ assert.throws(()=>resolveHost({env:{CLAUDECODE:'1',CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000'}}),/HOST_SIGNAL_CONFLICT/);
+ assert.equal(HOSTS.agy.projectSkills,'.agents/skills');
+ assert.equal(HOSTS.agy.userSkills,'.gemini/config/skills');
  assert.equal(hostWarning(resolveHost({env:{CLAUDECODE:'1'}})),null);
  assert.match(hostWarning(resolveHost({env:{}})),/HFGS_HOST=codex\|agy\|gemini/);
  assert.equal(normalizeHost('Antigravity'),'agy');

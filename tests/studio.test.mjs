@@ -7,6 +7,9 @@ import {execFileSync} from 'node:child_process';
 import {plan,start,verify} from '../scripts/task.mjs';
 import {dispatch,main,doctor,smoke} from '../scripts/studio.mjs';
 import {resolveReport} from '../scripts/lib/studio-report.mjs';
+import {inflateSync} from 'node:zlib';
+import * as agy from '../scripts/lib/adapters/agy.mjs';
+import {reserveStudioCall} from '../scripts/lib/execution.mjs';
 
 const env={HFGS_HOST:'codex',HFGS_HOST_MODEL:'gpt-6.1-astra',HFGS_GEMINI_BACKEND:'api',HFGS_GEMINI_MODEL:'gemini-test'};
 const task={task_id:'staff',kind:'code',objective:'Implement capacity',scope:{paths:['bag.js']},success_criteria:['AC1: limit'],context_docs:[]};
@@ -188,4 +191,62 @@ test('동기 공급자 확인 후 병렬 전문가를 시작한다',async()=>{
  const s=state({specialists:[{role:'qa-engineer',provider:'codex'},{role:'writer',provider:'claude'}],deputies:0});
  await dispatch(s,{...mock,probe:id=>{seen.push('probe '+id);return {};},invoke:async id=>{seen.push('call '+id);return {result};}});
  assert.deepEqual(seen,['probe codex','probe claude','call codex','call claude']);
+});
+
+test('vNext STUDIO reserves the call budget for attempts and deputies',async()=>{
+ const team={pool:['codex'],specialists:[{role:'systems-designer'},{role:'systems-designer'}],deputies:1,efforts:{codex:'high'}};
+ const input={...task,team,execution:{version:1,mode:'STUDIO',budget:{calls:1},evidence:{AC1:['human']}}};
+ const configured={task_id:'staff',host:'codex',host_model:env.HFGS_HOST_MODEL,plan:plan(input,{host:'codex'})};
+ let calls=0,reserved=0;
+ const report=await dispatch(configured,{...mock,reserve:()=>reserved++,invoke:async(_id,{options})=>{
+  calls++;assert.equal(options.reasoning_effort,'high');return {result};
+ }});
+ assert.equal(calls,1);assert.equal(reserved,1);
+ assert.equal(report.attempts.length,1);
+ assert.equal(report.specialists[1].reason,'STUDIO_BUDGET_EXHAUSTED');
+ assert.equal(report.deputies[0].reason,'STUDIO_BUDGET_EXHAUSTED');
+ assert.equal(report.pending.length,2);
+ const retry=await dispatch(configured,{...mock,previous:report,retry:['S2=codex'],invoke:async()=>{calls++;return {result};}});
+ assert.equal(calls,1);assert.equal(retry.attempts.length,1);
+});
+
+test('synthetic media and agy bundle smoke verify actual supplied inputs',async()=>{
+ const color=file=>{
+  const data=fs.readFileSync(file),length=data.readUInt32BE(33),row=inflateSync(data.subarray(41,41+length));
+  return ['red','green','blue'][Array.from(row.subarray(1,4)).indexOf(255)];
+ };
+ for(const adapter of ['gemini-api','agy']){
+  const result=await smoke(adapter,env,{...mock,mode:'media',probe:()=>({version:'test-version'}),invoke:async(id,{repo,prompt,schema,options,probed})=>{
+   const inputs=id==='agy'?options.approvedImages.files:options.approvedInputs.files;
+   const names=inputs.slice(0,2).map(f=>color(f.path));
+   assert.notEqual(names[0],names[1]);
+   assert.ok(!prompt.includes(names.join(',')));
+   if(id==='gemini-api'){
+    assert.equal(inputs[2].mimeType,'audio/wav');assert.equal(fs.readFileSync(inputs[2].path).toString('ascii',0,4),'RIFF');names.push('2');
+   }else{
+    const request=agy.command({repo,prompt,schema,options,cli:{...probed,executable:'test',prefix_args:[]},dir:path.join(repo,'tmp')});
+    assert.equal(request.files.filter(f=>Buffer.isBuffer(f.content)).length,2);
+    assert.ok(request.args.at(-1).length<2000);
+   }
+   return {result:{deliverable:names.join(','),criteria:[],risks:[]}};
+  }});
+  assert.equal(result.status,'confirmed');assert.equal(result.mode,'media');
+ }
+ const bundle=await smoke('agy',env,{...mock,mode:'bundle',probe:()=>({version:'test-version'}),invoke:async(_id,{repo,prompt,schema,options,probed})=>{
+  const marker=prompt.match(/[a-f0-9-]{36}/)[0];
+  const request=agy.command({repo,prompt,schema,options,cli:{...probed,executable:'test',prefix_args:[]},dir:path.join(repo,'tmp')});
+  assert.ok(!request.args.at(-1).includes(marker));
+  assert.ok(request.files.some(f=>String(f.content).includes(marker)));
+  return {result:{deliverable:marker,criteria:[],risks:[]}};
+ }});
+ assert.equal(bundle.status,'confirmed');
+});
+
+test('STUDIO budget reservations survive retries, failed processes and restart',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'studio-calls-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const state={task_id:'budget',started_at:'old',budget_epoch:'original',plan:{execution:{budget:{calls:2}}}};
+ assert.equal(reserveStudioCall(state,home),1);
+ assert.equal(reserveStudioCall({...state,started_at:'new'},home),2);
+ assert.throws(()=>reserveStudioCall(state,home),e=>e.code==='STUDIO_BUDGET_EXHAUSTED'&&e.retryable===false);
 });
