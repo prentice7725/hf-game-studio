@@ -1,7 +1,7 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {validate as validateSchema} from '../../../tools/validate-data.mjs';
-import {validate,resolveThinking} from '../gemini-call.mjs';
+import {validate,resolveThinking,loadThinkingProfiles} from '../gemini-call.mjs';
 
 export const name='gemini-api';
 export const auth=['GEMINI_API_KEY'];
@@ -14,8 +14,10 @@ const caller=fileURLToPath(new URL('../gemini-call.mjs',import.meta.url));
 export function probe(options={},env=process.env){
  const model=options.model??env[MODEL_ENV];
  validate(model,env);
- const {warnings}=resolveThinking(model,options.reasoning_effort);
- return {executable:process.execPath,prefix_args:[caller],supports:{media:true,thinking:!warnings.length&&!!options.reasoning_effort},warnings};
+ const {warnings}=resolveThinking(model,options.reasoning_effort,loadThinkingProfiles(env));
+ const file=env.HFGS_GEMINI_THINKING_PROFILES?.trim();
+ const childEnv=file?{HFGS_GEMINI_THINKING_PROFILES:path.resolve(file)}:{};
+ return {childEnv,executable:process.execPath,prefix_args:[caller],supports:{media:true,thinking:!warnings.length&&!!options.reasoning_effort},warnings};
 }
 export function command({prompt,schema,options={},dir}){
  const model=options.model??process.env[MODEL_ENV];

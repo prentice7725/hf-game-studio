@@ -85,10 +85,13 @@ export function normalizeHost(value){
 export function resolveHost({flag,env=process.env}={}){
  if(flag!==undefined&&flag!==null&&flag!=='')return {host:normalizeHost(flag),source:'flag'};
  if(env[HOST_ENV])return {host:normalizeHost(env[HOST_ENV]),source:'env'};
- if(env.CLAUDECODE==='1'&&inCodex(env))throw Error('HOST_SIGNAL_CONFLICT: --host 또는 HFGS_HOST 명시 필요');
- if(env.CLAUDECODE==='1')return {host:'claude',source:'detected'};
- if(inCodex(env))return {host:'codex',source:'detected'};
- return {host:'claude',source:'default'};
+ const detected=[];
+ if(env.CLAUDECODE==='1')detected.push('claude');
+ if(inCodex(env))detected.push('codex');
+ if(env.GEMINI_CLI==='1')detected.push('gemini');
+ if([env.ANTIGRAVITY_AGENT,env.AGY_SESSION_ID,env.ANTIGRAVITY_SESSION_ID].some(v=>v?.trim()&&!/^(0|false)$/i.test(v.trim())))detected.push('agy');
+ if(detected.length>1)throw Error('HOST_SIGNAL_CONFLICT: --host 또는 HFGS_HOST 명시 필요 ('+detected.join(', ')+')');
+ return detected.length?{host:detected[0],source:'detected'}:{host:'claude',source:'default'};
 }
 export const hostWarning=({source})=>source==='default'?`호스트를 알 수 없어 claude로 봄. Codex·Antigravity·Gemini CLI에서 쓰면 ${HOST_ENV}=codex|agy|gemini 를 환경에 두거나 --host로 정할 것`:null;
 
@@ -97,7 +100,7 @@ const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google',gro
 export function familyOf(who,model){
  if(/^(claude[- ]|fable\b|opus\b)/i.test(model??''))return 'anthropic';
  if(/^(gpt[- ]|o\d|codex\b)/i.test(model??''))return 'openai';
- if(/^(gemini[- ]|neon\b|carbon\b|orchestrator )/i.test(model??''))return 'google';
+ if(/^(gemini[- ]|neon\b|carbon\b|argon\b|orchestrator )/i.test(model??''))return 'google';
  if(/^grok\b/i.test(model??''))return 'xai';
  return FAMILY[who]??null;
 }
@@ -112,7 +115,7 @@ export function hostModel(host,env=process.env){
 export const hostFamily=(host,env=process.env)=>familyOf(host,hostModel(host,env));
 
 // 작성자와 계열이 다른 리뷰어를 고른다. agy는 맨 뒤다: 다른 에이전트가 agy를 구동하는 것은 구글 개인 요금제 약관에 걸린다.
-export const REVIEWER_ORDER=['codex','claude','grok','agy'];
+export const REVIEWER_ORDER=['codex','claude','grok','gemini-api','agy'];
 export function pickReviewer(authorFamily,available=REVIEWER_ORDER){
  return REVIEWER_ORDER.find(r=>available.includes(r)&&familyOf(r)!==authorFamily)??null;
 }

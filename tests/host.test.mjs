@@ -218,3 +218,15 @@ test('Codex UUIDv7 현재 대화만 식별하고 최신 총괄과 다른 선언�
  fs.appendFileSync(file,'{"type":');
  assert.equal(hostModel('codex',env),undefined);
 });
+
+test('Google host detection, precedence and review independence',()=>{
+ assert.deepEqual(resolveHost({env:{GEMINI_CLI:'1'}}),{host:'gemini',source:'detected'});
+ const env={ANTIGRAVITY_AGENT:'1',AGY_SESSION_ID:'test'};
+ assert.deepEqual(resolveHost({env}),{host:'agy',source:'detected'});
+ assert.throws(()=>resolveHost({env:{CLAUDECODE:'1',GEMINI_CLI:'1'}}),/HOST_SIGNAL_CONFLICT/);
+ assert.equal(resolveHost({env:{...env,GEMINI_CLI:'1',HFGS_HOST:'gemini'}}).host,'gemini');
+ assert.equal(resolveHost({flag:'agy',env:{...env,HFGS_HOST:'gemini'}}).host,'agy');
+ assert.equal(familyOf(null,'argon-high'),'google');
+ assert.equal(pickReviewer('anthropic',['claude','gemini-api','agy']),'gemini-api');
+ assert.equal(pickReviewer('google',['gemini-api','agy']),null);
+});

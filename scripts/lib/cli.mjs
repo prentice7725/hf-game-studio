@@ -178,7 +178,7 @@ export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_T
   }
   const began=now();
   const r=spawn(cli.executable,[...cli.prefix_args,...request.args],{cwd:repo,input:request.stdin,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,
-   stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:cliEnv(adapter.auth)});
+   stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:{...cliEnv(adapter.auth),...cli.childEnv}});
   const duration_ms=Math.max(0,now()-began);
   for(const [file,hash] of requestFiles){
    let actual;

@@ -24,7 +24,10 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 - 팀 배정은 `team.gemini_backend`가 공통 환경변수 `HFGS_GEMINI_BACKEND`보다 우선한다. 값은 `agy` 또는 `api`이고 기본은 `agy`다. 작업에서 만든 작가 brief에도 선택한 경로와 모델을 전달한다.
 - 개별 작가는 `--writer agy` 또는 `--writer gemini-api`로 명시할 수 있다. 생략하거나 `--writer gemini`로 호출하면 brief와 공통 설정을 따른다. Google 계열 리드가 별도 작가를 호출할 때는 writer를 명시한다.
 - **agy CLI**는 허용된 인증 환경에서 로컬 agy의 plan 모드와 sandbox를 사용한다. 기본 모델은 Gemini Argon(high)이다. CLI용 ID는 team.models.gemini 또는 --model로 변경한다.
-- **Gemini API**는 `GEMINI_API_KEY`와 `HFGS_GEMINI_MODEL`을 환경에 설정한다. team.models.gemini나 --model에 API 모델 ID를 지정해도 된다. 키를 대화, 작업 JSON, 보고서에 기록하지 않는다. 요청은 [generateContent](https://ai.google.dev/api/generate-content)로 보내며 --effort는 지원하지 않는다.
+- **Gemini API**는 `GEMINI_API_KEY`와 `HFGS_GEMINI_MODEL`을 환경에 설정한다. team.models.gemini나 --model에 API 모델 ID를 지정해도 된다. 키를 대화, 작업 JSON, 보고서에 기록하지 않는다. 요청은 [generateContent](https://ai.google.dev/api/generate-content)로 보낸다.
+- `--effort low|medium|high`는 Gemini 2.5 Pro·Flash에 각각 1024/8192/24576 토큰 예산을 지정한다. Gemini 3 Flash Preview와 3.1 Pro Preview는 LOW/MEDIUM/HIGH, 3 Pro Preview는 LOW/HIGH만 매핑한다. 이는 Studio의 설정값이며 모델 가용성은 별도로 확인한다. 매핑이 없으면 `THINKING_UNSUPPORTED` 경고와 함께 해당 설정을 생략한다.
+- `HFGS_GEMINI_THINKING_PROFILES`에 JSON 파일 경로를 지정하면 모델 ID별로 기본 설정을 교체하거나 추가한다. 예를 들어 `{"gemini-example":{"efforts":{"high":{"thinkingLevel":"HIGH"},"xhigh":{"thinkingLevel":"HIGH"}}}}`처럼 적는다. 각 단계에는 thinkingLevel 또는 음이 아닌 정수 thinkingBudget 하나만 지정한다. 잘못된 파일은 `INVALID_THINKING_PROFILE`로 중단한다.
+- 검증된 vNext 작업은 `consult.mjs review --task <task_id> --reviewer auto`로 다른 계열의 설치된 Codex, Claude, Grok, 설정된 Gemini API 순으로 선택할 수 있다. 모델 계열 확인이 필요한 경우 기본 모델이 불명확한 후보는 건너뛴다. 자동 선택 시 --model을 생략한다. Gemini API는 키와 모델 ID가 모두 필요하며 검토 번들만 받는다. 직접 선택하려면 `--reviewer gemini-api`를 쓴다. agy는 허용된 조직 환경에서 명시적으로 선택한다.
 - API 작가는 context_docs의 본문과 context_sections에 지정한 섹션을 전달받는다. 40KB를 넘는 문서는 섹션을 지정한다. 팀의 API 전문가는 team.context를 읽는다. 직접 파일을 열어야 하는 독립 리뷰는 CLI에 맡긴다.
 - 경로 사이에 자동 재시도는 없다. 인증 또는 모델 설정이 잘못되면 선택한 경로를 확인한다.
 

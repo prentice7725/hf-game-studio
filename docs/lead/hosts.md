@@ -4,7 +4,7 @@
 
 **읽을 때:** Claude Code가 아닌 호스트에서 리드를 할 때, 리뷰가 작성자 계열을 정하지 못해 멈췄을 때, 리뷰어·작가 기본값이 왜 그런지 볼 때.
 
-리드는 이 스킬을 읽고 스크립트를 부르는 호스트 모델이다. 스크립트는 호스트를 `--host` → `HFGS_HOST` → 감지 순서로 정한다. Claude Code는 `CLAUDECODE=1`, Codex는 `CODEX_THREAD_ID`로 감지한다. 나머지는 `HFGS_HOST`를 지정한다. 근거 없이 Claude로 본 경우 경고가 나온다.
+리드는 이 스킬을 읽고 스크립트를 부르는 호스트 모델이다. 스크립트는 호스트를 `--host` → `HFGS_HOST` → 감지 순서로 정한다. Claude Code는 `CLAUDECODE=1`, Codex는 `CODEX_THREAD_ID`로 감지한다. Gemini CLI는 `GEMINI_CLI=1`, Antigravity는 `ANTIGRAVITY_AGENT`, `AGY_SESSION_ID`, `ANTIGRAVITY_SESSION_ID` 중 하나로 감지한다. 호스트마다 신호 제공 여부가 다르다. 신호가 없거나 여러 호스트가 동시에 감지되면 `--host gemini` 또는 `HFGS_HOST=agy`처럼 실제 호스트를 지정한다. 근거 없이 Claude로 본 경우 경고가 나온다.
 
 | 리드 호스트 | `HFGS_HOST` | 계열 | 리드 스킬 폴더 | 기본 리뷰어 | 글 작업 |
 |---|---|---|---|---|---|
