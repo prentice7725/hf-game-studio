@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,noteFile,PENDING} from '../scripts/assets.mjs';
+import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,comparisonSheet,noteFile,PENDING} from '../scripts/assets.mjs';
 import {createHash} from 'node:crypto';
 import {STUDIO_ROOT} from '../scripts/task.mjs';
 
@@ -678,4 +678,164 @@ test('task_id가 같아도 대상이 바뀌면 생성·상태·반입을 전부 
  assert.deepEqual(fs.readFileSync(h.file),before);
  assert.equal(fs.existsSync(path.join(h.dir,next)),false);
  h.check();
+});
+
+function adoptionAnswer(h,review,usage=review==='ADOPTED'?'ADOPTED':'CANDIDATE'){
+ const v=h.answer.result_v1;
+ Object.assign(v,{review,game_ready:review==='ADOPTED',next_actions:[{CANDIDATE:'DECIDE',ADOPTED:'USE',REJECTED:'FIX_INPUT'}[review]]});
+ v.artifacts[0].usage=usage;
+}
+
+test('adoption: candidate preview, repeated inspection, explicit approval and exact adopted file',async t=>{
+ for(const audio of [false,true]){
+  const h=harness(t,{audio});
+  adoptionAnswer(h,'CANDIDATE');
+  await h.run();
+  const candidate=h.read().candidates[0];
+  assert.equal(candidate.status,'REVIEW_REQUIRED');
+  assert.equal(candidate.previewable,true);
+  assert.equal(candidate.eligible,false);
+  assert.equal(digest(fs.readFileSync(candidate.candidate)),h.sha256);
+  if(!audio){
+   const sheet=await comparisonSheet(h.task,{repo:h.dir,env:h.env});
+   assert.match(fs.readFileSync(sheet,'utf8'),new RegExp(h.sha256));
+  }
+  await assert.rejects(h.choose({approved:false}),/--approved/);
+  await assert.rejects(h.choose({sha256:'bad'}),/--sha256/);
+  await assert.rejects(h.choose(),/채택 대기/);
+  h.check();
+  assert.equal(h.read().candidates[0].previewable,true);
+  const before=h.calls.length;
+  await status(h.task,h.options);
+  assert.deepEqual(h.calls.slice(before),['asset_inspect_run']);
+  adoptionAnswer(h,'ADOPTED');
+  await status(h.task,h.options);
+  assert.equal(h.read().candidates[0].eligible,true);
+  assert.equal(h.read().candidates[0].sha256,candidate.sha256);
+  assert.equal(h.read().candidates[0].candidate,candidate.candidate);
+  h.check();
+  if(!audio)await assert.rejects(h.choose({from:'anything.png'}),/정확한 해시/);
+  await h.choose();
+  const note=h.read();
+  assert.equal(note.picked.pipeline_review,'ADOPTED');
+  assert.equal(note.picked.pipeline_artifact_usage,'ADOPTED');
+  assert.equal(note.candidates[0].result_v1.review,'ADOPTED');
+  assert.equal(note.picked.sha256,h.sha256);
+  assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+  assert.equal(h.calls.filter(n=>n==='asset_generate').length,1);
+ }
+});
+
+test('adoption: a run-level adoption cannot authorize a different delivery artifact',async t=>{
+ const h=harness(t);
+ adoptionAnswer(h,'ADOPTED','CANDIDATE');
+ const other=path.join(h.env.HFGS_HOME,'other.png'),bytes=png(128,128,2);
+ fs.writeFileSync(other,bytes);
+ h.answer.result_v1.artifacts.push({id:'other',role:'OPAQUE_MASTER',usage:'ADOPTED',path:other,bytes:bytes.length,sha256:digest(bytes),bundle_id:null});
+ await h.run();
+ assert.equal(h.read().candidates[0].previewable,true);
+ assert.equal(h.read().candidates[0].eligible,false);
+ await assert.rejects(h.choose(),/채택 대기/);
+ h.check();
+ adoptionAnswer(h,'ADOPTED');
+ await h.choose();
+ assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+ assert.equal(h.read().picked.artifact_id,'one');
+});
+
+test('adoption: recovered blocked note uses the saved run without regenerating; rejected and downgraded decisions cannot be imported',async t=>{
+ const h=harness(t);
+ adoptionAnswer(h,'CANDIDATE');
+ await h.run();
+ let note=h.read(),c=note.candidates[0];
+ fs.unlinkSync(c.candidate);
+ Object.assign(c,{status:'BLOCKED',candidate:null,eligible:false,previewable:false,error:'CONFLICT: 기술·시각·청취 검토 상태 오류'});
+ for(const field of ['output','artifact_id','role','sha256','adoption_contract'])delete c[field];
+ fs.writeFileSync(h.file,JSON.stringify(note));
+ const before=h.calls.length;
+ await status(h.task,h.options);
+ assert.deepEqual(h.calls.slice(before),['asset_inspect_run']);
+ assert.equal(h.read().candidates[0].previewable,true);
+ adoptionAnswer(h,'ADOPTED');
+ await status(h.task,h.options);
+ adoptionAnswer(h,'REJECTED');
+ await assert.rejects(h.choose(),/거절/);
+ h.check();
+ assert.equal(h.read().candidates[0].previewable,false);
+ adoptionAnswer(h,'ADOPTED');
+ await status(h.task,h.options);
+ Object.assign(h.answer.result_v1,{review:'HUMAN_REQUIRED',game_ready:false,next_actions:['REQUEST_HUMAN_REVIEW']});
+ h.answer.result_v1.artifacts[0].usage='CANDIDATE';
+ await status(h.task,h.options);
+ assert.equal(h.read().candidates[0].status,'BLOCKED');
+ await assert.rejects(h.choose());
+ h.check();
+ adoptionAnswer(h,'ADOPTED');
+ await status(h.task,h.options);
+ await h.choose();
+ assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+});
+
+test('adoption: QA failures can be previewed but cannot bypass QA, hash or role checks',async t=>{
+ for(const change of ['qa','id','path','hash','usage','game_ready']){
+  const h=harness(t);
+  adoptionAnswer(h,'CANDIDATE');
+  if(change==='qa')h.answer.result_v1.technical_qa='FAIL';
+  await h.run();
+  assert.equal(h.read().candidates[0].previewable,true);
+  adoptionAnswer(h,'ADOPTED');
+  if(change==='id')h.answer.result_v1.artifacts[0].id='another';
+  if(change==='path'){
+   const file=path.join(h.env.HFGS_HOME,'same-bytes.png');fs.copyFileSync(h.output,file);
+   h.answer.result_v1.artifacts[0].path=file;
+  }
+  if(change==='hash')h.answer.result_v1.artifacts[0].sha256='0'.repeat(64);
+  if(change==='usage')h.answer.result_v1.artifacts[0].usage='CANDIDATE';
+  if(change==='game_ready')h.answer.result_v1.game_ready=false;
+  await assert.rejects(h.choose());
+  h.check();
+ }
+});
+
+test('adoption: Pixel64 still requires the validated master and transparent approval record',async t=>{
+ for(const hasProof of [false,true]){
+  const h=harness(t,{pixel:true});
+  adoptionAnswer(h,'CANDIDATE');
+  await h.run();
+  assert.equal(h.read().candidates[0].previewable,true);
+  adoptionAnswer(h,'ADOPTED');
+  if(hasProof){
+   const record=path.join(h.env.HFGS_HOME,'approval_record.json'),master=path.join(h.env.HFGS_HOME,'opaque.png');
+   fs.writeFileSync(master,png(64,64,2));
+   const approval={approved_export:master,approved_export_sha256:digest(fs.readFileSync(master)),reviewed_by:'tester',
+    approved_at:'2026-12-12T00:00:00Z',status:'APPROVED_STATIC_MASTER',delivery:{transparent:h.output,transparent_sha256:h.sha256}};
+   fs.writeFileSync(record,JSON.stringify(approval));
+   h.answer.manifest=path.join(h.env.HFGS_HOME,'run_manifest.json');
+   h.answer.static_approval={...approval,record,valid:true,transparent:h.output};
+   await h.choose();
+   assert.equal(h.read().picked.pixel_approval.master_sha256,approval.approved_export_sha256);
+  }else{
+   await assert.rejects(h.choose(),/Pixel64 마스터 승인 근거/);
+   h.check();
+  }
+ }
+});
+
+test('adoption: a saved legacy preview transitions to the new contract without a new generation',async t=>{
+ const h=harness(t);
+ await h.run();
+ const old=h.read().candidates[0];
+ assert.equal(old.eligible,true);
+ adoptionAnswer(h,'CANDIDATE');
+ await assert.rejects(h.choose(),/채택 대기/);
+ const pending=h.read().candidates[0];
+ assert.equal(pending.adoption_contract,true);
+ assert.equal(pending.eligible,false);
+ assert.equal(pending.previewable,true);
+ assert.equal(pending.sha256,old.sha256);
+ h.check();
+ adoptionAnswer(h,'ADOPTED');
+ await h.choose();
+ assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+ assert.equal(h.calls.filter(n=>n==='asset_generate').length,1);
 });
