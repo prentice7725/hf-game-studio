@@ -47,7 +47,7 @@ export function verify(root){
 export function install(mode,host,{home=os.homedir(),root=source}={}){
  if(!['status','install','update'].includes(mode)||!Object.hasOwn(HOSTS,host))
   throw Error('install.mjs status|install|update codex|claude|agy|gemini');
- const folder=host==='agy'?'.gemini/config/skills':HOSTS[host].skills;
+ const folder=HOSTS[host].userSkills;
  const parent=path.resolve(home,folder),target=path.join(parent,name);
  const next=verify(root);
  const old=exists(target)?verify(target):null;

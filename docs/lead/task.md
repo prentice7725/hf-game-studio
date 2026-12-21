@@ -12,6 +12,22 @@
 
 `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 작업 파일을 검증하고, 읽을 문서·규칙·검사 명령을 보여 주고, 먼저 **정적 검사**를 돌린다: 손대기 전 트리에서 모두 통과해야 하고, exit 1이면 `STATIC_BASELINE_FAILING`, 0·1이 아니면 `STATIC_BROKEN`, 검사가 파일을 바꾸면(`--fix` 등) `STATIC_DIRTY`로 거절한다. 원래 있던 위반은 먼저 고치는 작업을 따로 하거나 검사 대상을 좁힌다. 정적 검사는 작업 종류에 따라 자동으로도 생긴다: `design/structure.json`이 있으면 web-prototype·code·godot-code·godot-scene에 구조 검사(`check-structure.mjs`), `prototype/package.json`에 `typecheck` 스크립트가 있으면 web-prototype에 타입 검사. 끄려면 `"static_commands": []`와 `static_off`에 이유. 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, 작업 파일의 `static_config`)은 검사 기준 파일이다. 그다음 **red-first**를 한다: 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다. 모두 통과하면 `ACCEPTANCE_ALREADY_GREEN`으로 거절한다(그 검사는 맞는 결과와 엉터리 결과를 가르지 못한다). 검사가 exit 0·1이 아니게 끝나면(2: 인자·경로 오류나 Godot·에디터를 못 찾음, 시간 초과, 실행 파일 없음) 실패로 치지 않고 `ACCEPTANCE_BROKEN`으로 거절한다. 검사를 고치거나 필요한 것(GODOT_BIN, 플레이테스트면 godot-ai와 함께 띄운 에디터)을 준비하고 다시 start한다. 이미 있는 데이터를 고치는 작업은 `expect`에 바뀔 값을 적고, Godot에서 새 테스트를 만드는 작업은 그 파일을 `godot_tests`에 적고([godot.md](godot.md)), 처음부터 통과하는 게 맞으면(리팩터) `baseline_green`에 이유를 적는다. 작업 전 트리 상태와 검사 기준 파일의 해시가 `~/.hf-game-studio/tasks/`에 기록된다.
 
+## 실행 계약 v1
+
+기존 작업 JSON에 `execution: {"version":1,"mode":"DIRECT","review":"self","evidence":{"AC2":["visual"]}}`을 추가하면 단독 실행을 선택한다. STANDARD도 지원한다. 작업별 팀 계획과 별도 writer 생성은 생략된다. 프로젝트의 선택 파일 `design/execution.json`에 `{"minimum_review":"independent"}`처럼 최소 검토 수준을 정할 수 있다. 명시적인 모델 허용 목록은 운영 환경의 `HFGS_DIRECTOR_ALLOWLIST`에 실제 모델 ID를 쉼표로 지정한다.
+
+- 수용 기준은 자동 검사 연결 또는 증거 유형이 있어야 한다. start 이후 계약이나 보호 기준 파일이 변경되면 원래 작업 기록을 유지하며 검사 전에 차이를 보고한다.
+- `task.mjs verify TASK.json --repo GAME`으로 자동 검사와 변경 범위를 검증한다.
+- `task.mjs evidence TASK.json --repo GAME --record OBSERVATION.json`으로 현재 검증본에 관찰을 연결한다. visual은 ac, type, by(lead), build, scene, inputs, viewport, file, observation, decision(confirmed/rejected)을 적는다. playtest는 viewport 대신 expected와 actual도 적는다. human은 by(user), decision(confirmed/rejected), observation과 실제 응답을 기록한다. self_review는 by(lead), observation, boundaries, risks를 적는다.
+- `task.mjs finish TASK.json --repo GAME`이 DONE(0), FAILED(1), BLOCKED(2), PENDING(3)을 계산한다. 결과가 바뀌면 다시 verify하고 오래된 관찰을 갱신한다. independent/cross_family 검토는 명시적으로 승인된 별도 경로를 통해 `consult.mjs review --task TASK_ID --reviewer ...`로 진행한다.
+- v1 작업 계약이나 검사 기준을 바꿔야 하면 변경 사유를 남기고 새 task_id를 사용한다. 동일 계약의 --restart는 시작 시점의 커밋과 변경 파일, 검사 기준 상태가 복원된 경우에 허용된다.
+- EXPERIMENT는 `execution.experiment`에 저장소 기준 실험 카드 경로를 지정한다. lint를 통과한 열린 카드, 정본 절, 파일 불변 항목을 보호한다. `type: "experiment_result"` 증거에는 by(lead), result(supported/rejected/inconclusive), observation, measurements(각 id, by, expected, actual, evidence)를 기록한다. 사람 측정은 by=user를 사용한다. 실험 결과와 작업 완료는 별도다.
+- PATCH는 신규 의존성·테이블·프로시저를 finish에서 차단한다. 시작 전 사용자 변경은 제외한다. 구조 분류가 불완전하면 structure_review(by=lead, observation, boundaries, decision)로 근거를 기록하거나 BLOCKED로 남는다.
+- 정본에는 `execution.sources` 배열을 사용한다. 각 항목은 source, version, section, checked_at, status(verified/unavailable), required, 선택적인 로컬 발췌 path와 allow_review(true)를 기록한다. verified는 실제 확인한 로컬 Markdown 절을 요구한다. 필수 정본이 미확인이면 검사는 계속할 수 있으나 완료는 BLOCKED다. 외부 검토에서 발췌를 제공하려면 allow_review=true가 필요하다.
+- STUDIO는 명시적인 team.pool, team.specialists와 `execution.budget: {"calls": 4}`가 필요하다. 팀 보고서를 해결하고 verify·finish까지 수행한다. 추가 호출은 팀·부책임자·재시도·별도 리뷰에 공유된다. 실행 계약 v1은 선택 적용 상태다.
+
+[인벤토리 검증 예제](../../examples/vnext-inventory/README.md)는 10개에서 12개로 상한을 바꾸고 경고를 관찰하는 흐름이다.
+
 ## 작업 도중
 
 구현은 담당(`owner`)에 따라 다르다. `lead`면 [총괄이 팀을 편성](studio.md)하고 전문가 산출물을 통합한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.

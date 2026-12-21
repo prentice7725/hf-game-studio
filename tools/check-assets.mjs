@@ -10,6 +10,7 @@
 import {loadPlaywright} from './playwright.mjs';
 import {renderGeometry,inspectSvg} from './geometry.mjs';
 import {crc32,inflateSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
@@ -55,6 +56,44 @@ function sample(row,depth,index){
  if(depth===8)return row[index];
  const bit=index*depth;
  return (row[bit>>3]>>(8-depth-(bit&7)))&((1<<depth)-1);
+}
+
+// Dream Loop compares the decoded scanlines of normal 8-bit RGB/RGBA screenshots.
+// Keep color metadata in the identity; differently color-managed images must be evaluated separately.
+export function inspectScreenshotPng(buf){
+ const {width,height,colorType}=readPng(buf),channels=channelsByType[colorType];
+ const limit=64*1024*1024;
+ if(buf.length>32*1024*1024||![2,6].includes(colorType)||buf[24]!==8||buf[26]||buf[27]||buf[28]||
+    !width||!height||(width*channels+1)*height>limit)
+  return {status:'SKIPPED',reason:'UNSUPPORTED_PNG_ENCODING'};
+ const bytes=width*channels,expected=(bytes+1)*height,data=[],colors=[];
+ let ended=false;
+ for(let at=8;at+12<=buf.length;){
+  const len=buf.readUInt32BE(at),end=at+8+len;
+  if(end+4>buf.length||crc32(buf.subarray(at+4,end))!==buf.readUInt32BE(end))throw Error('손상된 PNG 청크');
+  const type=buf.toString('latin1',at+4,at+8),body=buf.subarray(at+8,end);
+  if(['acTL','fcTL','fdAT','tRNS'].includes(type))return {status:'SKIPPED',reason:'UNSUPPORTED_PNG_ENCODING'};
+  if(['cHRM','gAMA','iCCP','sRGB','sBIT','cICP','mDCV','cLLI'].includes(type))colors.push([type,body.toString('hex')]);
+  if(type==='IDAT')data.push(body);
+  if(type==='IEND'){ended=true;break;}
+  at=end+4;
+ }
+ if(!ended||!data.length)throw Error('PNG 이미지 데이터 없음');
+ const pixels=inflateSync(Buffer.concat(data),{maxOutputLength:expected});
+ if(pixels.length!==expected)throw Error('잘못된 PNG 픽셀 데이터 길이');
+ const digest=createHash('sha256').update(JSON.stringify({width,height,colorType,colors:colors.sort((a,b)=>a[0].localeCompare(b[0]))}));
+ let transparent=channels===4,black=true,prior=Buffer.alloc(bytes);
+ for(let y=0;y<height;y++){
+  const offset=y*(bytes+1),row=pixels.subarray(offset+1,offset+1+bytes);
+  unfilter(row,prior,channels,pixels[offset]);
+  digest.update(row);
+  for(let x=0;x<bytes;x+=channels){
+   if(channels===4&&row[x+3]!==0)transparent=false;
+   if(row[x]||row[x+1]||row[x+2])black=false;
+  }
+  prior=row;
+ }
+ return {status:'CHECKED',pixel_sha256:digest.digest('hex'),blank:transparent?'transparent':black?'black':null};
 }
 
 // Count alpha=0 on decoded samples, including palette and color-key transparency.

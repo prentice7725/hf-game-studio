@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {resolveExecutable} from './platform.mjs';
 import {cliEnv} from './env.mjs';
@@ -116,22 +117,82 @@ export const SECRET_READ_PATHS=['./.env','./.env.*','**/.env','**/.env.*','./sec
 // prompt는 보내기 전에 비밀값을 가린다. schema는 결과 JSON의 모양이다.
 // 반환: {result, session_id, usage, duration_ms, redacted}. 실패하면 CLI 출력에서 원인을 알아본 문구를 붙여 던진다.
 export const INVOKE_TIMEOUT_MS=20*60*1000;
+const TEMP_OWNER='hf-game-studio-consult-v1';
+const safeOutside=(root,folder)=>{
+ const relative=path.relative(root,folder);
+ return path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep);
+};
+function cleanExpired(folder){
+ const deadline=Date.now()-24*60*60*1000;
+ for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
+  if(!entry.isDirectory()||!/^consult-[A-Za-z0-9]+$/.test(entry.name))continue;
+  const dir=path.join(folder,entry.name);
+  try{
+   if(fs.realpathSync(dir)!==dir||fs.statSync(dir).mtimeMs>=deadline)continue;
+   const marker=path.join(dir,'.owner.json');
+   if(!fs.lstatSync(marker).isFile())continue;
+   const owner=JSON.parse(fs.readFileSync(marker,'utf8'));
+   if(owner.kind!==TEMP_OWNER||!Number.isSafeInteger(owner.pid)||owner.pid<1||!Number.isFinite(owner.at)||owner.at>=deadline)continue;
+   try{process.kill(owner.pid,0);continue;}catch(e){if(e.code!=='ESRCH')continue;}
+   fs.rmSync(dir,{recursive:true,force:true});
+  }catch{/* A missing or unrecognized marker is left in place. */}
+ }
+}
+function createRequestDir(repo){
+ const root=fs.realpathSync(repo),home=process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio');
+ const wanted=path.resolve(home,'tmp');
+ let ancestor=wanted;
+ while(!fs.existsSync(ancestor)&&path.dirname(ancestor)!==ancestor)ancestor=path.dirname(ancestor);
+ let resolvedWanted;
+ try{resolvedWanted=path.resolve(fs.realpathSync(ancestor),path.relative(ancestor,wanted));}catch{}
+ if(resolvedWanted&&safeOutside(root,resolvedWanted)){
+  try{
+   fs.mkdirSync(wanted,{recursive:true,mode:0o700});
+   const folder=fs.realpathSync(wanted);
+   if(safeOutside(root,folder)){
+    cleanExpired(folder);
+    const dir=fs.mkdtempSync(path.join(folder,'consult-'));
+    try{
+     fs.writeFileSync(path.join(dir,'.owner.json'),JSON.stringify({kind:TEMP_OWNER,pid:process.pid,at:Date.now()}),{flag:'wx',mode:0o600});
+     return dir;
+    }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
+   }
+  }catch{/* OS temp provides the fallback if the configured home is unavailable. */}
+ }
+ const temp=fs.realpathSync(os.tmpdir());
+ if(!safeOutside(root,temp))throw Error('CLI_TEMP_IN_REPO: 저장소 밖 임시 자료 폴더 필요');
+ return fs.mkdtempSync(path.join(temp,'hfgs-cli-'));
+}
 export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_TIMEOUT_MS,spawn=spawnSync,probed,now=Date.now}={}){
  const counts={},masked=redactText(prompt,counts);
  const cli=probed??adapter.probe(options);
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-cli-'));
+ const dir=createRequestDir(repo);
  try{
   const request=adapter.command({repo,prompt:masked,schema,options,cli,dir});
-  for(const f of request.files??[])fs.writeFileSync(f.path,f.content);
+  const requestFiles=new Map();
+  for(const f of request.files??[]){
+   const relative=path.relative(dir,path.resolve(f.path));
+   if(!relative||path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep))throw Error('CLI_FILE_OUTSIDE_TEMP');
+   fs.writeFileSync(f.path,f.content,{flag:'wx',mode:0o600});
+   requestFiles.set(f.path,createHash('sha256').update(fs.readFileSync(f.path)).digest('hex'));
+  }
   const began=now();
   const r=spawn(cli.executable,[...cli.prefix_args,...request.args],{cwd:repo,input:request.stdin,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,
    stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:cliEnv(adapter.auth)});
   const duration_ms=Math.max(0,now()-began);
+  for(const [file,hash] of requestFiles){
+   let actual;
+   try{if(fs.lstatSync(file).isFile())actual=createHash('sha256').update(fs.readFileSync(file)).digest('hex');}catch{}
+   if(actual!==hash)throw Error('CLI_BUNDLE_CHANGED: 임시 자료 변경 감지');
+  }
   const why=()=>adapter.diagnose?.(r.stdout,r.stderr);
   if(r.error)throw Error(`${adapter.name} 실행 실패: ${r.error.code==='ETIMEDOUT'?`${Math.round(timeoutMs/1000)}초 시간 초과`:r.error.message}${why()?'. '+why():''}`);
   let parsed;
   try{parsed=adapter.parse(r.stdout??'',request);}
-  catch(e){throw Error(`${adapter.name}: ${e.message}${why()?'. '+why():''} (종료 코드 ${r.status}, stderr 끝: ${String(r.stderr??'').trim().slice(-300)})`);}
-  return {...parsed,duration_ms,redacted:Object.values(counts).reduce((a,b)=>a+b,0),warnings:cli.warnings??[]};
+  catch(e){
+   if(e.code)throw Object.assign(Error(adapter.name+': '+e.message),{code:e.code,usage:e.usage??null,model_version:e.model_version??null,finish_reason:e.finish_reason??null,retryable:e.retryable===true,duration_ms});
+   throw Error(`${adapter.name}: ${redactText(e.message)}${why()?'. '+why():''} (종료 코드 ${r.status}, stderr 끝: ${redactText(String(r.stderr??'')).trim().slice(-300)})`);
+  }
+  return {...parsed,duration_ms,redacted:Object.values(counts).reduce((a,b)=>a+b,0),warnings:[...new Set([...(cli.warnings??[]),...(parsed.warnings??[])])]};
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }

@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {plan,check,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
+import {plan,check,finish,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
 import {reportsDir} from './consult.mjs';
 import {runChecks,passed,broken,quote} from './lib/checks.mjs';
 import {resolveHost,hostWarning} from './lib/host.mjs';
@@ -163,6 +163,14 @@ const startCommand=(file,dir)=>['node',slashPath(path.join(STUDIO_ROOT,'scripts'
 export function open(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
  const root=mainRoot(repo,git);
  const tasks=loadTasks(files,{repo:root,host,warn,strict:true});
+ if(tasks.some(t=>t.input.execution?.parallel_write)){
+  const sharedSettings=/(?:^|\/)(?:project\.godot|project\.settings|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|Gemfile\.lock|tsconfig(?:\.[^/]+)?\.json|vite\.config\.[^/]+|\.env(?:\.[^/]+)?)$|\.(?:tscn|scn|unity|uproject|lock)$/i;
+  for(const t of tasks){
+   if(!t.input.execution?.parallel_write)fail('PARALLEL_WRITE_CONTRACT_REQUIRED: '+t.id);
+   const shared=t.writes.find(f=>sharedSettings.test(f)||(fs.existsSync(path.join(root,f))&&fs.statSync(path.join(root,f)).isDirectory()));
+   if(shared)fail('PARALLEL_WRITE_LEAD_ONLY: '+shared);
+  }
+ }
  const ended=tasks.filter(t=>finished(t.id,{repo:root,env})).map(t=>t.id);
  if(ended.length)fail(`이미 끝난 작업: ${ended.join(', ')} (다시 할 것이면 본 트리에서 task.mjs start --restart)`);
  // 워크트리는 HEAD에서 만들어진다. 커밋 안 된 변경(준비 변경, 앞 웨이브가 들인 것)은 워크트리에 없으므로 먼저 커밋돼 있어야 한다.
@@ -240,10 +248,11 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   if(!fs.existsSync(dir))fail(`LAND_NO_WORKTREE: ${id}의 워크트리가 없음: ${dir}`);
   if(state.held)problems.push(`${id}: 보류한 작업(${state.held.reason})`);
   else if(!state.verify?.ok)problems.push(`${id}: verify를 통과하지 않음`);
+ else if(state.contract&&!finish(input,{repo:dir,env,host,git}).done)problems.push(`${id}: LAND_INCOMPLETE: finish 미완료`);
   else{
    const now=changedIn(dir,state,git);
    if(!state.verify.changed_hashes||!sameFiles(now,state.verify.changed_hashes))problems.push(`${id}: LAND_STALE: verify 뒤에 워크트리가 바뀜. 다시 verify와 review를 할 것`);
-   else if(unreviewed===undefined){const gap=reviewGap(state,{env});if(gap)problems.push(`${id}: LAND_REVIEW: ${gap}`);}
+   else if(!state.contract&&unreviewed===undefined){const gap=reviewGap(state,{env});if(gap)problems.push(`${id}: LAND_REVIEW: ${gap}`);}
    for(const f of Object.keys(now)){
     if(owner.has(f))problems.push(`LAND_OVERLAP: ${f}를 ${owner.get(f)}와 ${id}가 모두 바꿈`);
     owner.set(f,id);

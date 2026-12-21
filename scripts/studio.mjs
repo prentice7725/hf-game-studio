@@ -5,11 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Worker} from 'node:worker_threads';
-import {randomUUID} from 'node:crypto';
-import {readState,stateFile,writeState} from './task.mjs';
+import {randomUUID,randomInt} from 'node:crypto';
+import {crc32,deflateSync} from 'node:zlib';
+import {readState,stateFile,writeState,homeDir} from './task.mjs';
+import {reserveStudioCall} from './lib/execution.mjs';
 import {snapshot} from './consult.mjs';
 import {ADAPTERS,geminiAdapter} from './lib/adapters/index.mjs';
-import {assertDirector,resolveHost,hostModel} from './lib/host.mjs';
+import {assertDirector,assertLocalDirector,resolveHost,hostModel} from './lib/host.mjs';
 import {readOnlyOrders} from './lib/cli.mjs';
 import {redactText,redactValue} from './lib/redaction.mjs';
 
@@ -31,7 +33,7 @@ function validate(result,contract=schema){
 function invokeWorker(provider,request){
  return new Promise((resolve,reject)=>{
   const worker=new Worker(new URL('./lib/studio-worker.mjs',import.meta.url),{workerData:{studio:true,provider,request}});
-  worker.once('message',msg=>msg.value?resolve(msg.value):reject(Error(msg.error)));
+  worker.once('message',msg=>msg.value?resolve(msg.value):reject(Object.assign(Error(msg.error),msg.details)));
   worker.once('error',reject);
   worker.once('exit',code=>reject(Error('전문가 워커가 응답 없이 종료됨: '+code)));
  });
@@ -39,8 +41,10 @@ function invokeWorker(provider,request){
 const clean=e=>redactText(String(e.message??e)).slice(0,400);
 
 function authorize(state,env,host){
- const director=assertDirector(hostModel(host,env),host);
- if(state.host!==host||assertDirector(state.host_model,state.host).base!==director.base)
+ const local=state.plan.execution?.mode==='STUDIO';
+ const director=local?assertLocalDirector(hostModel(host,env),host,env):assertDirector(hostModel(host,env),host);
+ const previous=local?assertLocalDirector(state.host_model,state.host,env):assertDirector(state.host_model,state.host);
+ if(state.host!==host||(state.host_model!=='unknown'&&previous.base!==director.base))
   throw Error('DIRECTOR_CHANGED: 시작한 총괄 모델과 호스트를 확인할 것');
  if(!state.plan.team||state.held||state.verify?.ok)throw Error('활성화된 팀 작업이 아님');
 }
@@ -49,7 +53,8 @@ function route(provider,team,env){
  const id=provider==='gemini'?geminiAdapter(team.gemini_backend,env):provider;
  const configured=id==='gemini-api'?env.HFGS_GEMINI_MODEL:id==='agy'?env.HFGS_AGY_MODEL:undefined;
  const model=team.models[provider]??configured??ADAPTERS[id].DEFAULT_MODEL;
- return {provider,id,model:model??null,options:model?{model}:{}};
+ const effort=team.efforts?.[provider];
+ return {provider,id,model:model??null,options:{...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{})}};
 }
 function preflight({provider,id,model,options},probe){
  if(provider==='gemini'&&!/^gemini-/i.test(model??''))throw Error('Gemini 모델 ID 필요');
@@ -68,30 +73,83 @@ export function doctor(team={models:{}},env=process.env,probe=check){
  });
 }
 
-export async function smoke(adapter,env=process.env,{probe=check,invoke=invokeWorker}={}){
+function smokePng(rgb){
+ const chunk=(tag,body)=>{
+  const value=Buffer.alloc(body.length+12);
+  value.writeUInt32BE(body.length);value.write(tag,4);body.copy(value,8);
+  value.writeUInt32BE(crc32(value.subarray(4,-4)),value.length-4);
+  return value;
+ };
+ const row=Buffer.alloc(1+64*3);
+ for(let i=1;i<row.length;i+=3)Buffer.from(rgb).copy(row,i);
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from('00000040000000400802000000','hex')),
+  chunk('IDAT',deflateSync(Buffer.concat(Array(64).fill(row)))),chunk('IEND',Buffer.alloc(0))]);
+}
+function smokeWav(){
+ const sampleRate=16000,length=sampleRate*2,bytes=Buffer.alloc(44+length*2);
+ bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);
+ bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(sampleRate,24);bytes.writeUInt32LE(sampleRate*2,28);
+ bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(length*2,40);
+ for(let i=0;i<length;i++){
+  const t=i/sampleRate;
+  if(t>0.2&&t<0.6||t>1.1&&t<1.5)bytes.writeInt16LE(Math.round(12000*Math.sin(2*Math.PI*440*t)),44+i*2);
+ }
+ return bytes;
+}
+
+export async function smoke(adapter,env=process.env,{probe=check,invoke=invokeWorker,mode='text'}={}){
  const {host}=resolveHost({env});
  assertDirector(hostModel(host,env),host);
  if(!Object.hasOwn(ADAPTERS,adapter))throw Error('smoke codex|claude|grok|agy|gemini-api');
+ if(!['text','bundle','media'].includes(mode)||mode==='bundle'&&adapter!=='agy'||mode==='media'&&!['agy','gemini-api'].includes(adapter))throw Error('SMOKE_MODE_UNSUPPORTED');
  const google=['agy','gemini-api'].includes(adapter);
  const target=route(google?'gemini':adapter,{models:{},gemini_backend:adapter==='agy'?'agy':'api'},env);
  const probed=preflight(target,probe);
  const repo=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-smoke-'));
  try{
   execFileSync('git',['init','-q',repo],{windowsHide:true});
-  const expected=adapter==='codex'?randomUUID():'OK';
+  let expected=adapter==='codex'||mode==='bundle'?randomUUID():'OK';
   if(adapter==='codex')fs.writeFileSync(path.join(repo,'probe.txt'),expected);
-  const prompt=adapter==='codex'
+  let prompt=adapter==='codex'
    ?'Read only probe.txt via one read-only shell command (PowerShell Get-Content -LiteralPath probe.txt or cat probe.txt). Return the trimmed file content as deliverable, with empty criteria and risks arrays.'
    :'Do not use tools or inspect files. Return only this JSON: {"deliverable":"OK","criteria":[],"risks":[]}';
-  const response=await invoke(adapter,{repo,prompt,schema,options:target.options,probed,timeoutMs:90000});
+  const options={...target.options};
+  if(mode==='bundle'){
+   if(!probed.version)throw Error('AGY_VERSION_UNVERIFIED');
+   Object.assign(options,{payloadMode:'temp-dir',verifiedVersion:probed.version});
+   prompt='Return only the marker in this file as deliverable: '+expected+'; criteria and risks are empty arrays.';
+  }
+  if(mode==='media'){
+   const colors=[['red',[255,0,0]],['green',[0,255,0]],['blue',[0,0,255]]];
+   const first=randomInt(colors.length),second=(first+1+randomInt(colors.length-1))%colors.length;
+   const make=(index,i)=>{
+    const [color,rgb]=colors[index],file=path.join(repo,'image-'+i+'.png'),bytes=smokePng(rgb);
+    fs.writeFileSync(file,bytes);
+    return {id:String(i),path:file,label:i===0?'first image':'second image',mimeType:'image/png',sha256:digest(bytes)};
+   };
+   const files=[make(first,0),make(second,1)];
+   expected=colors[first][0]+','+colors[second][0];
+   prompt='Inspect the first and second actual images in that order. Return their colors as two lower-case English color names separated by a comma.';
+   if(adapter==='gemini-api'){
+    const file=path.join(repo,'tones.wav'),bytes=smokeWav();
+    fs.writeFileSync(file,bytes);files.push({id:'audio',path:file,label:'audio',mimeType:'audio/wav',sha256:digest(bytes)});
+    expected+=',2';prompt+=' Listen to the audio, count the separate beeps and append a comma followed by the count.';
+    Object.assign(options,{media:files.map(({id,label})=>({id,label})),approvedInputs:{root:repo,files}});
+   }else{
+    if(!probed.version)throw Error('AGY_VERSION_UNVERIFIED');
+    Object.assign(options,{payloadMode:'temp-dir',verifiedVersion:probed.version,verifiedVisionVersion:probed.version,approvedImages:{root:repo,files}});
+   }
+   prompt+=' Return the answer as deliverable, with empty criteria and risks arrays. Do not guess.';
+  }
+  const response=await invoke(adapter,{repo,prompt,schema,options,probed,timeoutMs:90000});
   if(validate(response.result).deliverable!==expected)throw Error(adapter==='codex'?'CODEX_SHELL_UNVERIFIED: probe.txt 값을 읽지 못함':'SMOKE_BAD_RESPONSE');
-  return redactValue({adapter,model:response.model_version??target.model,status:'confirmed',
+  return redactValue({adapter,model:response.model_version??target.model,status:'confirmed',...(mode==='text'?{}:{mode,version:probed.version??null}),
    usage:normalizeUsage(response.usage,response.cost_usd),duration_ms:response.duration_ms,warnings:response.warnings});
  }finally{fs.rmSync(repo,{recursive:true,force:true});}
 }
 
 export async function dispatch(state,{env=process.env,host=resolveHost({env}).host,probe=check,
- invoke=invokeWorker,revision=snapshot,previous=null,retry=[]}={}){
+ invoke=invokeWorker,revision=snapshot,previous=null,retry=[],reserve}={}){
  const {repo,plan:p}=state;
  authorize(state,env,host);
  const before=revision(repo),checks=new Map(),unavailable=[];
@@ -132,10 +190,17 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   }
  }
  const attempts=[...(previous?.attempts??[])];
+ const budget=p.execution?.budget?.calls;
+ let remaining=budget===undefined?Infinity:Math.max(0,budget-attempts.length);
  const perform=async(job,reports,selected)=>{
   const info={id:job.id,role:job.role,assignment:job.assignment};
   if(!selected)return {...info,status:'director_required',reason:'사용 가능한 공급자 없음'};
   const {provider,id,model,options,probed}=selected;
+  if(remaining<=0)return {...info,status:'director_required',reason:'STUDIO_BUDGET_EXHAUSTED'};
+  if(budget!==undefined){
+   try{reserve?.();}catch(e){if(e.code!=='STUDIO_BUDGET_EXHAUSTED')throw e;return {...info,status:'director_required',reason:e.code};}
+   remaining--;
+  }
   const reader=ADAPTERS[id].reader;
   const contract=moonshotSchema(job.role,reviewSchema(job.role,schema));
   const prompt=JSON.stringify(redactValue({task_id:p.task_id,kind:p.kind,objective:p.objective,scope:p.scope,
@@ -146,7 +211,7 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
     'Return only JSON. Include a usable artifact (exact edits, design, copy or test cases) in deliverable, AC mapping in criteria, and uncertainties in risks. Never claim tests ran.',
     ...(isReview(job.role)?['Include every check ID exactly once. Give expected and observed behavior, evidence location and next verification step. Without evidence use unknown, explain the gap and leave evidence empty.']:[]),
     ...readOnlyOrders(reader)]}));
-  const attempt={id:job.id,provider,adapter:id,model,status:'failed',...normalizeUsage()};
+  const attempt={id:job.id,provider,adapter:id,model,...(options.reasoning_effort?{reasoning_effort:options.reasoning_effort}:{}),status:'failed',...normalizeUsage()};
   attempts.push(attempt);
   const began=Date.now();
   try{
@@ -158,6 +223,8 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
    attempt.status='submitted';
    return {...info,provider,adapter:id,model,cost_usd:attempt.cost_usd,status:'submitted',result,usage:response.usage,duration_ms:response.duration_ms,warnings:response.warnings};
   }catch(e){
+   if(e.usage!==undefined||e.cost_usd!==undefined)Object.assign(attempt,normalizeUsage(e.usage,e.cost_usd));
+   Object.assign(attempt,{code:e.code??null,finish_reason:e.finish_reason??null,model_version:e.model_version??attempt.model_version??null});
    attempt.reason=clean(e);
    return {...info,provider,adapter:id,model,status:'director_required',reason:attempt.reason};
   }finally{attempt.duration_ms??=Date.now()-began;}
@@ -191,7 +258,8 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
  }
  const changed=specialists.some(j=>assignments.has(j.id)&&j.status==='submitted');
  const deputies=specialists.some(s=>s.status==='submitted')
-  ?await phase(p.team.deputies,specialists.map(({id,role,status,result})=>({id,role,status,result})),changed):[];
+  ?await phase(p.team.deputies,specialists.map(({id,role,status,result})=>({id,role,status,result})),changed)
+  :p.execution?.mode==='STUDIO'?p.team.deputies.map(j=>({id:j.id,role:j.role,assignment:j.assignment,status:'director_required',reason:'전문가 결과 없음'})):[];
  const pending=[...specialists,...deputies].filter(j=>j.status!=='submitted').map(j=>j.id);
  const reviews=specialists.filter(j=>j.review).map(j=>({id:j.id,...j.review}));
  return {task_id:p.task_id,started_at:state.started_at,director:{host,model:state.host_model},reviews,
@@ -199,7 +267,11 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
 }
 
 export async function main([cmd,taskId,...extra],env=process.env){
- if(cmd==='smoke'&&!extra.length)return smoke(taskId,env);
+ if(cmd==='smoke'&&extra.length<=1){
+  const flag=extra[0];
+  if(flag!==undefined&&!['--bundle','--media'].includes(flag))throw Error('smoke ADAPTER [--bundle|--media]');
+  return smoke(taskId,env,{mode:flag?.slice(2)??'text'});
+ }
  if(cmd==='doctor'&&!taskId)return redactValue(doctor(undefined,env));
  if(!['doctor','plan','run','retry','resolve','status'].includes(cmd)||
   (extra.length&&!['retry','resolve'].includes(cmd))||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(taskId??''))
@@ -232,7 +304,7 @@ export async function main([cmd,taskId,...extra],env=process.env){
   writeState(state,env);
   let link=prior??{status:'failed'};
   try{
-   const report=await dispatch(state,{env,previous,retry:extra});
+   const report=await dispatch(state,{env,previous,retry:extra,reserve:()=>reserveStudioCall(state,homeDir(env))});
    const data=JSON.stringify(redactValue(report),null,2);
    fs.writeFileSync(file,data,{flag:'wx',mode:0o600});
    link={status:report.status,pending:report.pending,file,digest:digest(data),usage:report.usage,reviews:report.reviews};

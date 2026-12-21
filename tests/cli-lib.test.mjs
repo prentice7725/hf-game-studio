@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {hasOption,extractResult,readOnlyOrders,invoke} from '../scripts/lib/cli.mjs';
 import {cliEnv} from '../scripts/lib/env.mjs';
 import {redactText,redactValue} from '../scripts/lib/redaction.mjs';
@@ -89,4 +90,31 @@ test('독립 Codex CLI에는 상위 스레드와 Windows 프로세스 등록을 
  const out=cliEnv(['CODEX_'],{CODEX_HOME:'home',CODEX_THREAD_ID:'id',CODEX_TOOL_CALL_ID:'call',
   CODEX_WINDOWS_REGISTERED_CORE:'parent',CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY:'package'});
  assert.deepEqual(out,{CODEX_HOME:'home',PYTHONDONTWRITEBYTECODE:'1'});
+});
+
+test('consult temporary files stay outside the game and expired owned folders alone are cleaned',t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-temp-test-')),repo=path.join(base,'game'),home=path.join(base,'home');
+ fs.mkdirSync(repo);fs.mkdirSync(home);
+ const prior=process.env.HFGS_HOME;process.env.HFGS_HOME=home;
+ t.after(()=>{if(prior===undefined)delete process.env.HFGS_HOME;else process.env.HFGS_HOME=prior;fs.rmSync(base,{recursive:true,force:true});});
+ const root=path.join(home,'tmp');fs.mkdirSync(root);
+ const dead=spawnSync(process.execPath,['-e',''],{windowsHide:true}).pid;
+ const now=Date.now(),old=new Date(now-48*60*60*1000);
+ for(const [name,kind,pid] of [['consult-expired','hf-game-studio-consult-v1',dead],['consult-unknown','foreign',dead],['consult-active','hf-game-studio-consult-v1',process.pid]]){
+  const dir=path.join(root,name);fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'.owner.json'),JSON.stringify({kind,pid,at:+old}));fs.utimesSync(dir,old,old);
+ }
+ let folder;
+ const adapter={name:'fixture',auth:[],command:({dir})=>{folder=dir;return {args:[],files:[{path:path.join(dir,'payload'),content:'sentinel'}]};},parse:()=>({result:{ok:true}})};
+ const spawn=()=>({status:0,stdout:'{}',stderr:''}),probed={executable:'fixture',prefix_args:[]};
+ invoke(adapter,{repo,prompt:'test',schema:{},probed,spawn});
+ assert.equal(path.dirname(folder),fs.realpathSync(root));
+ assert.equal(fs.existsSync(folder),false);
+ assert.equal(fs.existsSync(path.join(root,'consult-expired')),false);
+ assert.equal(fs.existsSync(path.join(root,'consult-unknown')),true);
+ assert.equal(fs.existsSync(path.join(root,'consult-active')),true);
+ process.env.HFGS_HOME=path.join(repo,'nested-home');
+ invoke(adapter,{repo,prompt:'test',schema:{},probed,spawn});
+ assert.equal(fs.existsSync(path.join(repo,'nested-home')),false);
+ assert.equal(fs.existsSync(folder),false);
 });

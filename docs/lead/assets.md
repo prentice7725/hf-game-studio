@@ -27,13 +27,20 @@ node "$HFGS/scripts/assets.mjs" sheet TASK.json --repo "$REPO"
 
 `result_v1`의 기술 QA와 납품 역할을 확인한다. 투명 이미지는 `TRANSPARENT_DELIVERY`, 효과음은 `AUDIO_WAV`만 허용한다. 실패 원본은 진단용이고 역할이나 QA가 불명확한 구형 결과는 검토용이다. Pixel64는 마스터와 요청한 투명 납품본 각각의 승인 근거가 필요하다.
 
-사용자가 그림을 보거나 소리를 듣고 해당 번호와 SHA-256의 후보를 승인한 뒤에만 아래 명령을 실행한다. 리드가 임의로 승인하거나 파일을 직접 복사하지 않는다.
+새 채택 계약(`result_v1.review`가 CANDIDATE, ADOPTED, REJECTED 중 하나인 응답)은 다음 순서로 처리한다.
+
+- CANDIDATE는 출처·역할·크기·SHA-256을 확인해 저장소 밖에 미리보기와 비교 시트를 만든다. 기술 QA 실패도 검토할 수 있으나 반입은 허용하지 않는다. REJECTED는 반입 및 비교 시트 대상에서 제외한다.
+- 사용자가 정확한 후보와 SHA-256을 승인하면 Asset Pipeline의 채택 장부(설정된 ledger)에 그 파일을 인간의 결정으로 기록한다. 노트의 원본 경로(output)를 SOURCE_FILE로 사용하고 실제 MCP 장부 경로를 지정해 `assetpipe adopt SOURCE_FILE --ledger MCP_LEDGER_FILE --reason "사용자 승인 근거"`로 기록할 수 있다. Studio는 장부를 자동 변경하지 않는다.
+- `status`는 기존 후보들의 동일 run_id를 재조회한다. 이전 계약과 호환되지 않아 BLOCKED였던 완료 응답도 다시 확인하며 생성 요청을 재전송하지 않는다.
+- 반입 시 ADOPTED 전체 상태와 선택된 아티팩트의 usage=ADOPTED, 기술 QA 통과, 기존 역할 및 무결성, 사용자 승인과 SHA-256을 모두 확인한다. 이 계약에서 변환 파일은 별도로 채택해야 한다.
+
+구형 응답의 사용자 시각·청취 승인 절차도 유지한다. 사용자가 그림을 보거나 소리를 듣고 해당 번호와 SHA-256의 후보를 승인한 뒤에만 아래 명령을 실행한다. 리드가 임의로 승인하거나 파일을 직접 복사하지 않는다.
 
 ```bash
 node "$HFGS/scripts/assets.mjs" pick TASK.json N --repo "$REPO" --approved --sha256 HASH
 ```
 
-일반 PNG의 비율을 유지한 최근접 축소만 `--from FILE --conversion RECORD.json`으로 허용한다. 변환본은 게임 저장소 밖에 두고 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`와 사용자 확인 `approved_by_user: true`가 필요하다. 픽셀과 효과음에는 사용할 수 없다.
+구형 계약의 일반 PNG의 비율을 유지한 최근접 축소만 `--from FILE --conversion RECORD.json`으로 허용한다. 변환본은 게임 저장소 밖에 두고 기록에는 `operation` 값 `nearest-downscale`, `run_id`, `input_sha256`, `output_sha256`, `reviewed_by`와 사용자 확인 `approved_by_user: true`가 필요하다. 픽셀과 효과음에는 사용할 수 없다.
 
 반입 시 실행 결과·해시·규격·대상 경로와 기존 파일을 재검사한다. 변경되면 멈춘다. 반입 후 출처와 복사본 해시를 기록하며 엔진의 `game_ready`는 그대로 둔다.
 

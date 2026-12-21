@@ -97,16 +97,28 @@ export function classifyChanges(root,changed,{base='HEAD',git=gitOut,readBase,tr
  const atHead=tracked??new Set(git(root,['ls-tree','-r','--name-only','-z',base]).split('\0').filter(Boolean));
  let reads=0,truncated=false;
  const read=readBase??(rel=>{try{return git(root,['show',`${base}:${rel}`]).replace(/\r\n/g,'\n');}catch{return null;}});
- const before=rel=>{if(!atHead.has(rel))return null;if(reads>=MAX_BASE_READS){truncated=true;return undefined;}reads++;return read(rel);};
+ const unknown=new Set();
+ const before=rel=>{
+  if(!atHead.has(rel))return null;
+  if(reads>=MAX_BASE_READS){truncated=true;return undefined;}
+  reads++;
+  const content=read(rel);
+  if(content===null||content===undefined)unknown.add(rel);
+  return content;
+ };
  const found=[];
  const add=(type,rel,detail,confidence)=>found.push({type,path:rel,detail,confidence});
  for(const rel of [...changed].sort()){
   const now=readNow(root,rel);
   if(now===null&&!fs.existsSync(path.join(root,rel)))continue;
+  if(now===null&&(SOURCE_EXT.test(rel)||/(^|\/)package\.json$/.test(rel)||LINE_MANIFESTS.some(m=>m.match.test(rel))))unknown.add(rel);
   const isNew=!atHead.has(rel),isTest=TEST_PATH.test(rel);
   if(/(^|\/)package\.json$/.test(rel)){
    const was=before(rel);
-   if(was!==undefined){const had=packageDeps(was);for(const [name,field] of packageDeps(now))if(!had.has(name))add('new_dependency',rel,`${name} (${field})`,'exact');}
+   if(was!==undefined){
+    try{if(now!==null)JSON.parse(now);if(was!==null)JSON.parse(was);}catch{unknown.add(rel);}
+    const had=packageDeps(was);for(const [name,field] of packageDeps(now))if(!had.has(name))add('new_dependency',rel,`${name} (${field})`,'exact');
+   }
   }
   const manifest=LINE_MANIFESTS.find(m=>m.match.test(rel));
   if(manifest){
@@ -134,7 +146,7 @@ export function classifyChanges(root,changed,{base='HEAD',git=gitOut,readBase,tr
   }
  }
  const counts=Object.fromEntries(Object.keys(CATEGORY_OF).map(t=>[t,found.filter(c=>c.type===t).length]));
- return {changes:found,counts,files_changed:changed.length,...(truncated?{truncated:`base content was read for the first ${MAX_BASE_READS} files only`}:{}),unverified:[...UNVERIFIED]};
+ return {changes:found,counts,files_changed:changed.length,...(unknown.size?{unknown:[...unknown]}:{}),...(truncated?{truncated:`base content was read for the first ${MAX_BASE_READS} files only`}:{}),unverified:[...UNVERIFIED]};
 }
 
 export function judgeChanges(profile,classification) {
@@ -147,8 +159,14 @@ export function judgeChanges(profile,classification) {
 
 // 작업 하나의 보고. profile은 작업 파일의 change_profile(없으면 PATCH)이다.
 // fits: 이 변경들이 차단도 승인 대기도 없이 들어가는 가장 낮은 작업 유형. 어느 유형에서도 승인이 필요하면 null.
-export function changeReport(root,{changed,profile=DEFAULT_CHANGE_PROFILE,base='HEAD',git,readBase,tracked}) {
+export function changeReport(root,{changed,profile=DEFAULT_CHANGE_PROFILE,base='HEAD',git,readBase,tracked,beforeChanges=[]}) {
  const classification=classifyChanges(root,changed,{base,...(git?{git}:{}),readBase,tracked});
+ if(beforeChanges.length){
+  const identity=c=>JSON.stringify([c.type,c.path,c.detail.toLowerCase()]);
+  const prior=new Set(beforeChanges.map(identity));
+  classification.changes=classification.changes.filter(c=>!prior.has(identity(c)));
+  classification.counts=Object.fromEntries(Object.keys(CATEGORY_OF).map(t=>[t,classification.changes.filter(c=>c.type===t).length]));
+ }
  const fits=CHANGE_PROFILES.find(p=>judgeChanges(p,classification).ok)??null;
  return {mode:'observe-only',...classification,judgement:judgeChanges(profile,classification),profile_declared:profile,fits};
 }

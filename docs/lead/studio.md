@@ -79,3 +79,13 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 기획자는 총괄과 다른 계열, 반론자는 기획자와 다른 계열을 우선한다. 고정 provider가 있으면 우선하며 같은 계열일 수도 있다. 기획자에게는 총괄 허용 모델의 계열과 등급을 적용한다. Grok 기획자를 쓰려면 운영자가 승인한 상위 추론 모델 ID를 HFGS_MOONSHOT_GROK_MODELS에 쉼표로 구분해 지정하고 team.models.grok에도 실제 ID를 넣는다. 총괄 권한은 부여하지 않는다. Gemini는 선택한 경로의 적격 모델을 team.models.gemini에 지정한다.
 
 기획자의 result.ideas에 10X, Moonshot, Impossible 세 안이 모두 있어야 반론자를 호출한다. 반론자는 기획안만 추가로 받고 같은 세 키로 반례와 반증 방법을 돌려준다. 이후 부책임자가 양쪽을 검토한다. 기획 실패 시 기획자만 retry하면 대기한 반론이 이어진다. 반론만 실패하면 해당 역할만 retry한다. 총괄은 resolve 이유에 등급별 판단과 재검토 조건을 기록한다. 아이디어 채택만으로 구현하거나 GDD를 수정하지 않는다.
+
+## 단일 모델 실행 계약 v1
+
+execution.version=1을 작업 파일에 지정하면 DIRECT와 STANDARD에서 팀 호출 없이 총괄이 구현·글쓰기·검사를 수행한다. 명시적 독립 또는 교차 계열 검토가 필요한 경우에만 consult를 호출한다. Gemini API의 제한된 텍스트 번들 리뷰는 승인한 작업과 파일만 포함하고 누락된 필수 자료는 PARTIAL로 남긴다. 완료 판정은 task.mjs finish가 계산한다. agy 장문 전달은 실제 파일 접근을 검증한 설치 버전에서만 활성화한다. 운영자가 정확한 버전을 HFGS_AGY_BUNDLE_VERIFIED_VERSION에 지정하면 v1 검토 문장을 임시 자료 폴더로 전달하며, 실행 뒤 파일 무결성을 검사하고 임시 자료를 삭제한다.
+
+### 명시적 STUDIO
+
+`execution: {"version":1,"mode":"STUDIO","review":"self","budget":{"calls":4}}`와 함께 team.pool, team.specialists를 지정한다. Gemini가 풀에 있으면 team.gemini_backend를 명시한다. team.efforts는 공급자별 추론 강도를 전달한다. 호출 상한은 작업별로 고정되며 별도 세션 리뷰, 재시도와 부책임자까지 포함한다. 호출 예약은 실패하더라도 사용한 슬롯으로 보존한다. 실패한 역할은 기존 resolve 규칙에 따라 총괄이 직접 처리한 근거를 남긴다. 보고서 없음 또는 미해결은 완료를 차단한다.
+
+조직이 실제 호출을 허용하고 API 키와 모델 ID가 설정된 환경에서는 `studio.mjs smoke gemini-api --media`가 합성 PNG 두 장과 WAV만 이용해 모델의 입력 인식 여부를 시험한다. 조직 계정 agy는 `studio.mjs smoke agy --bundle`로 자료 폴더 접근, `studio.mjs smoke agy --media`로 이미지 식별을 시험한다. 성공한 설치 버전만 각각 HFGS_AGY_BUNDLE_VERIFIED_VERSION, HFGS_AGY_VISION_VERIFIED_VERSION에 기록한다. 이 시험은 모델을 실제 호출한다.

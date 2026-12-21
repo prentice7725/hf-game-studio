@@ -9,7 +9,7 @@ import {command} from '../scripts/lib/adapters/codex.mjs';
 import {planTeam} from '../scripts/lib/team.mjs';
 import {roleDirectives} from '../scripts/task.mjs';
 
-function png(value){
+function png(value,{level=6,black=false,transparent=false}={}){
  const chunk=(tag,data)=>{
   const block=Buffer.alloc(data.length+12);
   block.writeUInt32BE(data.length);
@@ -18,8 +18,8 @@ function png(value){
   block.writeUInt32BE(crc32(block.subarray(4,-4)),block.length-4);
   return block;
  };
- return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from('00000001000000010802000000','hex')),
-  chunk('IDAT',deflateSync(Buffer.from([0,value,10,50]))),chunk('IEND',Buffer.alloc(0))]);
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from(transparent?'00000001000000010806000000':'00000001000000010802000000','hex')),
+  chunk('IDAT',deflateSync(Buffer.from(transparent?[0,value,10,50,0]:black?[0,0,0,0]:[0,value,10,50]),{level})),chunk('IEND',Buffer.alloc(0))]);
 }
 function fixture(t,max_rounds=2){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),'dream test '));
@@ -100,4 +100,44 @@ test('플레이테스트는 통과한 빌드와 근거를 요구하고 미측정
  assert.equal(log.cost_usd,null);
  assert.equal(log.reuse_ratio,0.25);
  assert.equal(status(dir).state,'PLAYTEST_REQUIRED');
+});
+
+test('Dream Loop vNext: 순서 고정, 중복 화면 재사용과 중대 회귀 차단',t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'dream-vnext-'));
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+ const dir=path.join(base,'history'),file=path.join(base,'spec.json');
+ const put=input=>{fs.writeFileSync(file,JSON.stringify(input));return file;};
+ for(let n=0;n<6;n++)fs.writeFileSync(path.join(base,n+'.png'),png(n));
+ fs.writeFileSync(path.join(base,'reencoded.png'),png(2,{level:0}));
+ fs.writeFileSync(path.join(base,'copied-target.png'),png(0,{level:0}));
+ fs.writeFileSync(path.join(base,'black.png'),png(0,{black:true}));
+ fs.writeFileSync(path.join(base,'transparent.png'),png(4,{transparent:true}));
+ const views=[{id:'desk',camera:'a',png:'0.png'},{id:'lift',camera:'b',png:'1.png'}];
+ put({goal:'cup',max_rounds:3,threshold:8,min_fps:60,views,evaluator:{backend:'gemini-api',model:'gemini-test',rubric:1,allow_external:true}});
+ const approval=preview(file);
+ approve(dir,file,approval.approval_sha256);
+ let c={approval_sha256:approval.approval_sha256,build:'r1',change:'light',fps:60,views:views.map((v,i)=>({...v,png:i+2+'.png'}))};
+ let calls=0;
+ for(const name of ['copied-target.png','black.png','transparent.png']){
+  assert.throws(()=>review(dir,put({...c,views:[{...c.views[0],png:name},c.views[1]]}),()=>calls++),/목표 이미지|CAPTURE_RECHECK_REQUIRED/);
+ }
+ assert.equal(calls,0);
+ const first=review(dir,put(c),({roles,view})=>{
+  calls++;assert.deepEqual(roles,['target','current']);
+  const value=good();Object.assign(value.result,{regression_detected:null,discrepancies:[]});
+  if(view==='lift')Object.assign(value.result,{blocker:true,fixes:['fix']});
+  return value;
+ });
+ assert.equal(first.state,'REVISE');
+ assert.throws(()=>review(dir,put({...c,views:[{...c.views[0],png:'reencoded.png'},c.views[1]]}),()=>calls++),/동일/);
+ c={...c,build:'r2',views:[{...c.views[0],png:'reencoded.png'},{...c.views[1],png:'5.png'}]};
+ const next=review(dir,put(c),({roles})=>{
+  calls++;assert.deepEqual(roles,['target','previous','current']);
+  const value=good();Object.assign(value.result,{regression_detected:true,discrepancies:[{region:'hud',category:'readability',severity:'major',evidence:'occlusion',fix_hint:'restore'}],fixes:['restore']});return value;
+ });
+ assert.equal(calls,3);
+ assert.equal(next.record.views[0].reused_from,1);
+ assert.equal(next.record.views[0].pixel_check.status,'CHECKED');
+ assert.deepEqual(next.record.views[1].reasons,['MAJOR_REGRESSION']);
+ assert.equal(next.state,'REVISE');
 });
