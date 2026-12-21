@@ -35,6 +35,7 @@ import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
 import {reserveStudioCall} from './lib/execution.mjs';
+import {resolveExecutable} from './lib/platform.mjs';
 import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
 
@@ -188,6 +189,18 @@ export function timeoutMsFrom(minutes){
  return n*60*1000;
 }
 
+function taskReviewer(family,env,policy){
+ const available=Object.keys(ADAPTERS).filter(name=>{
+  const adapter=ADAPTERS[name];
+  if(name==='gemini-api')return env.GEMINI_API_KEY?.trim()&&/^gemini-[a-zA-Z0-9._-]+$/.test(env.HFGS_GEMINI_MODEL??'');
+  // agy requires explicit authorization. A cross-family review needs an identifiable model.
+  if(name==='agy'||(policy==='cross_family'&&!familyOf(null,adapter.DEFAULT_MODEL)))return false;
+  try{resolveExecutable(name,adapter.binary(env),{env});return true;}
+  catch(err){if(err.message.startsWith('CLI_UNAVAILABLE:'))return false;throw err;}
+ });
+ return pickReviewer(family,available);
+}
+
 export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  if(taskState){
@@ -198,6 +211,11 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  }
  author??=host;
  if(author===host)authorModel??=hostModel(host,env);
+ if(reviewer==='auto'){
+  if(!taskState||model)fail('AUTO_REVIEW_REQUIRES_TASK: --reviewer auto requires a verified task and no --model');
+  reviewer=taskReviewer(familyOf(author,authorModel),env,taskState.plan.execution.review);
+  if(!reviewer)fail('REVIEWER_REQUIRED: no eligible reviewer available');
+ }
  if(!reviewer){
   const family=familyOf(author,authorModel);
   reviewer=pickReviewer(family,Object.keys(ADAPTERS).filter(n=>ADAPTERS[n].reader!=='inline'));
@@ -205,7 +223,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  }
  const adapter=ADAPTERS[reviewer];
  if(!adapter)fail(`알 수 없는 리뷰어: ${reviewer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
- // 리뷰어는 바뀐 파일을 직접 읽어야 한다. 파일을 읽지 못하는 Gemini API는 이 명령에서 글쓰기 전용이다.
+ // Inline review requires the verified task bundle.
  if(adapter.reader==='inline'&&!taskState)fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, grok, agy 중에서 고를 것`);
  if(taskState&&reviewer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');

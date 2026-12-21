@@ -133,3 +133,33 @@ test('Gemini strictly validates structured JSON and schema',()=>{
  assert.throws(()=>api.parse(JSON.stringify({finish_reason:'STOP',text:'preface {"answer":"x"}'}),request),/JSON/);
  assert.equal(api.parse(JSON.stringify({finish_reason:'STOP',text:'{"answer":"x"}'}),request).result.answer,'x');
 });
+
+test('Thinking profiles match probe and REST body, including child process overrides',async t=>{
+ const dir=tmp(),file=path.join(dir,'profiles.json');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const custom={...env,HFGS_GEMINI_THINKING_PROFILES:path.relative(process.cwd(),file)};
+ fs.writeFileSync(file,JSON.stringify({'gemini-test':{efforts:{high:{thinkingLevel:'LOW'}}}}));
+ for(const [model,effort,expected] of [
+  ['gemini-2.5-pro','high',{thinkingBudget:24576}],['gemini-2.5-flash','medium',{thinkingBudget:8192}],
+  ['gemini-3-flash-preview','medium',{thinkingLevel:'MEDIUM'}],['gemini-3-pro-preview','medium',undefined],
+  ['gemini-test','high',{thinkingLevel:'LOW'}],['gemini-99-unlisted','high',undefined]
+ ]){
+  const options={model,reasoning_effort:effort},probe=api.probe(options,custom);
+  assert.equal(probe.supports.thinking,!!expected);
+  assert.deepEqual(probe.warnings,expected?[]:['THINKING_UNSUPPORTED']);
+  assert.equal(probe.childEnv.HFGS_GEMINI_THINKING_PROFILES,file);
+  const request=JSON.parse(api.command({prompt:'test',options}).stdin);
+  let body;
+  const result=await call(request,{env:{...cliEnv(api.auth,custom),...probe.childEnv},fetch:async(_,init)=>{
+   body=JSON.parse(init.body);
+   return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{}'}]}}]});
+  }});
+  assert.deepEqual(body.generationConfig.thinkingConfig,expected);
+  assert.deepEqual(result.warnings,probe.warnings);
+ }
+ for(const raw of ['{','[]','{"gemini-test":{"efforts":{"high":{"thinkingLevel":"BAD"}}}}','{"gemini-test":{"efforts":{"low":{"thinkingBudget":-2}}}}']){
+  fs.writeFileSync(file,raw);
+  assert.throws(()=>api.probe({},custom),/INVALID_THINKING_PROFILE/);
+  await assert.rejects(call({model:'gemini-test'},{env:custom,fetch:assert.fail}),/INVALID_THINKING_PROFILE/);
+ }
+});

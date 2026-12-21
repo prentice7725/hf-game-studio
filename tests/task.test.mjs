@@ -705,7 +705,11 @@ test('vNext: 독립 검토가 없으면 완료할 수 없다',t=>{
  const other={kind:'review',task_id:'some-other-task',verification_id:state.verify.id,repo:state.repo,base:state.verify.base,verdict:'pass',findings:[],created_at:new Date().toISOString(),coverage:'FULL',author_family:'anthropic',reviewer_family:'openai'};
  fs.writeFileSync(path.join(reports,'other.json'),JSON.stringify(other));
  assert.equal(finish(input,opts).status,'BLOCKED');
- const result=review({...reviewInputFromTask(input.task_id,{env}),reviewer:'gemini-api',model:'gemini-test'}, {env,invoke:(adapter,{prompt})=>{
+ const auto={...reviewInputFromTask(input.task_id,{env}),reviewer:'auto'};
+ const isolated={...env,HFGS_CODEX_BIN:path.join(dir,'missing-codex'),HFGS_CLAUDE_BIN:path.join(dir,'missing-claude'),HFGS_GROK_BIN:path.join(dir,'missing-grok'),HFGS_GEMINI_MODEL:'gemini-test',GEMINI_API_KEY:''};
+ assert.throws(()=>review(auto,{env:isolated,invoke:assert.fail}),/REVIEWER_REQUIRED/);
+ const result=review(auto,{env:{...isolated,GEMINI_API_KEY:'fake'},invoke:(adapter,{prompt,options})=>{
+  assert.equal(options.model,'gemini-test');
   assert.equal(adapter.name,'gemini-api');
   const bundle=JSON.parse(prompt);
   assert.ok(bundle.files.some(f=>f.file==='out.txt'&&f.content==='done'));

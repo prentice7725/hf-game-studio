@@ -12,17 +12,47 @@ export function validate(model,env){
 const error=(code,message,fields={})=>Object.assign(Error(message),{code,retryable:false,usage:null,model_version:null,finish_reason:null,...fields});
 export const MEDIA_LIMIT=15000000;
 export const REQUEST_LIMIT=19000000;
-// Only verified REST model profiles are eligible for an explicit thinking setting.
-export function resolveThinking(model,effort,profiles=new Map()){
+// Exact model IDs only. Budgets are Studio presets, not provider defaults.
+const budgets={efforts:{low:{thinkingBudget:1024},medium:{thinkingBudget:8192},high:{thinkingBudget:24576}}};
+const levels={efforts:{low:{thinkingLevel:'LOW'},medium:{thinkingLevel:'MEDIUM'},high:{thinkingLevel:'HIGH'}}};
+const defaults=new Map([
+ ['gemini-2.5-pro',budgets],['gemini-2.5-flash',budgets],
+ ['gemini-3-pro-preview',{efforts:{low:levels.efforts.low,high:levels.efforts.high}}],
+ ['gemini-3-flash-preview',levels],['gemini-3.1-pro-preview',levels]
+]);
+const efforts=['low','medium','high','xhigh'];
+const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+function checkSetting(entry){
+ if(!record(entry)||Object.keys(entry).length!==1||
+    !(Number.isSafeInteger(entry.thinkingBudget)&&entry.thinkingBudget>=0||
+      ['MINIMAL','LOW','MEDIUM','HIGH'].includes(entry.thinkingLevel)))throw Error('INVALID_THINKING_PROFILE');
+}
+export function loadThinkingProfiles(env=process.env){
+ const profiles=structuredClone(defaults);
+ const file=env.HFGS_GEMINI_THINKING_PROFILES?.trim();
+ if(!file)return profiles;
+ let raw;
+ try{raw=JSON.parse(fs.readFileSync(file,'utf8'));}
+ catch{throw Error('INVALID_THINKING_PROFILE: HFGS_GEMINI_THINKING_PROFILES');}
+ if(!record(raw))throw Error('INVALID_THINKING_PROFILE');
+ for(const [model,spec] of Object.entries(raw)){
+  if(!/^gemini-[a-zA-Z0-9._-]+$/.test(model)||!record(spec?.efforts)||Object.keys(spec).length!==1||
+     !Object.keys(spec.efforts).length)throw Error('INVALID_THINKING_PROFILE');
+  for(const [effort,entry] of Object.entries(spec.efforts)){
+   if(!efforts.includes(effort))throw Error('INVALID_THINKING_PROFILE');
+   checkSetting(entry);
+  }
+  profiles.set(model,spec);
+ }
+ return profiles;
+}
+export function resolveThinking(model,effort,profiles=defaults){
  if(effort===undefined||effort===null)return {config:{},warnings:[]};
- if(!['low','medium','high','xhigh'].includes(effort))throw Error('INVALID_THINKING: low|medium|high|xhigh');
+ if(!efforts.includes(effort))throw Error('INVALID_THINKING: low|medium|high|xhigh');
  const entry=profiles.get(model)?.efforts?.[effort];
- if(!entry)return {config:{},warnings:['THINKING_UNSUPPORTED']};
- const keys=Object.keys(entry);
- if(keys.length!==1||!['thinkingLevel','thinkingBudget'].includes(keys[0])||
-    (keys[0]==='thinkingBudget'&&(!Number.isSafeInteger(entry.thinkingBudget)||entry.thinkingBudget<0)))
-  throw Error('INVALID_THINKING_PROFILE');
- return {config:{thinkingConfig:entry},warnings:[]};
+ if(entry===undefined)return {config:{},warnings:['THINKING_UNSUPPORTED']};
+ checkSetting(entry);
+ return {config:{thinkingConfig:{...entry}},warnings:[]};
 }
 const mimeChecks={
  'image/png':b=>b.length>=8&&b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')),
@@ -63,7 +93,7 @@ export async function call({model,prompt,schema,media=[],reasoning_effort,maxOut
  {env=process.env,fetch:send=fetch,approvedInputs,profiles}={}){
  validate(model,env);
  if(maxOutputTokens!==undefined&&(!Number.isSafeInteger(maxOutputTokens)||maxOutputTokens<1))throw Error('INVALID_MAX_OUTPUT_TOKENS');
- const {config,warnings}=resolveThinking(model,reasoning_effort,profiles);
+ const {config,warnings}=resolveThinking(model,reasoning_effort,profiles??loadThinkingProfiles(env));
  const request=JSON.stringify({contents:[{role:'user',parts:buildParts({prompt,media},approvedInputs)}],
   generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema,...config,...(maxOutputTokens===undefined?{}:{maxOutputTokens})}});
  if(Buffer.byteLength(request)>REQUEST_LIMIT)throw Error('REQUEST_TOO_LARGE');
