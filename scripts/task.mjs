@@ -585,9 +585,10 @@ export function writeState(state,env=process.env){
 
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
-export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
+export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
  const model=hostModel(host,env);
  const p=plan(input,{repo,root,warn,host});
+ if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
  if(p.execution){
   assertLocalDirector(model,host,env);
   if(p.unclassified.length)fail('UNCLASSIFIED_CRITERIA: '+p.unclassified.join(', '));
@@ -639,7 +640,8 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const green=baseline.filter(passed).map(r=>r.command);
  if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
- const state={task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
+ const binding=old?.campaign??campaign;
+ const state={...(binding?{campaign:binding}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.mode==='STUDIO'?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};

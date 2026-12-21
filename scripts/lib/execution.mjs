@@ -1,3 +1,4 @@
+import {requireMode} from './persistent-host.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -80,11 +81,17 @@ export function assertContract(state,input,plan){
  if(contractHash(input)!==state.contract.input_sha256||plan&&planContract(plan)!==state.contract.plan_sha256)
   throw Error('PLAN_CHANGED: 시작한 작업 계약과 다름. 기준 변경 사유를 남기고 새 task_id로 검증할 것');
 }
+export function callDirectory(state,home){
+ const epoch=state.campaign?.digest??state.budget_epoch??state.started_at;
+ return path.join(home,'calls',state.task_id+'-'+contractHash(epoch).slice(0,16));
+}
 // O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
-export function reserveStudioCall(state,home){
- const limit=state.plan.execution?.budget?.calls;
+export function reserveStudioCall(state,home,env=process.env){
+ if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
+ const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
+ if(state.campaign&&(!Number.isSafeInteger(limit)||limit<1))throw Error('STUDIO_BUDGET_EXHAUSTED');
  if(!limit)return null;
- const directory=path.join(home,'calls',state.task_id+'-'+contractHash(state.budget_epoch??state.started_at).slice(0,16));
+ const directory=callDirectory(state,home);
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
  for(let index=1;index<=limit;index++){
   try{
