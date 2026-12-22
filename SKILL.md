@@ -10,7 +10,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-Codex Persistent 활성 시에만 [페이즈 연속 실행](docs/lead/persistent.md)을 따른다.
+Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다.
 
 ## 경계
 

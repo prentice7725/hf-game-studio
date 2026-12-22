@@ -848,3 +848,85 @@ test('Persistent approval binds scope and budget, advances automatically and bat
  assert.equal(done.completed.length,2);
  assert.deepEqual(step('next'),done);
 });
+
+test('Parallel Studio: held art frees a slot, only its successors wait, independent work lands',async t=>{
+ const {dir,env:base}=gameRepo(t);
+ const env={...persistentEnv,HFGS_HOME:base.HFGS_HOME,CODEX_HOME:base.HFGS_HOME};
+ const write=(name,data)=>{
+  const file=path.join(env.HFGS_HOME,name);
+  fs.writeFileSync(file,JSON.stringify(data));
+  return file;
+ };
+ const inputs=new Map();
+ const phases=['art','rules','music','ui','gallery'].map(id=>{
+  const target=id+'.txt',cmd=node("process.exit(require('fs').existsSync('"+target+"')?0:1)");
+  const after=id==='ui'?['rules']:id==='gallery'?['art']:[];
+  const input=codeTask({task_id:id,after,scope:{paths:[target]},acceptance_commands:[cmd],
+   acceptance_map:{AC1:[cmd]},execution:{version:1,evidence:id==='art'?{AC1:['human']}:{}}});
+  inputs.set(id,input);
+  return {task:write(id+'.json',input),calls:0};
+ });
+ const file=write('run.json',{id:'parallel',budget:{calls:0},phases,
+  orchestration:{mode:'parallel',max_write_workers:2,local_commits:true}});
+ const step=(cmd,arg)=>runPersistent(cmd,file,arg,{env,repo:dir});
+ const job=(result,id)=>result.jobs.find(j=>j.id===id);
+ const dispatched=(result,ids)=>assert.deepEqual(result.dispatch.map(j=>j.task_id),ids,JSON.stringify(result.jobs));
+ const first=step('approve',step('plan').digest);
+ dispatched(first,['art','rules']);
+ assert.notEqual(first.dispatch[0].repo,first.dispatch[1].repo);
+ // Both workers must be alive before either can write. No model calls.
+ const {execFile}=await import('node:child_process');
+ const {promisify}=await import('node:util');
+ const worker=`
+  const fs=require('node:fs'),path=require('node:path'),[home,id,peer]=process.argv.slice(1);
+  fs.writeFileSync(path.join(home,id+'.ready'),String(process.pid));
+  const until=Date.now()+30000;
+  while(!fs.existsSync(path.join(home,peer+'.ready'))){
+   if(Date.now()>until)process.exit(2);
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);
+  }
+  fs.writeFileSync(id+'.txt',id);
+ `;
+ await Promise.all(first.dispatch.map(({repo,task_id},i)=>promisify(execFile)(process.execPath,
+  ['-e',worker,env.HFGS_HOME,task_id,first.dispatch[1-i].task_id],{cwd:repo})));
+ const complete=(result,id)=>{
+  const repo=job(result,id).path,input=inputs.get(id);
+  if(!['art','rules'].includes(id))fs.writeFileSync(path.join(repo,id+'.txt'),id);
+  assert.equal(verify(input,{repo,env}).ok,true);
+  recordEvidence(input,{repo,env,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'1/2',risks:'none'}});
+ };
+ complete(first,'art');
+ const held=step('next','art');
+ dispatched(held,['music']);
+ assert.equal(job(held,'art').status,'NEEDS_USER');
+ assert.equal(job(held,'rules').status,'RUNNING');
+ assert.equal(job(held,'gallery').status,'QUEUED');
+ assert.equal(held.questions[0].ac,'AC1');
+ complete(first,'rules');
+ const ui=step('next','art,rules');
+ dispatched(ui,['ui']);
+ assert.equal(fs.readFileSync(path.join(job(ui,'ui').path,'rules.txt'),'utf8'),'rules');
+ assert.equal(fs.existsSync(path.join(dir,'art.txt')),false);
+ const asked=step('ask',write('ask.json',[{id:'score',task_id:'music',text:'Choose a score'}]));
+ assert.equal(job(asked,'ui').status,'RUNNING');
+ assert.equal(job(asked,'music').status,'NEEDS_USER');
+ assert.equal(asked.questions.length,2);
+ const answered=step('answer',write('answer.json',[{id:'score',text:'Use score B'}]));
+ dispatched(answered,['music']);
+ assert.equal(answered.dispatch[0].answers[0].answer,'Use score B');
+ assert.equal(job(answered,'art').status,'NEEDS_USER');
+ complete(ui,'ui');
+ complete(answered,'music');
+ const wait=step('next','music,ui');
+ assert.equal(wait.status,'NEEDS_USER',JSON.stringify(wait.jobs));
+ assert.deepEqual(wait.completed.map(c=>c.task_id),['rules','music','ui']);
+ assert.equal(job(wait,'gallery').status,'QUEUED');
+ recordEvidence(inputs.get('art'),{repo:job(first,'art').path,env,record:{type:'human',ac:'AC1',by:'user',decision:'confirmed',observation:'fixture accepted'}});
+ const gallery=step('next','art');
+ dispatched(gallery,['gallery']);
+ complete(gallery,'gallery');
+ const done=step('next','gallery');
+ assert.equal(done.status,'DONE',JSON.stringify(done.jobs));
+ assert.equal(done.completed.length,5);
+ assert.deepEqual(dirtyPaths(dir),[]);
+});

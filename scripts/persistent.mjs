@@ -4,6 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {callDirectory,contractHash,planContract} from './lib/execution.mjs';
 import {plan,start,finish,readState,homeDir} from './task.mjs';
+import {parallelPlan,parallelRun} from './lib/parallel.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id);
@@ -14,7 +15,7 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
  const thread=requireMode(env);
  repo=fs.realpathSync(repo);
  const spec=read(file);
- if(!exact(spec,['id','budget','phases'])||!validId(spec.id)||!exact(spec.budget,['calls'])||
+ if(!exact(spec,['id','budget','phases','orchestration'])||!validId(spec.id)||!exact(spec.budget,['calls'])||
     !count(spec.budget.calls)||!Array.isArray(spec.phases)||!spec.phases.length)throw Error('INVALID_CAMPAIGN');
  let allocated=0;
  const seen=new Set();
@@ -24,7 +25,7 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
   const p=plan(input,{repo,host:'codex',baselineWarning:false});
   const e=p.execution;
   if(!e||p.unclassified.length||seen.has(p.task_id.toLowerCase())||
-     (input.after??[]).some(id=>!seen.has(id.toLowerCase())))throw Error('INVALID_PHASE_ORDER_OR_CONTRACT');
+     (spec.orchestration===undefined&&(input.after??[]).some(id=>!seen.has(id.toLowerCase()))))throw Error('INVALID_PHASE_ORDER_OR_CONTRACT');
   seen.add(p.task_id.toLowerCase());
   if(e.mode==='STUDIO'?row.calls!==e.budget.calls:e.review==='self'?row.calls!==0:row.calls<1)
    throw Error('INVALID_PHASE_BUDGET');
@@ -37,6 +38,7 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
   mode:p.execution.mode,review:p.execution.review,team:p.team,calls,criteria:p.success_criteria,
   input_sha256:contractHash(input),plan_sha256:planContract(p)
  }))};
+ if(spec.orchestration!==undefined)summary.orchestration=parallelPlan(spec.orchestration,phases,repo);
  const digest=contractHash({thread,summary});
  const dir=path.join(homeDir(env),'campaigns',spec.id);
  return {summary,digest,phases,thread,dir};
@@ -46,7 +48,7 @@ export function run(command,file,arg,options={}){
  const env=options.env??process.env;
  const {summary,digest,phases,thread,dir}=campaign(file,options);
  if(command==='plan')return {summary,digest};
- if(!['approve','next','ask','answer','status'].includes(command))throw Error('INVALID_COMMAND');
+ if(!['approve','next','ask','answer','status',...(summary.orchestration?['retry']:[])].includes(command))throw Error('INVALID_COMMAND');
  const repo=summary.repo;
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
@@ -66,8 +68,9 @@ export function run(command,file,arg,options={}){
   }else{
    if(!fs.existsSync(stateFile))throw Error('APPROVAL_REQUIRED');
    state=read(stateFile);
-   if(state.thread!==thread||state.digest!==digest)throw Error('CAMPAIGN_CHANGED_REAPPROVAL_REQUIRED');
+   if(state.thread!==thread||state.digest!==digest||contractHash({thread,summary:state.summary})!==digest)throw Error('CAMPAIGN_CHANGED_REAPPROVAL_REQUIRED');
   }
+  if(summary.orchestration)return parallelRun({command,arg,repo,env,phases,dir,state,save});
   const index=state.completed.length;
   if(index===phases.length)return {status:'DONE',completed:state.completed};
   const {input,p,calls,task}=phases[index];

@@ -25,7 +25,7 @@ import {resolveHost,hostWarning} from './lib/host.mjs';
 
 function fail(m){throw Error(m);}
 const list=(xs,n=5)=>`${xs.slice(0,n).join(', ')}${xs.length>n?` 외 ${xs.length-n}개`:''}`;
-function gitOut(repo,args){
+export function gitOut(repo,args){
  const r=spawnSync('git',['-C',repo,...args],{encoding:'utf8',maxBuffer:64*1024*1024,windowsHide:true});
  if(r.status!==0)fail(`git ${args.join(' ')} 실패: ${String(r.stderr).trim()}`);
  return r.stdout;
@@ -72,7 +72,7 @@ function describe(file,{repo,host,warn,strict}){
    lanes:lanesFrom({owner:kind.owner,commands:(input.acceptance_commands??[]).map(shown),serve:!!input.screenshot?.serve})};
  }
 }
-function loadTasks(files,opts){
+export function loadTasks(files,opts){
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
  const tasks=files.map(f=>describe(f,opts));
  const dup=tasks.map(t=>t.id).find((id,i,all)=>all.indexOf(id)!==i);
@@ -160,13 +160,13 @@ export function ignoredDirs(repo,{git=gitOut}={}){
 }
 const startCommand=(file,dir)=>['node',slashPath(path.join(STUDIO_ROOT,'scripts','task.mjs')),'start',slashPath(file),'--repo',slashPath(dir)].map(quote).join(' ');
 
-export function open(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
+export function open(files,{parallel=false,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
  const root=mainRoot(repo,git);
  const tasks=loadTasks(files,{repo:root,host,warn,strict:true});
- if(tasks.some(t=>t.input.execution?.parallel_write)){
+ if(parallel||tasks.some(t=>t.input.execution?.parallel_write)){
   const sharedSettings=/(?:^|\/)(?:project\.godot|project\.settings|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|Gemfile\.lock|tsconfig(?:\.[^/]+)?\.json|vite\.config\.[^/]+|\.env(?:\.[^/]+)?)$|\.(?:tscn|scn|unity|uproject|lock)$/i;
   for(const t of tasks){
-   if(!t.input.execution?.parallel_write)fail('PARALLEL_WRITE_CONTRACT_REQUIRED: '+t.id);
+   if(!parallel&&!t.input.execution?.parallel_write)fail('PARALLEL_WRITE_CONTRACT_REQUIRED: '+t.id);
    const shared=t.writes.find(f=>sharedSettings.test(f)||(fs.existsSync(path.join(root,f))&&fs.statSync(path.join(root,f)).isDirectory()));
    if(shared)fail('PARALLEL_WRITE_LEAD_ONLY: '+shared);
   }
@@ -234,15 +234,21 @@ function copyOver(src,dst){
 
 // 여러 작업을 한꺼번에 들인다. 하나라도 조건에 안 맞으면 아무것도 옮기지 않는다.
 // 옮긴 뒤에는 합친 트리에서 모든 작업의 정적·수용 검사를 다시 돌린다(작업끼리 서로를 깨뜨렸는지는 여기서만 드러난다).
-export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed}={}){
- const root=mainRoot(repo,git);
+export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot}={}){
+ const sourceRoot=mainRoot(repo,git);
+ const root=previewRoot??sourceRoot;
+ if(previewRoot){
+  const common=dir=>real(path.resolve(dir,git(dir,['rev-parse','--git-common-dir']).trim()));
+  if(same(root,sourceRoot)||!same(common(root),common(sourceRoot))||dirtyPaths(root,{git}).length||
+     git(root,['rev-parse','HEAD'])!==git(sourceRoot,['rev-parse','HEAD']))fail('INVALID_INTEGRATION_TREE');
+ }
  if(unreviewed!==undefined&&!(typeof unreviewed==='string'&&unreviewed.trim()))fail('--unreviewed에는 리뷰 없이 들이는 이유를 적을 것');
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
  const problems=[],owner=new Map();
  const tasks=files.map(file=>{
   const input=JSON.parse(fs.readFileSync(file,'utf8')),id=input?.task_id;
   const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env):fail(`task_id가 없거나 형식이 틀림: ${file}`);
-  const dir=worktreePath(root,id,env);
+  const dir=worktreePath(sourceRoot,id,env);
   if(!state)fail(`LAND_NOT_STARTED: ${id}의 시작 기록이 없음`);
   if(!same(state.repo,dir))fail(`LAND_NOT_WAVE: ${id}는 웨이브 워크트리(${dir})에서 한 작업이 아님(기록된 저장소: ${state.repo})`);
   if(!fs.existsSync(dir))fail(`LAND_NO_WORKTREE: ${id}의 워크트리가 없음: ${dir}`);
@@ -282,15 +288,15 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   }
   for(const f of Object.keys(t.files))copyOver(path.join(t.dir,f),path.join(root,f));
   t.state.land={at,repo:root,head,files:t.files,...(unreviewed!==undefined?{unreviewed:unreviewed.trim()}:{})};
-  writeState(t.state,env);
+  if(!previewRoot)writeState(t.state,env);
  }
  const integration=tasks.map(t=>{
   // 합친 트리에서 작업 파일이 plan을 통과하지 못하는 것도 통합 실패다(이미 옮긴 뒤라 던지지 않고 결과로 남긴다).
   let r;
-  try{r=check(t.input,{repo:root,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
+  try{r=check(t.input,{repo:root,env,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
   catch(e){r={ok:false,static_results:[],results:[],error:e.message};}
   t.state.land.integration={at:new Date().toISOString(),ok:r.ok};
-  writeState(t.state,env);
+  if(!previewRoot)writeState(t.state,env);
   return {task_id:t.id,ok:r.ok,static_results:r.static_results,results:r.results,...(r.error?{error:r.error}:{})};
  });
  return {repo:root,head,landed:tasks.map(t=>({task_id:t.id,files:Object.keys(t.files)})),integration,ok:integration.every(r=>r.ok)};
