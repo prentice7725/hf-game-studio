@@ -124,7 +124,7 @@ test('familyOf: 모델 이름이 CLI보다 우선',()=>{
  assert.equal(familyOf('agy','gemini-4-argon'),'google');
  assert.equal(familyOf('agy','claude-sonnet-5-5'),'anthropic');
  assert.equal(familyOf('codex','gpt-6.1-sol'),'openai');
- assert.equal(familyOf('grok',null),'xai');
+ assert.equal(familyOf('grok',null),null);
 });
 
 test('reviewPrompt: agy에는 diff를 잘라 넣고 직접 읽으라고 알린다',()=>{

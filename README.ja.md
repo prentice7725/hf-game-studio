@@ -4,7 +4,7 @@
 
 [한국어](README.md) · [English](README.en.md)
 
-**AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、Codex・Claude・Grok・Gemini の専門家と最大2名の副責任者を編成し、統合と検証を担当します。
+**AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、Codex・Claude・Gemini の専門家と最大2名の副責任者を編成し、統合と検証を担当します。
 
 | 仕事 | 担当 |
 |---|---|

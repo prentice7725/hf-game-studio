@@ -1,11 +1,10 @@
-// codex, agy, grok 어댑터의 명령 인자와 응답 해석 테스트. 실제 CLI는 부르지 않는다.
+// codex, agy, claude 어댑터의 명령 인자와 응답 해석 테스트. 실제 CLI는 부르지 않는다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {probe} from '../scripts/lib/cli.mjs';
 import {createHash} from 'node:crypto';
 import * as codex from '../scripts/lib/adapters/codex.mjs';
 import * as agy from '../scripts/lib/adapters/agy.mjs';
-import * as grok from '../scripts/lib/adapters/grok.mjs';
 import * as claude from '../scripts/lib/adapters/claude.mjs';
 
 const cli={executable:'x',prefix_args:[],supports:{'--ephemeral':true,'--print-timeout':true,'--new-project':true}};
@@ -94,18 +93,6 @@ test('agy: structured_output 또는 응답 텍스트의 JSON, 로그아웃 진�
  assert.match(agy.diagnose('','Error: not signed in'),/AGY_NOT_SIGNED_IN/);
 });
 
-test('grok: 편집·셸·비밀 읽기를 막고 프롬프트는 파일로, 세션을 확인한다',()=>{
- const r=grok.command({repo:'/r',prompt:'P',options:{},dir:'/d'});
- const deny=r.args.flatMap((a,i)=>a==='--deny'?[r.args[i+1]]:[]);
- assert.ok(deny.includes('Edit(**)')&&deny.includes('Bash(*)')&&deny.includes('Read(./.env)'));
- assert.equal(r.files[0].content,'P');
- assert.equal(arg(r.args,'--session-id'),r.session);
- const out=s=>JSON.stringify({sessionId:s,stopReason:'end_turn',text:'ok {"a":1}'});
- assert.deepEqual(grok.parse(out(r.session),r).result,{a:1});
- assert.throws(()=>grok.parse(out('other'),r),/세션/);
- assert.throws(()=>grok.parse(JSON.stringify({sessionId:r.session,stopReason:'max_turns',text:''}),r),/멈춤/);
-});
-
 test('codex: 설정의 서버는 enabled=false, 플러그인 서버는 꺼진 가짜로 덮고, 끈 뒤 다시 확인한다',()=>{
  const config='[mcp_servers.asset_pipeline]\ncommand="x"\n[mcp_servers."godot-ai"]\ncommand="y"\n[mcp_servers.asset_pipeline.env]\n';
  assert.deepEqual([...codex.configServerNames(config)],['asset_pipeline','godot-ai']);
@@ -136,14 +123,11 @@ test('agy: 켜진 MCP 서버 이름을 표에서 읽는다',()=>{
  assert.deepEqual(agy.enabledMcpServers(cli,{spawn:()=>({status:1})}),[]);
 });
 
-test('claude·grok: CLI가 알려 준 비용이 있을 때만 cost_usd를 남긴다',()=>{
+test('claude: CLI가 알려 준 비용이 있을 때만 cost_usd를 남긴다',()=>{
  const c={type:'result',subtype:'success',is_error:false,session_id:'s1',structured_output:{summary:'s'},usage:{input_tokens:1}};
  assert.equal(claude.parse(JSON.stringify({...c,total_cost_usd:0.0421}),{session:'s1'}).cost_usd,0.0421);
  assert.equal('cost_usd' in claude.parse(JSON.stringify(c),{session:'s1'}),false);
  assert.equal('cost_usd' in claude.parse(JSON.stringify({...c,total_cost_usd:'0.04'}),{session:'s1'}),false);
- const g={sessionId:'g1',stopReason:'end_turn',text:'{"summary":"s"}',usage:{input_tokens:10,output_tokens:5}};
- assert.equal(grok.parse(JSON.stringify({...g,total_cost_usd:0.002}),{session:'g1'}).cost_usd,0.002);
- assert.equal('cost_usd' in grok.parse(JSON.stringify(g),{session:'g1'}),false);
 });
 
 test('Codex 셸 실패를 제출 성공으로 오인하지 않고 복구한 명령은 인정한다',()=>{

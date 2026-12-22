@@ -96,12 +96,13 @@ export function resolveHost({flag,env=process.env}={}){
 export const hostWarning=({source})=>source==='default'?`호스트를 알 수 없어 claude로 봄. Codex·Antigravity·Gemini CLI에서 쓰면 ${HOST_ENV}=codex|agy|gemini 를 환경에 두거나 --host로 정할 것`:null;
 
 // 모델 계열. 리뷰 독립성은 모델을 만든 회사로 판단한다. 모델 이름을 알면 그것이 먼저다(agy는 Claude 모델도 돌린다).
-const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google',grok:'xai','gemini-api':'google'};
+const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google','gemini-api':'google'};
+export const unsupportedModel=id=>/(?:^|[-_./:\s])(?:grok|xai)(?:$|[-_./:\s])/i.test(id);
 export function familyOf(who,model){
+ if(unsupportedModel(who)||unsupportedModel(model))return null;
  if(/^(claude[- ]|fable\b|opus\b)/i.test(model??''))return 'anthropic';
  if(/^(gpt[- ]|o\d|codex\b)/i.test(model??''))return 'openai';
  if(/^(gemini[- ]|neon\b|carbon\b|argon\b|orchestrator )/i.test(model??''))return 'google';
- if(/^grok\b/i.test(model??''))return 'xai';
  return FAMILY[who]??null;
 }
 export function hostModel(host,env=process.env){
@@ -115,7 +116,7 @@ export function hostModel(host,env=process.env){
 export const hostFamily=(host,env=process.env)=>familyOf(host,hostModel(host,env));
 
 // 작성자와 계열이 다른 리뷰어를 고른다. agy는 맨 뒤다: 다른 에이전트가 agy를 구동하는 것은 구글 개인 요금제 약관에 걸린다.
-export const REVIEWER_ORDER=['codex','claude','grok','gemini-api','agy'];
+export const REVIEWER_ORDER=['codex','claude','gemini-api','agy'];
 export function pickReviewer(authorFamily,available=REVIEWER_ORDER){
  return REVIEWER_ORDER.find(r=>available.includes(r)&&familyOf(r)!==authorFamily)??null;
 }

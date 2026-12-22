@@ -4,7 +4,7 @@
 
 [한국어](README.md) · [日本語](README.ja.md)
 
-**A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it assigns specialists from Codex, Claude, Grok and Gemini, appoints zero to two deputies and owns integration and verification.
+**A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it assigns specialists from Codex, Claude and Gemini, appoints zero to two deputies and owns integration and verification.
 
 | Work | Done by |
 |---|---|

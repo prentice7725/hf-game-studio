@@ -1,6 +1,6 @@
 ---
 name: hf-game-studio
-description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Claude·Grok·Gemini 전문가와 부책임자를 구성해 작업을 완수한다. 기획·대사·애셋·밸런스·프로토타입, UI 쇼케이스, 웹·Godot 셰이더·VFX·모션 제작, 수치 시뮬레이션과 플레이테스트에 쓴다.
+description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Claude·Gemini 전문가와 부책임자를 구성해 작업을 완수한다. 기획·대사·애셋·밸런스·프로토타입, UI 쇼케이스, 웹·Godot 셰이더·VFX·모션 제작, 수치 시뮬레이션과 플레이테스트에 쓴다.
 ---
 # hf-game-studio
 

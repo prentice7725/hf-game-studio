@@ -13,7 +13,7 @@
 
 ## 왜 바꾸나
 
-hf-game-studio는 hyperfusion 위에 게임 작업 종류를 얹는 얇은 층으로 시작했다. hyperfusion의 원래 목적은 Claude 토큰을 아끼면서 다른 모델(Codex, Grok, Gemini)에게 일을 넘기는 것이었고, 일반 앱·웹 개발에 맞춰 커졌다. 그 결과 게임 작업에는 맞지 않는 부분이 생겼다.
+hf-game-studio는 hyperfusion 위에 게임 작업 종류를 얹는 얇은 층으로 시작했다. hyperfusion의 원래 목적은 Claude 토큰을 아끼면서 다른 모델(Codex, Gemini)에게 일을 넘기는 것이었고, 일반 앱·웹 개발에 맞춰 커졌다. 그 결과 게임 작업에는 맞지 않는 부분이 생겼다.
 
 - 작업 종류가 hyperfusion의 6종(code, ui, image-asset, tests, refactor, docs)에 묶여 효과음을 `image-asset`으로 우회해야 한다(PR 8).
 - Claude 일꾼은 MCP를 쓸 수 없어(`--disallowedTools mcp__*`) 애셋 파이프라인과 Godot 에디터를 부를 수 없다.
@@ -25,7 +25,7 @@ hf-game-studio는 hyperfusion 위에 게임 작업 종류를 얹는 얇은 층�
 
 1. **Claude가 리드이자 주 구현자다.** 설계, 코드, 통합, 검수를 맡는다. (2026-11-27 덧붙임: 리드를 호스트 모델로 넓혔다. Codex·Antigravity·Gemini CLI에서도 같은 절차로 돌고, 리뷰어와 작가의 기본값이 리드의 계열에 맞춰 바뀐다. 이 문서의 "Claude"는 그때의 리드를 뜻한다. 호스트별 차이는 SKILL.md의 "호스트".)
 2. **전문가는 잘하는 일만 한다.**
-   - 이미지 생성·편집: Claude는 할 수 없으므로 ComfyUI(로컬), Codex, Grok에 맡긴다.
+   - 이미지 생성·편집: Claude는 할 수 없으므로 ComfyUI(로컬), Codex에 맡긴다.
    - 시나리오·대사·로어: Gemini Argon. 문장이 살아 있다. Claude는 용어집과 설정에 맞는지 검수하는 편집자를 맡는다.
    - 리뷰: 작성한 모델과 **다른 계열**이 한다. Claude가 쓴 코드는 Codex나 Gemini가, 다른 모델이 쓴 결과는 Claude가 본다.
 3. **웹은 프로토타입, Godot은 본편이다.** 웹으로 재미를 빨리 확인하고 버린다. 실제 게임은 Godot 4.x로 만들고, 게임 성격에 따라 GDScript와 C# 중 고른다.
@@ -49,7 +49,7 @@ hyperfusion은 Claude 토큰을 아끼려는 위임 엔진이라 라운드, 리�
 
 | 가져올 것 | hyperfusion 출처 | 왜 |
 |---|---|---|
-| 외부 CLI 어댑터: 모델 고정, 지원 플래그·인증 확인, 결과 JSON 스키마 고정 | `scripts/adapters/{codex,antigravity,agy-model,grok,common}.mjs` | Codex 리뷰, Argon 글쓰기를 안정적으로 부르는 핵심. Windows에서 agy 프롬프트 길이 문제 같은 현장 경험이 담겨 있다 |
+| 외부 CLI 어댑터: 모델 고정, 지원 플래그·인증 확인, 결과 JSON 스키마 고정 | `scripts/adapters/{codex,antigravity,agy-model,common}.mjs` | Codex 리뷰, Argon 글쓰기를 안정적으로 부르는 핵심. Windows에서 agy 프롬프트 길이 문제 같은 현장 경험이 담겨 있다 |
 | 교차 계열 리뷰 규칙: 리뷰어에게 작성자의 요약·주장·이전 판정을 주지 않고 diff, 파일, 검사 결과만 준다 | `review-plan.mjs`, `references/review-protocol.md` | 리뷰가 작성자의 결론에 끌려가지 않게 한다 |
 | 지적별 처분: act, consider, noted, dismissed, contract_misread와 이유 | `review-plan.mjs`, `metrics` | 리뷰어별로 쓸모 있는 지적 비율을 볼 수 있다 |
 | 수용 검사 무결성: 검사 기준 파일은 작업 범위 밖, 시작 전에 이미 통과하면 거절(red-first) | `acceptance-integrity.mjs`, `acceptance.mjs` | 검사를 느슨하게 고쳐 통과하는 길을 막는다. 지금 `brief.mjs`에도 일부 있다 |
@@ -62,7 +62,7 @@ hyperfusion은 Claude 토큰을 아끼려는 위임 엔진이라 라운드, 리�
 | 일 | 전문가 | 호출 방식 | Claude의 역할 |
 |---|---|---|---|
 | 이미지 생성 | ComfyUI(Anima, Krea2) | asset-pipeline MCP `asset_generate` | 프롬프트 작성, 후보 1차 선별(이미지는 볼 수 있음) |
-| 참조 편집(표정·포즈 변형) | Codex imagegen, Grok imagine | asset-pipeline MCP, `workflow_id` 명시 | 참조와 결과 비교 |
+| 참조 편집(표정·포즈 변형) | Codex imagegen | asset-pipeline MCP, `workflow_id` 명시 | 참조와 결과 비교 |
 | 픽셀 스프라이트·걷기 애니메이션 | ComfyUI + Aseprite | asset-pipeline MCP | Pixel Gate 결과 확인 |
 | 효과음 | Stable Audio 3 | asset-pipeline MCP, SFX | 프롬프트 작성(소리는 들을 수 없음) |
 | 시나리오·대사·로어 | Gemini Argon | `agy` CLI, 읽기 전용 | 용어집·세계관 일관성 검수 |
@@ -239,7 +239,7 @@ asset-pipeline은 정지 이미지와 효과음만 만든다. 프레임이 이�
 진행 표시는 PR이 main에 들어간 시점 기준이다.
 
 1. ✅ (PR 8) **PR 8 정리:** WAV 검사와 폴링 지시문 수정은 v2에서도 쓴다. 머지한다.
-2. ✅ (PR 10) **hyperfusion에서 옮겨 오기:** 외부 CLI 어댑터(codex, agy, grok), 비밀 차단과 마스킹을 `scripts/lib/`로 줄여 옮긴다.
+2. ✅ (PR 10) **hyperfusion에서 옮겨 오기:** 외부 CLI 어댑터(codex, agy), 비밀 차단과 마스킹을 `scripts/lib/`로 줄여 옮긴다.
 3. ✅ (PR 11) **전문가 호출 스크립트:** `scripts/consult.mjs`에 `review`(codex 읽기 전용, 결론 없이 diff와 검사 결과만 전달, 지적별 처분)와 `write`(agy Argon)를 만든다.
 4. ✅ (PR 12) **대사 파이프라인:** 대사 JSON 스키마, 용어집 검사, `dialogue-to-dtl.mjs` 변환기. narrative brief의 수용 검사는 이 `--check`로 자동 생성된다.
 5. ✅ **애셋 스크립트:** `scripts/assets.mjs`가 매니페스트 항목의 `prompt`와 작업 파일의 `asset_pipeline`(종류, 길이, workflow, 참조)을 읽어 asset-pipeline MCP 서버를 stdio로 직접 띄우고 brief → route → generate → inspect를 한 프로세스 안에서 돈다(서버가 죽으면 STARTING run의 자식을 추적할 수 없어서). `--candidates N --seed S`로 후보 여러 개를 순서대로 만들고(ComfyUI는 GPU 하나라 동시 실행하지 않음), 후보는 `HFGS_HOME/assets/<task_id>/`에 모아 규격 검사를 붙인다. 사람이 고른 것만 `pick --approved`로 매니페스트 경로에 들어간다. 실패하면 재시도 없이 멈춘다. 가짜 MCP 서버로 흐름을 테스트하고, 실제 asset-pipeline에 붙여 SFX(Stable Audio 3, 1.49초 스테레오 WAV, 규격 OK)와 NONPIXEL_IMAGE(krea2_base 초상화) 후보 생성까지 확인했다. 실측: ComfyUI 이미지 결과는 1024×1024·알파 없음·913KB라 매니페스트(256×256, 투명, 512KB)와 맞지 않는다. 크기·용량은 리드가 변환해 `pick --from`으로 넘길 수 있지만 배경 제거는 "변환만"의 범위를 넘는다. asset-pipeline의 초상화 전달(리사이즈 + 배경 제거)은 프로젝트 SOT의 `delivery_profile`과 `project_contract_required`가 있어야 켜지므로 10단계에서 다룬다.

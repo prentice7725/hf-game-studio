@@ -20,7 +20,7 @@ scripts/
   setup.mjs                게임 저장소에 설치
   lib/                     외부 모델 CLI를 읽기 전용 전문가로 부르는 공통 부분(hyperfusion에서 옮겨 옴)
     cli.mjs                플래그 확인, 결과 JSON 꺼내기, 읽기 전용 지시문, 호출(invoke)
-    adapters/              codex(리뷰, 기본 Sol), agy(글쓰기·리뷰, 기본 Gemini Argon high), grok(리뷰)
+    adapters/              codex(리뷰, 기본 Sol), agy(글쓰기·리뷰, 기본 Gemini Argon high), claude(글쓰기·리뷰), gemini-api(글쓰기·번들 리뷰)
     checks.mjs             수용 검사 명령 실행(셸 없이 인자 배열로, task.mjs와 consult.mjs가 같이 씀)
     redaction.mjs          보내는 프롬프트의 비밀값·개인정보 가리기
     env.mjs, platform.mjs  CLI에 넘길 환경변수 제한, 실행 파일 찾기와 Windows 명령줄 길이
@@ -155,7 +155,7 @@ wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 
 | balance-data, economy-data | Claude | 스키마(+`expect`) | `schema` |
 | level | Claude | 스키마(`schema` 있을 때) | |
 | art-image | asset-pipeline | PNG 매니페스트 | `assets_manifest`, `asset_pipeline` |
-| art-edit | asset-pipeline(Codex·Grok CLI provider) | PNG 매니페스트 | 위 + `reference_image` 또는 `reference_images`, `workflow_id` |
+| art-edit | asset-pipeline(Codex CLI provider) | PNG 매니페스트 | 위 + `reference_image` 또는 `reference_images`, `workflow_id` |
 | sfx | asset-pipeline | WAV 매니페스트 | `assets_manifest`, `asset_pipeline` |
 | web-code | 리드 | game/ Vitest, 빌드, 구조 검사 | [웹 본편](lead/web.md) |
 | web-scene | 리드 | web-code와 화면 검사 | `screenshot` 또는 `no_visual_check` |

@@ -31,21 +31,22 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 ```json
 {
   "team": {
-    "pool": ["codex", "claude", "grok", "gemini"],
+    "pool": ["codex", "claude", "gemini"],
     "gemini_backend": "api",
     "deputies": 2,
     "specialists": [
       {"role":"systems-designer","provider":"gemini","assignment":"입력과 출력, 경계값을 표로 작성"},
       {"role":"ui-designer","provider":"claude","assignment":"비어 있는 상태와 오류 복구 흐름 설계"},
       {"role":"gameplay-programmer","provider":"codex","assignment":"상태 전이 함수와 테스트 코드 초안 작성"},
-      {"role":"qa-engineer","provider":"grok","assignment":"각 수용 기준의 반례와 재현 절차 작성"}
+      {"role":"qa-engineer","provider":"codex","assignment":"각 수용 기준의 반례와 재현 절차 작성"}
     ],
     "context":"재고 상한은 20개다. 넘치는 수량은 보관하지 않는다."
   }
 }
 ```
 
-- Codex·Claude·Grok은 기존 읽기 전용 CLI 어댑터를 쓴다. Gemini는 사용자 요청에 따라 team.gemini_backend에 agy 또는 api를 넣는다. 지정하지 않으면 HFGS_GEMINI_BACKEND, 그다음 agy 순이다. [경로별 설정](consult.md#gemini-호출-경로)을 확인한다. API는 파일을 읽지 못하므로 설계 발췌를 team.context에 넣는다. 키나 비밀값은 넣지 않는다. 실행 전 studio.mjs plan의 gemini_adapter를 확인한다. 다른 공급자로 대체하면 안 되는 역할에는 provider를 gemini로 고정한다.
+- 기본 배정은 QA와 품질 검토에 Codex, 경제 설계에 Gemini를 우선한다. 이전 작업에 지원이 종료된 공급자가 지정되어 있으면 해당 설정을 수정하고 계획을 다시 만든다.
+- Codex와 Claude는 기존 읽기 전용 CLI 어댑터를 쓴다. Gemini는 사용자 요청에 따라 team.gemini_backend에 agy 또는 api를 넣는다. 지정하지 않으면 HFGS_GEMINI_BACKEND, 그다음 agy 순이다. [경로별 설정](consult.md#gemini-호출-경로)을 확인한다. API는 파일을 읽지 못하므로 설계 발췌를 team.context에 넣는다. 키나 비밀값은 넣지 않는다. 실행 전 studio.mjs plan의 gemini_adapter를 확인한다. 다른 공급자로 대체하면 안 되는 역할에는 provider를 gemini로 고정한다.
 - 특정 provider를 지정하면 해당 공급자만 시도한다. 자동 배정은 직무별 우선순위와 pool 순서로 로컬 실행 가능 여부를 확인한다. 실행 전 확인 실패 시 다음 후보를 고른다. 호출 후 실패하면 다른 서비스에 같은 내용을 자동 재전송하지 않는다. 전문가는 읽기 전용이며 실행 중 저장소 변경이 감지되면 결과를 폐기한다.
 - team을 쓰는 글 작업은 writer를 none으로 지정해 동일한 글을 두 번 위임하지 않는다. 이미지·소리의 최종 생성은 기존 asset-pipeline 절차에 맡긴다. 코드를 실제로 병렬 변경하는 독립 작업은 [웨이브](waves.md) 절차로 격리한다.
 
@@ -53,10 +54,10 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 
 스킬 루트에서 총괄이 `node scripts/studio.mjs` 뒤에 아래 인수를 붙여 실행한다.
 
-- `doctor TASK_ID`는 후보와 선택한 Gemini 경로를 점검한다. ID를 생략하면 네 공급자의 기본 설정을 검사한다. ready는 실행 전 검사 결과이며 인증과 잔여 한도는 확인되지 않는다. MCP 경고도 확인한다.
-- 실제 호출이 허용된 경우에만 `smoke claude`처럼 codex, claude, grok, agy, gemini-api 중 하나를 지정한다. 임시 Git 저장소에서 한 번 호출하며 비용이 발생할 수 있다. `smoke codex`는 셸로 임시 파일의 임의 값을 읽어야 통과한다. 다른 어댑터는 고정된 JSON 응답을 검사한다. 셸 명령이 모두 실패하면 `CODEX_SHELL_UNVERIFIED`로 멈춘다. 조직에서 자동 호출을 허용한 경우 `agy models`에서 모델 ID를 확인하고 `HFGS_AGY_MODEL`을 지정한다. 예를 들어 `gemini-4-neon-high`가 목록에 있을 때 이 값을 쓸 수 있다. 작업별 `team.models.gemini`가 우선한다. 개인 구독 agy 자동 호출은 금지한다. Gemini API에는 GEMINI_API_KEY와 HFGS_GEMINI_MODEL이 필요하다.
+- `doctor TASK_ID`는 후보와 선택한 Gemini 경로를 점검한다. ID를 생략하면 세 공급자의 기본 설정을 검사한다. ready는 실행 전 검사 결과이며 인증과 잔여 한도는 확인되지 않는다. MCP 경고도 확인한다.
+- 실제 호출이 허용된 경우에만 `smoke claude`처럼 codex, claude, agy, gemini-api 중 하나를 지정한다. 임시 Git 저장소에서 한 번 호출하며 비용이 발생할 수 있다. `smoke codex`는 셸로 임시 파일의 임의 값을 읽어야 통과한다. 다른 어댑터는 고정된 JSON 응답을 검사한다. 셸 명령이 모두 실패하면 `CODEX_SHELL_UNVERIFIED`로 멈춘다. 조직에서 자동 호출을 허용한 경우 `agy models`에서 모델 ID를 확인하고 `HFGS_AGY_MODEL`을 지정한다. 예를 들어 `gemini-4-neon-high`가 목록에 있을 때 이 값을 쓸 수 있다. 작업별 `team.models.gemini`가 우선한다. 개인 구독 agy 자동 호출은 금지한다. Gemini API에는 GEMINI_API_KEY와 HFGS_GEMINI_MODEL이 필요하다.
 - `status TASK_ID`로 최근 보고서 경로와 pending, usage를 읽는다. attempts는 재시도를 포함한 호출별 기록이다. usage는 측정된 값의 합이며 missing에 미측정 건수가 있다. duration_ms는 병렬 호출 시간도 더한다.
-- 통합하기 전에 `retry TASK_ID S2=grok`처럼 실패한 역할과 허용 후보를 명시한다. 성공한 전문가는 유지한다. 전문가 결과가 추가되면 이미 검토한 부책임자는 같은 공급자에서 다시 검토한다. 실패한 부책임자는 따로 지정한다. 저장소나 Gemini 경로가 바뀌면 재시도하지 않는다. 실행 중 강제 종료됐다면 프로세스 종료와 변경 내역을 확인하고 start --restart로 다시 시작한다.
+- 통합하기 전에 `retry TASK_ID S2=claude`처럼 실패한 역할과 허용 후보를 명시한다. 성공한 전문가는 유지한다. 전문가 결과가 추가되면 이미 검토한 부책임자는 같은 공급자에서 다시 검토한다. 실패한 부책임자는 따로 지정한다. 저장소나 Gemini 경로가 바뀌면 재시도하지 않는다. 실행 중 강제 종료됐다면 프로세스 종료와 변경 내역을 확인하고 start --restart로 다시 시작한다.
 - 통합 후 예를 들어 `resolve TASK_ID "S1=accept:재고 상한 반영" "S2=handled:총괄이 초과 수량 테스트 작성" "D1=revise:중복 검사를 합침"`을 실행한다. 보고서의 모든 역할을 한 번씩 포함한다. 제출 건은 accept, revise, reject 중 하나와 구체적인 근거를 쓴다. 실패 건은 총괄이 직접 처리한 뒤 handled로 기록한다. 보고서가 바뀌거나 결정이 빠지면 verify가 차단된다. resolved 뒤에도 검증과 독립 리뷰가 남는다.
 
 ## 문샷 기획과 반론
@@ -76,7 +77,7 @@ Luna, 하위 등급, auto, 미확인 모델은 총괄을 맡을 수 없다. task
 }
 ```
 
-기획자는 총괄과 다른 계열, 반론자는 기획자와 다른 계열을 우선한다. 고정 provider가 있으면 우선하며 같은 계열일 수도 있다. 기획자에게는 총괄 허용 모델의 계열과 등급을 적용한다. Grok 기획자를 쓰려면 운영자가 승인한 상위 추론 모델 ID를 HFGS_MOONSHOT_GROK_MODELS에 쉼표로 구분해 지정하고 team.models.grok에도 실제 ID를 넣는다. 총괄 권한은 부여하지 않는다. Gemini는 선택한 경로의 적격 모델을 team.models.gemini에 지정한다.
+기획자는 총괄과 다른 계열, 반론자는 기획자와 다른 계열을 우선한다. 고정 provider가 있으면 우선하며 같은 계열일 수도 있다. 기획자에게는 총괄 허용 모델의 계열과 등급을 적용한다. Gemini는 선택한 경로의 적격 모델을 team.models.gemini에 지정한다.
 
 기획자의 result.ideas에 10X, Moonshot, Impossible 세 안이 모두 있어야 반론자를 호출한다. 반론자는 기획안만 추가로 받고 같은 세 키로 반례와 반증 방법을 돌려준다. 이후 부책임자가 양쪽을 검토한다. 기획 실패 시 기획자만 retry하면 대기한 반론이 이어진다. 반론만 실패하면 해당 역할만 retry한다. 총괄은 resolve 이유에 등급별 판단과 재검토 조건을 기록한다. 아이디어 채택만으로 구현하거나 GDD를 수정하지 않는다.
 

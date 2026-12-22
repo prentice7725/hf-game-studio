@@ -191,7 +191,8 @@ test('asset_pipeline: 쓸 수 없는 작업, 잘못된 project_id, 모르는 필
  assert.throws(()=>plan({...example('merc-data.json'),asset_pipeline:{project_id:'a',...ok}},{repo}),/art-image·art-edit·sfx 작업에만/);
  assert.throws(()=>plan({...g,asset_pipeline:{project_id:'../x',...ok}},{repo}),/project_id/);
  assert.throws(()=>plan({...g,asset_pipeline:{project_id:'a'}},{repo}),/output_class/);
- assert.throws(()=>plan({...g,asset_pipeline:{project_id:'a',...ok,provider:'grok'}},{repo}),/알 수 없는 필드: provider/);
+ assert.throws(()=>plan({...g,asset_pipeline:{project_id:'a',...ok,workflow_id:'grok_imagine'}},{repo}),/지원하지 않는 asset_pipeline.workflow_id/);
+ assert.throws(()=>plan({...g,asset_pipeline:{project_id:'a',...ok,provider:'codex'}},{repo}),/알 수 없는 필드: provider/);
  assert.throws(()=>plan({...g,asset_pipeline:'merc-guild'},{repo}),/형식/);
 });
 
@@ -710,7 +711,7 @@ test('vNext: 독립 검토가 없으면 완료할 수 없다',t=>{
  fs.writeFileSync(path.join(reports,'other.json'),JSON.stringify(other));
  assert.equal(finish(input,opts).status,'BLOCKED');
  const auto={...reviewInputFromTask(input.task_id,{env}),reviewer:'auto'};
- const isolated={...env,HFGS_CODEX_BIN:path.join(dir,'missing-codex'),HFGS_CLAUDE_BIN:path.join(dir,'missing-claude'),HFGS_GROK_BIN:path.join(dir,'missing-grok'),HFGS_GEMINI_MODEL:'gemini-test',GEMINI_API_KEY:''};
+ const isolated={...env,HFGS_CODEX_BIN:path.join(dir,'missing-codex'),HFGS_CLAUDE_BIN:path.join(dir,'missing-claude'),HFGS_GEMINI_MODEL:'gemini-test',GEMINI_API_KEY:''};
  assert.throws(()=>review(auto,{env:isolated,invoke:assert.fail}),/REVIEWER_REQUIRED/);
  const result=review(auto,{env:{...isolated,GEMINI_API_KEY:'fake'},invoke:(adapter,{prompt,options})=>{
   assert.equal(options.model,'gemini-test');

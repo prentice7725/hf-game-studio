@@ -12,9 +12,9 @@
 //        리뷰의 작성자 기본값과 리뷰어 기본값(작성자와 다른 계열), 글을 따로 맡길지가 여기서 정해진다.
 //   node scripts/consult.mjs review --task <task_id> [--reviewer ...] [--author ...] [--model M] [--effort E]
 //        task.mjs verify를 통과한 작업 기록에서 저장소·기준 커밋·수용 기준·수용 검사를 읽는다(verify가 이 명령을 출력한다).
-//   node scripts/consult.mjs review --base <ref> [--repo DIR] [--reviewer codex|claude|agy|grok] [--author claude|codex|agy|gemini|grok] [--author-model M]
+//   node scripts/consult.mjs review --base <ref> [--repo DIR] [--reviewer codex|claude|agy] [--author claude|codex|agy|gemini] [--author-model M]
 //        [--criteria "AC1: ..."]... [--criteria-file F] [--check "<명령>"]... [--model M] [--effort E]
-//   node scripts/consult.mjs write <write-brief.json> [--repo DIR] [--writer agy|gemini-api|gemini|claude|codex|grok] [--model M] [--effort E]
+//   node scripts/consult.mjs write <write-brief.json> [--repo DIR] [--writer agy|gemini-api|gemini|claude|codex] [--model M] [--effort E]
 //        gemini는 HFGS_GEMINI_BACKEND를 따른다. gemini-api는 API 키로 직접 호출한다.
 //   review·write 공통: [--timeout-minutes N] 전문가 호출의 시간 제한(1~120분, 기본 리뷰 20분·글 30분). 큰 변경이나 긴 글이면 늘린다.
 //   node scripts/consult.mjs dispose <report.json> F1=act "F2=dismissed:이유" "AC5=confirmed:확인 내용" ...
@@ -36,7 +36,7 @@ import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
 import {reserveStudioCall} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
-import {familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
+import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
 
 function fail(m){throw Object.assign(Error(m),{usage:true});}
@@ -81,7 +81,7 @@ const REVIEW_ORDERS=[
  'Your FINAL message must be only the JSON object matching result_schema. Write summary, issue and suggestion in Korean.'
 ];
 // agy는 프롬프트를 명령줄로만 받아(Windows 32,767자) diff를 작게 넣는다. 나머지는 파일을 직접 읽게 한다.
-const DIFF_MAX={codex:200000,claude:200000,grok:200000,agy:12000};
+const DIFF_MAX={codex:200000,claude:200000,agy:12000};
 
 export function reviewPrompt({criteria,base,diff,untracked,changed,checks,notes=[],reviewer}){
  const max=DIFF_MAX[reviewer]??50000,cut=diff.length>max;
@@ -211,6 +211,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  }
  author??=host;
  if(author===host)authorModel??=hostModel(host,env);
+ if(unsupportedModel(author)||unsupportedModel(authorModel))fail('지원하지 않는 작성자 또는 모델');
  if(reviewer==='auto'){
   if(!taskState||model)fail('AUTO_REVIEW_REQUIRES_TASK: --reviewer auto requires a verified task and no --model');
   reviewer=taskReviewer(familyOf(author,authorModel),env,taskState.plan.execution.review);
@@ -224,7 +225,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const adapter=ADAPTERS[reviewer];
  if(!adapter)fail(`알 수 없는 리뷰어: ${reviewer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
  // Inline review requires the verified task bundle.
- if(adapter.reader==='inline'&&!taskState)fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, grok, agy 중에서 고를 것`);
+ if(adapter.reader==='inline'&&!taskState)fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, agy 중에서 고를 것`);
  if(taskState&&reviewer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');
  const noId=criteria.find(c=>!/^AC\d+:/.test(c));
@@ -233,6 +234,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(taskState&&reviewer==='agy'&&env.HFGS_AGY_BUNDLE_VERIFIED_VERSION){
   options.payloadMode='temp-dir';options.verifiedVersion=env.HFGS_AGY_BUNDLE_VERIFIED_VERSION;
  }
+ if(unsupportedModel(model))fail('지원하지 않는 리뷰 모델');
  const reviewerModel=model??adapter.DEFAULT_MODEL??null;
  const reviewerFamily=taskState?(familyOf(null,reviewerModel)??'unknown'):familyOf(reviewer,reviewerModel);
  if(taskState?.plan.execution.review==='cross_family'&&reviewerFamily==='unknown')fail('REVIEW_MODEL_UNVERIFIED');
@@ -295,7 +297,7 @@ export function write(brief,{repo,writer,model,effort,host,timeoutMs},{invoke=in
  checkWriteBrief(brief);
  host??=resolveHost({env}).host;
  if(!writer){
-  if(hostFamily(host,env)==='google')fail(`리드(${HOSTS[host].label})가 Google 계열이라 글은 리드가 직접 씀. 다른 모델의 글이 필요하면 --writer claude|codex|grok으로 정할 것`);
+  if(hostFamily(host,env)==='google')fail(`리드(${HOSTS[host].label})가 Google 계열이라 글은 리드가 직접 씀. 다른 모델의 글이 필요하면 --writer claude|codex으로 정할 것`);
   writer='gemini';
  }
  if(writer==='gemini'){
@@ -303,6 +305,7 @@ export function write(brief,{repo,writer,model,effort,host,timeoutMs},{invoke=in
   model??=brief.gemini_model;
  }
  if(writer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
+ if(unsupportedModel(model))fail('지원하지 않는 작가 모델');
  const adapter=ADAPTERS[writer];
  if(!adapter)fail(`알 수 없는 작가: ${writer} (가능: ${Object.keys(ADAPTERS).join(', ')})`);
  const picked=brief.context_sections??{};

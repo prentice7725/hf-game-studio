@@ -54,7 +54,7 @@ test('리뷰어 기본값은 작성자와 다른 계열이고, agy는 마지막�
  assert.equal(pickReviewer('anthropic'),'codex');
  assert.equal(pickReviewer('openai'),'claude');
  assert.equal(pickReviewer('google'),'codex');
- assert.equal(pickReviewer('openai',['codex','agy','grok']),'grok');
+ assert.equal(pickReviewer('openai',['codex','grok']),null);
  assert.equal(pickReviewer('openai',['codex','agy']),'agy');
  assert.equal(pickReviewer('openai',['codex']),null);
 });

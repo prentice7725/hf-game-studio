@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 이미지·효과음 애셋이 매니페스트 규격에 맞는지 검사한다. 생성 모델(Grok, asset-pipeline 등)의 결과를 사람이 보기 전에 기계적으로 거른다.
+// 이미지·효과음 애셋이 매니페스트 규격에 맞는지 검사한다. asset-pipeline의 결과를 사람이 보기 전에 기계적으로 거른다.
 // 사용법: node tools/hfgs/check-assets.mjs <매니페스트.json> [--only <파일 경로> ...]
 // 매니페스트 형식:
 //   {"assets":[{"file":"assets/merc/idle.png","width":128,"height":128,"alpha":true,"max_kb":256},
