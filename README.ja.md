@@ -93,7 +93,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 ### アセットと画面のチェック
 
 - `node scripts/assets.mjs generate A.json B.json --repo GAME` で複数の作業を一つの MCP セッションで処理できます。`reference_images` には編集元を先頭に、参考画像を後ろに指定します。上限は選択したワークフローが決めます。実験的なワークフローには `workflow_id` を指定し、利用者の明示的な承認を得てから `--allow-experimental` を使います。
-- 画像候補の比較用に、チェッカーボード背景の HTML シートを生成します。`assets.mjs sheet` で再生成でき、取り込み前に候補の SHA-256 を確認して承認します。PNG のマニフェストに `"min_alpha_ratio": 0.15` を指定すると、完全に透明な画素が 15% 以上あることを確認します。 [アセットの手順](docs/lead/assets.md)
+- 画像候補の比較用に、暗い市松模様の PNG と Markdown を生成します。HTML は `--format html` で選べます。`assets.mjs batch BATCH.json` で開始し、`progress ID` で確認、`resume ID` で未送信の作業を再開できます。`assets.mjs sheet` で再生成でき、取り込み前に候補の SHA-256 を確認して承認します。PNG のマニフェストに `"min_alpha_ratio": 0.15` を指定すると、完全に透明な画素が 15% 以上あることを確認します。 [アセットの手順](docs/lead/assets.md)
 - `--ready-selector` で Phaser のシーンの準備を待ち、`--steps steps.json` で同じページ上のクリック、状態待ち、中間スクリーンショットを順に実行します。 [シナリオの例](docs/lead/prototype.md)
 
 ### 実験(v3、試行中)

@@ -4,6 +4,32 @@
 
 **읽을 때:** `art-image`·`art-edit`·`sfx` 작업을 할 때.
 
+## 장기 배치와 세션 재개
+
+생성 전에 전체 작업 목록과 후보 수, 실험 워크플로 사용 여부를 확인한다. 배치 파일의 `tasks`에는 배치 파일이 있는 폴더를 기준으로 작업 JSON 경로를 적는다. 작업 ID와 납품 경로는 각기 달라야 한다. 아래 예는 작업 두 개에 각각 후보 두 장, 총 네 건까지 제출한다.
+
+```json
+{
+  "id": "portraits-01",
+  "tasks": ["ash.json", "luna.json"]
+}
+```
+
+```bash
+node "$HFGS/scripts/assets.mjs" batch portraits.json --repo "$REPO" --candidates 2 --seed 42
+node "$HFGS/scripts/assets.mjs" progress --repo "$REPO"
+node "$HFGS/scripts/assets.mjs" progress portraits-01 --repo "$REPO"
+node "$HFGS/scripts/assets.mjs" resume portraits-01 --repo "$REPO"
+```
+
+- `generate`도 자동으로 배치 ID를 만든다. stderr에 표시되는 ID 또는 작업 노트의 `batch.id`를 다음 세션에 전달한다. `--json`으로 기계가 읽을 기록을 출력한다. 기존 generate JSON은 작업별 노트 형식을 유지한다.
+- `HFGS_HOME` 기본값은 `~/.hf-game-studio`다. 같은 홈과 게임 저장소에서 이어 간다. `runs/<id>/run.json`에 작업 카드 경로와 해시, 승인한 후보 수·시드·실험 플래그, 후보별 의도 ID·run_id·검수 상태·SHA-256을 기록한다. `assets/<task_id>.json`은 제출과 반입의 원본 기록이다. 두 기록과 작업 카드, 매니페스트, 참조 이미지, 후보 파일을 보존한다.
+- ID 없는 `progress`는 현재 게임 저장소의 마지막 체크포인트 목록을 최신순으로 보여 준다. `progress ID`는 원격 호출 없이 로컬 기록에서 `progress.md`와 배치 시트를 재구성한다. 한 페이지에 최대 16개 후보를 표시한다. 예를 들어 `3-#2`는 세 번째 작업의 두 번째 후보다. 효과음은 원본 링크로 확인한다.
+- `resume`은 이미 제출한 후보의 run_id부터 조회한다. 실행 중이면 기존 실행만 기다린다. 규격과 기술 QA를 통과한 후보는 건너뛰고 승인했던 수량 중 제출하지 않은 후보만 남은 순서대로 만든다. 완료된 배치에서 반복 호출해도 다시 생성하지 않는다. 새 세션에서 후보 수, 시드, 워크플로 또는 실험 동의를 바꿀 수 없다.
+- `PENDING`은 기존 ID로 조회할 작업, `PARTIAL`은 후보가 일부 준비된 작업, `QUEUED`는 미시작 작업이다. `MANUAL_CHECK`는 ID 수신 전 응답 유실이다. 제출 여부를 확인할 때까지 자동 재전송하지 않는다. `BLOCKED`는 실패·검토 대기·규격 불일치 등의 이유를 먼저 확인한다. 동일 ID의 새 배치를 만들거나 노트를 삭제해 재시도하지 않는다.
+- `REVIEW`는 사람이 원본을 검토할 단계다. Asset Pipeline의 채택이 필요하면 채택 후 `status TASK.json`으로 갱신한다. 사용자가 승인한 원본의 SHA-256으로만 기존 `pick`을 호출한다. `PICKED`는 반입 영수증이 있는 작업이다. 배치 재개는 자동 반입하지 않는다.
+- 같은 배치와 작업의 동시 실행은 차단한다. 같은 호스트에서 종료가 확인된 프로세스의 잠금만 복구한다.
+
 ## 후보 생성과 복구
 
 `asset_pipeline`에 `project_id`와 `output_class`를 지정한다. 효과음(`SFX`)은 `duration_seconds`로 길이를 정한다. 음악·음성은 사양서로 다룬다. 참조 편집에는 `workflow_id`와 단일 `reference_image` 또는 순서가 있는 `reference_images` 배열을 적는다. 배열의 첫 항목은 편집 원본이고 나머지는 시각 기준본이다. 모든 참조는 게임 저장소 안의 파일이며 작업 범위 밖에 둔다.
@@ -16,8 +42,9 @@ node "$HFGS/scripts/assets.mjs" sheet TASK.json --repo "$REPO"
 ```
 
 - 작업별 납품 파일은 하나다. `generate`에 작업 파일을 여러 개 주면 같은 게임 저장소의 작업을 하나의 Asset Pipeline MCP 세션에서 순서대로 처리한다. `--candidates N`은 작업당 후보 수이며 기본 1개, 최대 8개다. `--seed S`를 지정하면 각 작업에서 같은 시작 시드를 쓴다. 작업마다 기존 후보 기록과 상태를 유지한다.
-- 사용자에게 해당 작업과 워크플로의 실험 실행을 명시적으로 승인받은 경우에만 `generate`에 `--allow-experimental`을 추가한다. 플래그는 호출에 포함된 모든 작업에 적용되므로 각 작업의 `workflow_id`와 사용자 승인을 확인한다. 스크립트는 워크플로와 플래그, 기록 시각을 제출 노트에 저장한다.
-- 이미지 후보 생성 뒤에는 원본·기준본·후보를 체커보드 위에 배치한 HTML 비교 시트가 저장된다. 후보 번호와 SHA-256을 함께 표시하며, 이미지를 누르면 원본 해상도로 열 수 있다. `status`로 후보를 복구한 뒤에는 `sheet`로 다시 만들 수 있다.
+- 사용자에게 해당 작업과 워크플로의 실험 실행을 명시적으로 승인받은 경우에만 `generate` 또는 `batch`에 `--allow-experimental`을 추가한다. 플래그는 호출에 포함된 모든 작업에 적용되므로 각 작업의 `workflow_id`와 사용자 승인을 확인한다. 스크립트는 워크플로와 플래그, 기록 시각을 제출 노트에 저장한다.
+- 이미지 후보 생성 뒤에는 원본·기준본·후보를 어두운 체크무늬 위에 배치한 PNG와 Markdown 검수 파일이 저장된다. Markdown에서 원본 링크와 전체 SHA-256을 확인한다. SRC는 원본, R1 등은 기준본, #1 등은 후보 번호다. VIEW는 미리보기 전용, QA!는 규격 또는 기술 검토 문제, OK는 검수 가능 표시다. 사용자의 승인은 별도다. `sheet`로 재생성하거나 `sheet TASK.json --format html`로 기존 HTML을 선택한다. PNG는 추가 설치가 필요 없다. JPEG·WebP 참조를 PNG에 합성하려면 Playwright와 Chromium이 필요하다. 사용할 수 없으면 참조는 Markdown에서 원본으로 표시하고 PNG에는 후보만 합성한다.
+- `--json`에서 기본 `comparison_sheet`는 Markdown 경로, `comparison_png`는 PNG 경로다. HTML 모드에서는 `comparison_sheet`가 HTML 경로다.
 - `PIXEL_STATIC`은 `resolution` 키를 유지한다. `krea2_pixel64`를 명시하면 `[64,64]`, 크기 미지정이면 `null`이다. 납품 크기 128을 생성 크기로 쓰지 않는다. `alpha`와 `max_kb`는 납품 조건으로 유지한다.
 - 제출 전 후보별 의도를 `HFGS_HOME/assets/<task_id>.json`에 기록한다. 중단 후에는 두 번째 명령으로 저장된 `run_id`만 조회한다. ID 없이 `UNKNOWN`이면 의도 ID·시드·워크플로·시각을 서버 기록과 수동 대조한다. 작업 재시도 때도 재제출하지 않는다.
 - 기한 내 `STARTING`·`RUNNING`만 반복 조회한다. 실패·차단·시간 초과·알 수 없는 상태·무결성 오류·납품 역할 불명·기술 검토 대기 시 후속 후보 생성도 중단한다.

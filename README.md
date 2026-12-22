@@ -145,7 +145,9 @@ Codex Persistent 모드에서는 [Parallel Studio](docs/lead/persistent.md)를 �
 3. **선택** — `result_v1`의 QA와 납품 역할을 확인합니다. 투명 이미지는 `TRANSPARENT_DELIVERY`, 효과음은 `AUDIO_WAV`만 허용합니다. 실패한 원본은 진단용입니다. Pixel64는 마스터 승인과 해당 투명 납품본의 승인 근거도 필요합니다.
 4. **반입** — 사용자가 확인한 후보의 SHA-256과 실행 기록을 다시 대조합니다. 대상 경로나 기존 파일, 매니페스트 규격이 바뀌면 중단합니다. 반입 후에도 엔진의 `game_ready`는 자동으로 바뀌지 않습니다.
 
-여러 작업 JSON을 한 `generate` 호출에 넘기면 같은 게임 저장소의 작업들이 MCP 세션 하나를 공유합니다. 참조 편집에는 `reference_images` 배열의 첫 항목에 원본, 나머지에 기준본을 적습니다. 다중 참조는 해당 Asset Pipeline 워크플로가 지원하는 장수까지 전달됩니다. 이미지 후보 옆에 기준본을 체커보드로 비교하는 HTML 시트가 자동으로 생성되며, `sheet`로 다시 만들 수 있습니다. [애셋 작업 형식과 절차](docs/lead/assets.md)
+여러 작업 JSON을 한 `generate` 호출에 넘기면 같은 게임 저장소의 작업들이 MCP 세션 하나를 공유합니다. 참조 편집에는 `reference_images` 배열의 첫 항목에 원본, 나머지에 기준본을 적습니다. 다중 참조는 해당 Asset Pipeline 워크플로가 지원하는 장수까지 전달됩니다. 기본 검수 자료는 어두운 체크무늬 PNG 비교 시트와 원본 링크·SHA-256을 담은 Markdown입니다. 기존 HTML은 `sheet TASK.json --format html`로 만들 수 있습니다.
+
+장기 생성은 `assets.mjs batch BATCH.json`으로 시작하고 다음 세션에서 `progress ID`로 확인한 뒤 `resume ID`로 이어갑니다. 기존 `generate`도 배치 ID를 기록합니다. 제출한 후보는 다시 생성하지 않으며 사용자 승인과 원본 해시 검증을 거쳐야 반입됩니다. [애셋 작업 형식과 절차](docs/lead/assets.md)
 
 직접 실행할 때는 스튜디오 루트에서 아래 명령을 사용합니다. 마지막 명령은 사용자가 해당 후보를 승인한 경우에만 실행합니다.
 

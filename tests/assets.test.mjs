@@ -1,5 +1,6 @@
 // 애셋 스크립트 테스트. asset-pipeline MCP 서버를 흉내 내는 stdio JSON-RPC 서버를 띄워 brief → route → generate → inspect 흐름,
 // 후보 저장과 규격 검사, 사용자 승인 뒤 pick까지 본다. 실제 asset-pipeline은 부르지 않는다.
+import {assetBatch} from '../scripts/lib/asset-runs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,16 +8,18 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,comparisonSheet,noteFile,PENDING} from '../scripts/assets.mjs';
+import {crc32,deflateSync} from 'node:zlib';
+import {decodePng} from '../tools/check-assets.mjs';
 import {createHash} from 'node:crypto';
 import {STUDIO_ROOT} from '../scripts/task.mjs';
 
 const example=name=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',name)));
 
-// check-assets가 읽는 최소 PNG(IHDR만 맞으면 됨, CRC는 보지 않음)와 PCM WAV.
+// Real PNG scanlines for both checks and thumbnail rendering.
 export function png(width,height,colorType=6){
  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width,0);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=colorType;
- const chunk=(type,data)=>{const len=Buffer.alloc(4);len.writeUInt32BE(data.length);return Buffer.concat([len,Buffer.from(type,'latin1'),data,Buffer.alloc(4)]);};
- return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IEND',Buffer.alloc(0))]);
+ const chunk=(type,data)=>{const len=Buffer.alloc(4);len.writeUInt32BE(data.length);const body=Buffer.concat([Buffer.from(type),data]);const crc=Buffer.alloc(4);crc.writeUInt32BE(crc32(body));return Buffer.concat([len,body,crc]);};
+ return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.alloc((1+width*(colorType===6?4:3))*height))),chunk('IEND',Buffer.alloc(0))]);
 }
 export function wav(seconds,channels=2,rate=44100){
  const byteRate=rate*channels*2,data=Buffer.alloc(Math.round(seconds*byteRate));
@@ -33,6 +36,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 const project_id='merc-guild';
 const dir=process.env.FAKE_DIR,calls=path.join(dir,'calls.jsonl'),runs={};
+const saved=path.join(dir,'server-runs.json');
+if(process.env.FAKE_PERSIST&&fs.existsSync(saved))Object.assign(runs,JSON.parse(fs.readFileSync(saved)));
 const log=(name,args)=>fs.appendFileSync(calls,JSON.stringify({name,args})+'\\n');
 const reply=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');
 const tool=(id,value,isError=false)=>reply(id,{content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value)}],...(isError?{isError:true}:{structuredContent:value})});
@@ -60,12 +65,15 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   if(process.env.FAKE_RUN==='BLOCKED')return tool(msg.id,{status:'BLOCKED',run_id:null,outputs:[],review_items:['missing provider']});
   const run_id=String(Object.keys(runs).length+1).padStart(32,'0');
   runs[run_id]={left:Number(process.env.FAKE_PENDING??1),seed:args.seed};
+  if(process.env.FAKE_PERSIST)fs.writeFileSync(saved,JSON.stringify(runs));
   return tool(msg.id,{run_id,status:'RUNNING',workflow_id:args.brief.workflow_preferences?.id??'anima_base',outputs:[],review_items:[]});
  }
  if(name==='asset_inspect_run'){
   const run=runs[args.run_id];
   if(!run)return tool(msg.id,'Unknown run_id',true);
-  if(run.left-->0)return tool(msg.id,{project_id,run_id:args.run_id,status:run.left%2?'STARTING':'RUNNING',outputs:[]});
+  const pending=run.left-->0;
+  if(process.env.FAKE_PERSIST)fs.writeFileSync(saved,JSON.stringify(runs));
+  if(pending)return tool(msg.id,{project_id,run_id:args.run_id,status:run.left%2?'STARTING':'RUNNING',outputs:[]});
   const ext=process.env.FAKE_EXT??'.png',out=path.join(dir,args.run_id+ext),other=path.join(dir,args.run_id+'.flac');
   fs.copyFileSync(path.join(dir,'sample'+ext),out);fs.writeFileSync(other,'x');
   if(process.env.FAKE_RAW){fs.mkdirSync(path.join(dir,'010_generation'),{recursive:true});fs.writeFileSync(path.join(dir,'010_generation','gen_00001_.png'),'raw-'+args.run_id);}
@@ -451,7 +459,12 @@ test('여러 작업이 MCP 세션을 공유하고 다중 참조·실험 동의·
  });
  assert.ok(submitted.every(c=>c.args.brief.workflow_preferences.allow_experimental===true));
  const sheet=fs.readFileSync(a.comparison_sheet,'utf8');
- assert.match(sheet,/repeating-conic-gradient/);
+ assert.match(a.comparison_sheet,/\.md$/);
+ assert.match(sheet,/!\[후보 비교\]/);
+ const {width,rgba}=decodePng(fs.readFileSync(a.comparison_png));
+ assert.equal(width,288*3);
+ assert.equal(rgba[(width*16+16)*4],43);
+ assert.equal(rgba[(width*16+32)*4],66);
  assert.ok(sheet.includes(uniform)&&sheet.includes(a.candidates[0].sha256));
  assert.equal(fs.existsSync(path.join(dir,a.file)),false);
 });
@@ -838,4 +851,213 @@ test('adoption: a saved legacy preview transitions to the new contract without a
  await h.choose();
  assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
  assert.equal(h.calls.filter(n=>n==='asset_generate').length,1);
+});
+
+function batchFixture(t){
+ const h=harness(t),id='party';
+ const file=path.join(h.dir,'unit.json');
+ fs.writeFileSync(file,JSON.stringify(h.task));
+ const execute=(command,extra={})=>assetBatch(command,id,{...h.options,files:[file],...extra});
+ const checkpoint=path.join(h.env.HFGS_HOME,'runs',id,'run.json');
+ return {...h,execute,checkpoint,card:file};
+}
+
+test('배치 CLI: 새 프로세스에서 기존 run만 조회하고 중단된 후보와 다음 작업을 정확히 한 번 제출한다',t=>{
+ const {dir,env}=repo(t);
+ const server=fake(t,{env:{FAKE_PENDING:'1',FAKE_PERSIST:'1'}});
+ const tasks=['merc-portrait-pipeline.json','merc-portrait-variant.json'];
+ for(const file of tasks)fs.writeFileSync(path.join(dir,file),JSON.stringify(example(file)));
+ const spec=path.join(dir,'batch.json');
+ fs.writeFileSync(spec,JSON.stringify({id:'party',tasks}));
+ const run=(...args)=>spawnSync(process.execPath,[path.join(STUDIO_ROOT,'scripts','assets.mjs'),...args,'--repo',dir,'--json','--interval','0'],
+  {encoding:'utf8',env:{...env,HFGS_ASSET_MCP:JSON.stringify(server.server)}});
+ const first=run('batch',spec,'--candidates','2','--seed','20','--timeout','0');
+ assert.equal(first.status,1,first.stderr);
+ const partial=JSON.parse(first.stdout);
+ assert.deepEqual(partial.tasks.map(t=>t.status),['PENDING','QUEUED']);
+ const list=run('progress');
+ assert.equal(list.status,0,list.stderr);
+ const rows=JSON.parse(list.stdout);
+ assert.equal(rows[0].id,'party');
+ assert.deepEqual(rows[0].counts,{PENDING:1,QUEUED:1});
+ const before=partial.tasks[0].candidates[0];
+ assert.ok(before.run_id);
+ assert.equal(before.seed,20);
+ const result=run('resume','party');
+ assert.equal(result.status,0,result.stderr);
+ const done=JSON.parse(result.stdout);
+ assert.deepEqual(done.tasks.map(t=>t.status),['REVIEW','REVIEW']);
+ assert.equal(done.tasks[0].candidates[0].intent_id,before.intent_id);
+ assert.deepEqual(server.calls().filter(c=>c.name==='asset_generate').map(c=>c.args.seed),[20,21,20,21]);
+ assert.equal(server.calls().filter(c=>c.name==='asset_inspect_run'&&c.args.run_id===before.run_id).length,2);
+ const num=server.calls().length;
+ assert.equal(run('resume','party').status,0);
+ assert.equal(run('progress','party').status,0);
+ assert.equal(run('batch',spec).status,1);
+ assert.equal(server.calls().length,num);
+ const root=path.join(env.HFGS_HOME,'runs','party');
+ const md=fs.readFileSync(path.join(root,'progress.md'),'utf8');
+ assert.match(md,/comparison-.*\.png/);
+ assert.match(md,new RegExp(done.tasks[1].candidates[1].sha256));
+ assert.equal(fs.existsSync(path.join(dir,'assets')),false);
+ const hash=done.tasks[0].candidates[0].sha256;
+ const picked=run('pick',path.join(dir,tasks[0]),'1','--approved','--sha256',hash);
+ assert.equal(picked.status,0,picked.stderr);
+ const saved=JSON.parse(fs.readFileSync(path.join(root,'run.json')));
+ assert.equal(saved.tasks[0].status,'PICKED');
+ assert.equal(saved.tasks[0].picked.sha256,hash);
+ assert.equal(server.calls().filter(c=>c.name==='asset_generate').length,4);
+});
+
+test('배치: 응답 유실 시 run_id 없이 자동 재제출 금지, 노트 유실과 체크포인트 변경도 차단',async t=>{
+ const h=batchFixture(t);
+ h.hooks.generate=()=>{throw Error('lost response');};
+ const first=await h.execute('batch');
+ assert.equal(first.run.tasks[0].status,'MANUAL_CHECK');
+ assert.equal((await h.execute('resume')).stopped,true);
+ h.check();
+ fs.unlinkSync(h.file);
+ await assert.rejects(h.execute('resume'),/노트 유실/);
+ const saved=JSON.parse(fs.readFileSync(h.checkpoint));
+ saved.plan.candidates=2;
+ fs.writeFileSync(h.checkpoint,JSON.stringify(saved));
+ await assert.rejects(h.execute('resume'),/체크포인트/);
+ h.check();
+});
+
+test('배치: 진행 조회는 로컬 전용이고 원본 해시와 승인, 반입 영수증을 유지한다',async t=>{
+ const h=batchFixture(t);
+ const {run}=await h.execute('batch');
+ const entry=run.tasks[0],calls=h.calls.length;
+ await h.execute('progress');
+ await h.execute('resume');
+ assert.equal(h.calls.length,calls);
+ assert.equal(entry.status,'REVIEW');
+ const html=await comparisonSheet(h.task,{...h.options,format:'html'});
+ assert.match(fs.readFileSync(html,'utf8'),/repeating-conic-gradient/);
+ assert.match(fs.readFileSync(entry.comparison_sheet,'utf8'),new RegExp(h.sha256));
+ await assert.rejects(h.choose({approved:false}),/--approved/);
+ await assert.rejects(h.choose({sha256:'0'.repeat(64)}),/--sha256/);
+ const file=h.read().candidates[0].candidate;
+ const bytes=fs.readFileSync(file);
+ fs.appendFileSync(file,'x');
+ await assert.rejects(h.execute('resume'),/해시/);
+ fs.writeFileSync(file,bytes);
+ h.check();
+ await h.choose();
+ const result=await h.execute('resume');
+ assert.equal(result.run.tasks[0].status,'PICKED');
+ assert.equal(result.run.tasks[0].picked.sha256,h.sha256);
+ assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+ assert.equal(h.calls.filter(n=>n==='asset_generate').length,1);
+});
+
+test('배치: 실행 중 동시 재개 및 카드 변경 거절, 종료된 프로세스의 잠금 복구',async t=>{
+ const h=batchFixture(t);
+ let release,entered;
+ const barrier=new Promise(resolve=>{entered=resolve;});
+ h.hooks.generate=async()=>{entered();await new Promise(resolve=>{release=resolve;});return {status:'RUNNING',run_id:h.id};};
+ const active=h.execute('batch');
+ await barrier;
+ await assert.rejects(h.execute('resume'),/동시 실행/);
+ release();await active;
+ const exited=spawnSync(process.execPath,['-e',''],{encoding:'utf8'});
+ assert.equal(exited.status,0);
+ for(const file of [h.file,h.checkpoint])fs.writeFileSync(file+'.lock',JSON.stringify({pid:exited.pid,host:os.hostname()}));
+ await h.execute('resume');
+ fs.writeFileSync(h.card,JSON.stringify({...h.task,objective:'changed'}));
+ await assert.rejects(h.execute('resume'),/변경/);
+ h.check();
+});
+
+test('16개 작업을 6번째 제출 직후 중단하고 재개해도 후보와 검수 자료는 한 번씩만 생성',async t=>{
+ const h=harness(t),manifest=path.join(h.dir,h.task.assets_manifest);
+ const m=JSON.parse(fs.readFileSync(manifest)),base=target(h.task,{repo:h.dir}).spec;
+ const files=Array.from({length:16},(_,i)=>{
+  const file='assets/portraits/unit-'+i+'.png',task_id='unit-'+i;
+  m.assets.push({...base,file});
+  const card=path.join(h.dir,task_id+'.json');
+  fs.writeFileSync(card,JSON.stringify({...h.task,task_id,scope:{paths:[file]}}));
+  return card;
+ });
+ fs.writeFileSync(manifest,JSON.stringify(m));
+ const runs=new Map(),submitted=[];
+ let interrupted=false;
+ const client={async call(name,args){
+  if(name==='asset_generate'){
+   const run_id=String(runs.size+1).padStart(32,'0');
+   submitted.push(args.brief.asset_id);
+   runs.set(run_id,{...h.answer,run_id});
+   return {run_id,status:'RUNNING'};
+  }
+  if(name==='asset_inspect_run'){
+   if(runs.size===6&&!interrupted){interrupted=true;throw Error('lost connection');}
+   return structuredClone(runs.get(args.run_id));
+  }
+  return h.options.client.call(name,args);
+ }};
+ const run=cmd=>assetBatch(cmd,'sixteen',{...h.options,files,client});
+ const paused=await run('batch');
+ assert.equal(paused.stopped,true);
+ assert.equal(paused.run.tasks[5].status,'PENDING');
+ assert.equal(paused.run.tasks[6].status,'QUEUED');
+ const done=await run('resume');
+ assert.equal(done.stopped,false);
+ assert.equal(done.run.tasks.filter(t=>t.status==='REVIEW').length,16);
+ const report=fs.readFileSync(done.report,'utf8');
+ const sheet=report.match(/\]\((comparison-\w+\.png)\)/)[1];
+ const image=decodePng(fs.readFileSync(path.join(path.dirname(done.report),sheet)));
+ assert.deepEqual([image.width,image.height],[4*288,4*304]);
+ await run('resume');
+ assert.equal(submitted.length,16);
+ assert.equal(new Set(submitted).size,16);
+ assert.equal(fs.existsSync(path.join(h.dir,'assets')),false);
+});
+
+test('배치: 채택 상태가 바뀌면 미리보기 시트를 갱신하고 승인한 원본만 반입한다',async t=>{
+ const h=batchFixture(t);
+ adoptionAnswer(h,'CANDIDATE');
+ const {run}=await h.execute('batch');
+ const before=run.tasks[0].comparison_sheet;
+ assert.match(fs.readFileSync(before,'utf8'),/VIEW/);
+ await assert.rejects(h.choose());
+ adoptionAnswer(h,'ADOPTED');
+ await status(h.task,h.options);
+ const current=await h.execute('progress');
+ assert.equal(current.run.tasks[0].candidates[0].review,'ADOPTED');
+ assert.notEqual(current.run.tasks[0].comparison_sheet,before);
+ assert.match(fs.readFileSync(current.run.tasks[0].comparison_sheet,'utf8'),/채택됨/);
+ await assert.rejects(h.choose({approved:false}),/--approved/);
+ h.check();
+ await h.choose();
+ assert.equal(digest(fs.readFileSync(h.dest)),h.sha256);
+});
+
+test('배치: 재개 시 brief가 바뀌면 남은 후보를 제출하지 않는다',async t=>{
+ const h=batchFixture(t);
+ await h.execute('batch',{candidates:2,timeoutMs:0});
+ const client={async call(method,args){
+  const answer=await h.options.client.call(method,args);
+  if(method==='asset_build_brief')answer.brief.prompt='modified';
+  return answer;
+ }};
+ await assert.rejects(h.execute('resume',{client}),/brief/);
+ h.check();
+ assert.equal(h.read().candidates.length,1);
+});
+
+test('PNG 시트는 불투명 RGB와 반투명 픽셀을 구분해 합성한다',async()=>{
+ const {renderSheet}=await import('../scripts/lib/asset-sheet.mjs');
+ const data=Buffer.from(png(1,1));
+ const pos=data.indexOf('IDAT');
+ const payload=deflateSync(Buffer.from([0,243,43,43,128]));
+ const idat=Buffer.alloc(payload.length+12);
+ idat.writeUInt32BE(payload.length);idat.write('IDAT',4);payload.copy(idat,8);
+ idat.writeUInt32BE(crc32(idat.subarray(4,-4)),idat.length-4);
+ const half=Buffer.concat([data.subarray(0,pos-4),idat,data.subarray(-12)]);
+ const tiles=[half,png(1,1,2)].map((bytes,i)=>({badge:'#'+i,load:()=>({data:bytes})}));
+ const {width,rgba}=decodePng(await renderSheet(tiles));
+ const p=(width*16+16)*4;
+ assert.deepEqual([...rgba.subarray(p,p+4)],[143,43,43,255]);
+ assert.deepEqual([...rgba.subarray(p+288*4,p+288*4+4)],[0,0,0,255]);
 });

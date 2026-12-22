@@ -93,7 +93,7 @@ With [Parallel Studio](docs/lead/persistent.md) (Korean), approve scope, budget,
 ### Asset and screen checks
 
 - Run `node scripts/assets.mjs generate A.json B.json --repo GAME` to process multiple asset tasks in one MCP session. Use `reference_images` for an edit source followed by visual guides, within the selected workflow's supported limit. Experimental workflows require a named `workflow_id` and explicit user approval before using `--allow-experimental`.
-- Image candidates produce an HTML checkerboard comparison sheet. Use `assets.mjs sheet` to regenerate it and approve a candidate by its SHA-256 before import. Set `"min_alpha_ratio": 0.15` in a PNG manifest to require at least 15% fully transparent pixels. [Asset workflow](docs/lead/assets.md)
+- Image candidates produce a dark checkerboard PNG and a Markdown review file. HTML remains available with `--format html`. Start a named batch with `assets.mjs batch BATCH.json`, inspect it with `progress ID`, and continue unsubmitted work with `resume ID`. Use `assets.mjs sheet` to regenerate it and approve a candidate by its SHA-256 before import. Set `"min_alpha_ratio": 0.15` in a PNG manifest to require at least 15% fully transparent pixels. [Asset workflow](docs/lead/assets.md)
 - Use `--ready-selector` to wait for a Phaser scene and `--steps steps.json` to click, wait for a state, and capture intermediate screenshots in the same page. [Scenario example](docs/lead/prototype.md)
 
 ### Experiments (v3, being trialled)
