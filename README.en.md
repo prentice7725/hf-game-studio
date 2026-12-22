@@ -84,7 +84,11 @@ define the task → confirm the checks fail first → build → confirm the chec
 
 ### Several tasks at once (v4 draft, being trialled)
 
-When several tasks do not depend on each other, ask the lead to "run them as a wave". The lead splits the tasks into waves, workers on the same model as the lead build each task in its own working folder (a git worktree) at the same time, and only work that passed its checks and review is brought into the main repository. Work a person has to choose, such as images and sound, still runs one at a time. It costs more tokens, one worker's worth per task, and has not been run in a real session yet. See [docs/lead/waves.md](docs/lead/waves.md) (Korean).
+When several tasks do not depend on each other, ask the lead to "run them as a wave". The lead splits the tasks into waves, workers on the same model as the lead build each task in its own working folder (a git worktree) at the same time, and only work that passed its checks and review is brought into the main repository. Work a person has to choose, such as images and sound, still runs one at a time. Each additional worker uses more tokens. See [docs/lead/waves.md](docs/lead/waves.md) (Korean).
+
+### Parallel Studio in Codex Persistent mode
+
+With [Parallel Studio](docs/lead/persistent.md) (Korean), approve scope, budget, workers and local integration commits up front. Independent tasks run their initial checks in parallel and get separate worktrees. While art awaits approval, rules and UI work can continue. Once the approved art lands, the lead receives the gallery assignment automatically. Checked results land one at a time. We verified this flow with text files in a live Codex session.
 
 ### Asset and screen checks
 

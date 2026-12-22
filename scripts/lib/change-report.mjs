@@ -94,7 +94,7 @@ function readNow(root,rel) {
 // changed: 작업이 바꾼 경로(task.mjs verify가 계산한 목록). base는 작업을 시작한 커밋이다.
 // 작업을 시작할 때 이미 고쳐져 있던 파일은 그 차이까지 이 작업의 변경으로 보인다.
 export function classifyChanges(root,changed,{base='HEAD',git=gitOut,readBase,tracked}={}) {
- const atHead=tracked??new Set(git(root,['ls-tree','-r','--name-only','-z',base]).split('\0').filter(Boolean));
+ const atHead=tracked??new Set(changed.length?git(root,['ls-tree','-r','--name-only','-z',base]).split('\0'):[]);
  let reads=0,truncated=false;
  const read=readBase??(rel=>{try{return git(root,['show',`${base}:${rel}`]).replace(/\r\n/g,'\n');}catch{return null;}});
  const unknown=new Set();

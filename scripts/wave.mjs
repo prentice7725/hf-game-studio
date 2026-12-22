@@ -17,6 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {checkoutInfo,worktreeStatus} from './lib/git-state.mjs';
+import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
 import {plan,check,finish,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
 import {reportsDir} from './consult.mjs';
@@ -52,16 +54,26 @@ const lanesFrom=({owner,commands,serve})=>[
 ];
 const shown=c=>Array.isArray(c)?c.join(' '):String(c);
 
+function readTask(file,approvedTaskHash){
+ const input=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(approvedTaskHash!==undefined&&contractHash(input)!==approvedTaskHash)fail('TASK_CHANGED');
+ return input;
+}
+
+export function describePlan(p){
+ return {id:p.task_id,kind:p.kind,after:p.after??[],writes:writeSet(p),criteria:p.criteria_files.map(norm),
+   lanes:lanesFrom({owner:p.owner,commands:[...p.static_commands,...p.acceptance_commands].map(shown),serve:/screenshot\.mjs.*\s--serve\s/.test(p.acceptance_commands.map(shown).join('\n'))})};
+}
+
 // 작업 파일 하나를 웨이브 계산에 쓸 모양으로 바꾼다. 가능하면 task.mjs plan을 그대로 쓴다.
 // strict가 아니면(plan 명령) plan이 거절해도 계속한다: 마일스톤 전체를 미리 나눌 때는 앞 작업이 만들 파일(참조 이미지 등)이 아직 없다.
-function describe(file,{repo,host,warn,strict}){
+function describe(file,{repo,host,warn,strict,approvedTaskHash}){
  let input;
- try{input=JSON.parse(fs.readFileSync(file,'utf8'));}catch(e){fail(`작업 파일을 읽지 못함: ${file} (${e.message})`);}
+ try{input=readTask(file,approvedTaskHash);}catch(e){fail(`작업 파일을 읽지 못함: ${file} (${e.message})`);}
  const base={file:path.resolve(file),input};
  try{
   const p=plan(input,{repo,warn:m=>warn(`${input?.task_id??file}: ${m}`),baselineWarning:false,host});
-  return {...base,id:p.task_id,kind:p.kind,after:p.after??[],writes:writeSet(p),criteria:p.criteria_files.map(norm),
-   lanes:lanesFrom({owner:p.owner,commands:[...p.static_commands,...p.acceptance_commands].map(shown),serve:/screenshot\.mjs.*\s--serve\s/.test(p.acceptance_commands.map(shown).join('\n'))})};
+  return {...base,...describePlan(p)};
  }catch(e){
   if(strict)fail(`${input?.task_id??file}: ${e.message}`);
   const kind=loadKinds().kinds[input?.kind];
@@ -137,11 +149,11 @@ export function worktreePath(repo,taskId,env=process.env){
 }
 // --repo는 본 저장소의 루트여야 한다. 워크트리 안에서 웨이브를 다시 열면 들일 곳이 어긋난다.
 function mainRoot(repo,git){
- const top=git(repo,['rev-parse','--show-toplevel']).trim();
+ const {top,gitDir,common,head}=checkoutInfo(repo,git);
  if(!same(top,repo))fail(`--repo는 게임 저장소의 루트여야 함: ${top}`);
- if(!same(path.resolve(repo,git(repo,['rev-parse','--git-dir']).trim()),path.resolve(repo,git(repo,['rev-parse','--git-common-dir']).trim())))
-  fail('--repo가 워크트리임: 웨이브는 본 저장소에서 연다');
- return path.resolve(repo);
+ const shared=path.resolve(repo,common);
+ if(!same(gitDir,shared))fail('--repo가 워크트리임: 웨이브는 본 저장소에서 연다');
+ return {root:path.resolve(repo),shared,head};
 }
 // 끝나서 본 트리에 들어온 작업인지: 웨이브로 들였거나, 본 트리에서 한 작업씩 해서 verify를 통과했거나.
 const finished=(id,{repo,env})=>{
@@ -160,9 +172,10 @@ export function ignoredDirs(repo,{git=gitOut}={}){
 }
 const startCommand=(file,dir)=>['node',slashPath(path.join(STUDIO_ROOT,'scripts','task.mjs')),'start',slashPath(file),'--repo',slashPath(dir)].map(quote).join(' ');
 
-export function open(files,{parallel=false,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
- const root=mainRoot(repo,git);
- const tasks=loadTasks(files,{repo:root,host,warn,strict:true});
+export function open(files,{parallel=false,expectedHead,expectedBranch,approvedTaskHash,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
+ const {root,head}=mainRoot(repo,git);
+ if(expectedHead&&expectedHead!==head)fail('PARALLEL_BASE_CHANGED');
+ const tasks=loadTasks(files,{repo:root,host,warn,strict:true,approvedTaskHash});
  if(parallel||tasks.some(t=>t.input.execution?.parallel_write)){
   const sharedSettings=/(?:^|\/)(?:project\.godot|project\.settings|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|Gemfile\.lock|tsconfig(?:\.[^/]+)?\.json|vite\.config\.[^/]+|\.env(?:\.[^/]+)?)$|\.(?:tscn|scn|unity|uproject|lock)$/i;
   for(const t of tasks){
@@ -174,16 +187,22 @@ export function open(files,{parallel=false,repo=process.cwd(),env=process.env,gi
  const ended=tasks.filter(t=>finished(t.id,{repo:root,env})).map(t=>t.id);
  if(ended.length)fail(`이미 끝난 작업: ${ended.join(', ')} (다시 할 것이면 본 트리에서 task.mjs start --restart)`);
  // 워크트리는 HEAD에서 만들어진다. 커밋 안 된 변경(준비 변경, 앞 웨이브가 들인 것)은 워크트리에 없으므로 먼저 커밋돼 있어야 한다.
- const dirty=dirtyPaths(root,{git});
- if(dirty.length)fail(`WAVE_DIRTY: 본 트리에 커밋 안 된 변경 ${dirty.length}개(${list(dirty)}). 워크트리는 마지막 커밋에서 만들어져 이 변경이 빠진다. 사용자에게 커밋을 물은 뒤 다시 open`);
+ if(expectedBranch!==undefined){
+  const live=worktreeStatus(root,git);
+  if(live.branch!==expectedBranch||live.head!==head)fail('PARALLEL_BASE_CHANGED');
+  if(live.dirty)fail('PARALLEL_MAIN_DIRTY');
+ }else{
+  const dirty=dirtyPaths(root,{git});
+  if(dirty.length)fail(`WAVE_DIRTY: 본 트리에 커밋 안 된 변경 ${dirty.length}개(${list(dirty)}). 워크트리는 마지막 커밋에서 만들어져 이 변경이 빠진다. 사용자에게 커밋을 물은 뒤 다시 open`);
+ }
  const w=waves(tasks,{done:id=>finished(id,{repo:root,env})});
  if(w.length>1)fail(`WAVE_NOT_INDEPENDENT: 한 웨이브에 넣을 수 없음: ${w.slice(1).flat().map(t=>`${t.id}는 ${t.waits.map(x=>`${x.on} 뒤(${x.why})`).join(', ')}`).join('; ')}. wave.mjs plan이 나눈 대로 앞 웨이브를 들이고 커밋한 뒤 열 것`);
- const head=git(root,['rev-parse','HEAD']).trim();
- const known=new Set(git(root,['worktree','list','--porcelain']).split('\n').filter(l=>l.startsWith('worktree ')).map(l=>real(l.slice(9))));
+ let known;
+ const knownTrees=()=>known??=new Set(git(root,['worktree','list','--porcelain']).split('\n').filter(l=>l.startsWith('worktree ')).map(l=>real(l.slice(9))));
  const todo=tasks.map(t=>{
   const dir=worktreePath(root,t.id,env);
   if(!fs.existsSync(dir))return {t,dir,reused:false};
-  if(!known.has(real(dir)))fail(`WAVE_PATH_TAKEN: ${dir}가 이미 있는데 이 저장소의 워크트리가 아님. 확인하고 지운 뒤 다시 open`);
+  if(!knownTrees().has(real(dir)))fail(`WAVE_PATH_TAKEN: ${dir}가 이미 있는데 이 저장소의 워크트리가 아님. 확인하고 지운 뒤 다시 open`);
   const at=git(dir,['rev-parse','HEAD']).trim();
   if(at!==head)fail(`WAVE_STALE_WORKTREE: ${t.id}의 워크트리가 옛 커밋(${at.slice(0,7)})에 있음. 들일 것이 없으면 wave.mjs close --discard로 버리고 다시 open`);
   return {t,dir,reused:true};
@@ -234,19 +253,19 @@ function copyOver(src,dst){
 
 // 여러 작업을 한꺼번에 들인다. 하나라도 조건에 안 맞으면 아무것도 옮기지 않는다.
 // 옮긴 뒤에는 합친 트리에서 모든 작업의 정적·수용 검사를 다시 돌린다(작업끼리 서로를 깨뜨렸는지는 여기서만 드러난다).
-export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot}={}){
- const sourceRoot=mainRoot(repo,git);
+export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash}={}){
+ const {root:sourceRoot,shared,head:sourceHead}=mainRoot(repo,git);
  const root=previewRoot??sourceRoot;
  if(previewRoot){
-  const common=dir=>real(path.resolve(dir,git(dir,['rev-parse','--git-common-dir']).trim()));
-  if(same(root,sourceRoot)||!same(common(root),common(sourceRoot))||dirtyPaths(root,{git}).length||
-     git(root,['rev-parse','HEAD'])!==git(sourceRoot,['rev-parse','HEAD']))fail('INVALID_INTEGRATION_TREE');
+  const info=checkoutInfo(root,git);
+  if(same(root,sourceRoot)||!same(info.top,root)||!same(path.resolve(root,info.common),shared)||
+     info.head!==sourceHead)fail('INVALID_INTEGRATION_TREE');
  }
  if(unreviewed!==undefined&&!(typeof unreviewed==='string'&&unreviewed.trim()))fail('--unreviewed에는 리뷰 없이 들이는 이유를 적을 것');
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
  const problems=[],owner=new Map();
  const tasks=files.map(file=>{
-  const input=JSON.parse(fs.readFileSync(file,'utf8')),id=input?.task_id;
+  const input=readTask(file,approvedTaskHash),id=input?.task_id;
   const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env):fail(`task_id가 없거나 형식이 틀림: ${file}`);
   const dir=worktreePath(sourceRoot,id,env);
   if(!state)fail(`LAND_NOT_STARTED: ${id}의 시작 기록이 없음`);
@@ -270,16 +289,28 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  if(new Set(tasks.map(t=>t.id)).size!==tasks.length)fail('같은 task_id가 두 번 들어옴');
  // 본 트리 쪽: 이 작업이 바꾼 파일을 본 트리에서도 누가 바꿨으면(커밋했든 안 했든) 덮어쓰지 않는다.
  // 같은 작업을 다시 들이는 경우(통합 검사 실패 뒤 고침)는 지난번에 들인 내용 그대로일 때만 덮어쓴다.
- const mainDirty=dirtyPaths(root,{git}),mainHash=hashFiles(root,mainDirty);
+ const preview=previewRoot?worktreeStatus(root,git):null;
+ if(preview&&(preview.dirty||preview.branch!==null))fail('INVALID_INTEGRATION_TREE');
+ const mainDirty=preview?[]:dirtyPaths(root,{git}),mainHash=hashFiles(root,mainDirty);
+ const head=preview?.head??git(root,['rev-parse','HEAD']).trim();
+ if(head!==sourceHead)fail('LAND_BASE_CHANGED');
+ // Compare the two trees once per starting revision, even for large asset batches.
+ const differences=new Map([[head,new Set()]]);
+ for(const t of tasks){
+  if(!differences.has(t.state.head)){
+   const changed=git(root,['diff','--no-renames','--name-only','-z',t.state.head,head,'--']);
+   differences.set(t.state.head,new Set(changed.split('\0').filter(Boolean)));
+  }
+ }
  for(const t of tasks){
   const prev=same(t.state.land?.repo,root)?t.state.land.files:{};
   for(const f of new Set([...Object.keys(t.files),...Object.keys(prev)])){
    if(mainDirty.includes(f)){if(!(f in prev)||prev[f]!==(mainHash[f]??null))problems.push(`${t.id}: LAND_CONFLICT: ${f}가 본 트리에서 커밋 안 된 채 바뀌어 있음`);}
-   else if(blob(root,'HEAD',f)!==blob(root,t.state.head,f))problems.push(`${t.id}: LAND_CONFLICT: ${f}가 이 작업의 시작 커밋(${t.state.head.slice(0,7)}) 뒤에 본 트리에서 바뀜`);
+   else if(differences.get(t.state.head).has(f))problems.push(`${t.id}: LAND_CONFLICT: ${f}가 이 작업의 시작 커밋(${t.state.head.slice(0,7)}) 뒤에 본 트리에서 바뀜`);
   }
  }
  if(problems.length)fail(`들이지 않음(본 트리는 그대로):\n${problems.map(p=>'  '+p).join('\n')}`);
- const at=new Date().toISOString(),head=git(root,['rev-parse','HEAD']).trim();
+ const at=new Date().toISOString();
  for(const t of tasks){
   const prev=same(t.state.land?.repo,root)?t.state.land.files:{};
   // 지난번에 들였지만 이제는 이 작업의 변경이 아닌 파일은 본 트리의 커밋 상태로 되돌린다.
@@ -304,7 +335,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
 
 // 들인 작업의 워크트리를 지운다. 들이지 않았거나 들인 뒤에 더 바뀐 워크트리는 그 변경을 잃으므로 --discard 없이는 지우지 않는다.
 export function close(files,{repo=process.cwd(),env=process.env,git=gitOut,discard=false}={}){
- const root=mainRoot(repo,git);
+ const {root}=mainRoot(repo,git);
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
  const todo=files.map(file=>{
   const id=JSON.parse(fs.readFileSync(file,'utf8'))?.task_id;

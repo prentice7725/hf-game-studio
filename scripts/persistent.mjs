@@ -44,7 +44,15 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
  return {summary,digest,phases,thread,dir};
 }
 
-export function run(command,file,arg,options={}){
+// Keep the synchronous API for callers that cannot await a batch.
+export function run(command,file,arg,options){
+ return execute(command,file,arg,options,false);
+}
+export async function runAsync(command,file,arg,options){
+ return execute(command,file,arg,options,true);
+}
+
+function execute(command,file,arg,options={},concurrent){
  const env=options.env??process.env;
  const {summary,digest,phases,thread,dir}=campaign(file,options);
  if(command==='plan')return {summary,digest};
@@ -53,7 +61,10 @@ export function run(command,file,arg,options={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
  fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
- try{
+ const unlock=()=>fs.unlinkSync(lock);
+ if(concurrent)return Promise.resolve().then(advance).finally(unlock);
+ try{return advance();}finally{unlock();}
+ function advance(){
   const save=()=>{
    const tmp=stateFile+'.tmp';
    fs.writeFileSync(tmp,JSON.stringify(state,null,2),{mode:0o600});
@@ -70,7 +81,7 @@ export function run(command,file,arg,options={}){
    state=read(stateFile);
    if(state.thread!==thread||state.digest!==digest||contractHash({thread,summary:state.summary})!==digest)throw Error('CAMPAIGN_CHANGED_REAPPROVAL_REQUIRED');
   }
-  if(summary.orchestration)return parallelRun({command,arg,repo,env,phases,dir,state,save});
+  if(summary.orchestration)return parallelRun({command,arg,repo,env,phases,dir,state,save,concurrent});
   const index=state.completed.length;
   if(index===phases.length)return {status:'DONE',completed:state.completed};
   const {input,p,calls,task}=phases[index];
@@ -120,11 +131,11 @@ export function run(command,file,arg,options={}){
   start(next.input,{repo,env,campaign:{digest,thread,calls:next.calls},approvedPlan:planContract(next.p)});
   return {status:'CONTINUE',phase:state.completed.length+1,total:phases.length,task:next.task,
    task_id:next.p.task_id,calls:next.calls,work:'IMPLEMENT',questions:pending()};
- }finally{fs.unlinkSync(lock);}
+ }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const [cmd,file,arg]=process.argv.slice(2);
-  console.log(JSON.stringify(run(cmd,file,arg),null,2));
+  console.log(JSON.stringify(await runAsync(cmd,file,arg),null,2));
  }catch(e){console.error(e.message);process.exitCode=1;}
 }
