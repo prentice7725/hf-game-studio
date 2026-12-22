@@ -2,9 +2,11 @@
 // changes this queue, under the same approval lock as the serial runner.
 import fs from 'node:fs';
 import path from 'node:path';
-import {loadTasks,waves,open,land,gitOut,worktreePath} from '../wave.mjs';
+import {Worker} from 'node:worker_threads';
+import {describePlan,waves,open,land,gitOut,worktreePath} from '../wave.mjs';
 import {readState,writeState,homeDir,dirtyPaths,hashFiles,start,finish} from '../task.mjs';
 import {contractHash,planContract,callDirectory} from './execution.mjs';
+import {worktreeStatus} from './git-state.mjs';
 import {requireMode} from './persistent-host.mjs';
 
 export function parallelPlan(config,phases,repo){
@@ -17,9 +19,8 @@ export function parallelPlan(config,phases,repo){
  const cap=config.max_concurrent_jobs??4,writers=config.max_write_workers??Math.min(3,cap);
  if(!Number.isSafeInteger(cap)||cap<1||!Number.isSafeInteger(writers)||writers<1||writers>cap)
   throw Error('INVALID_PARALLEL_LIMIT');
- const tasks=loadTasks(phases.map(p=>p.task),{repo,host:'codex',strict:true,warn:()=>{}});
- for(const [i,t] of tasks.entries()){
-  if(contractHash(t.input)!==contractHash(phases[i].input))throw Error('TASK_CHANGED');
+ const tasks=phases.map(({p})=>describePlan(p));
+ for(const t of tasks){
   // Case-only aliases on Windows cannot own separate locks.
   for(const key of ['writes','criteria'])t[key]=t[key].map(f=>f.normalize('NFC').toLowerCase());
  }
@@ -27,24 +28,25 @@ export function parallelPlan(config,phases,repo){
  return {...policy,branch:branch(repo),mode:'parallel',max_concurrent_jobs:cap,max_write_workers:writers,local_commits:true,graph};
 }
 
-const head=dir=>gitOut(dir,['rev-parse','HEAD']).trim();
 const branch=dir=>gitOut(dir,['symbolic-ref','HEAD']).trim();
 const equal=(a,b)=>contractHash(a)===contractHash(b);
-function clean(repo){
- if(dirtyPaths(repo).length)throw Error('PARALLEL_MAIN_DIRTY');
+function clean(repo,expectedBranch){
+ const snapshot=worktreeStatus(repo,gitOut);
+ if(snapshot.dirty)throw Error('PARALLEL_MAIN_DIRTY');
+ if(expectedBranch!==undefined&&snapshot.branch!==expectedBranch)throw Error('PARALLEL_BASE_CHANGED');
+ return snapshot.head;
 }
 
 // Check a private copy of the proposed integration. Never reset the user's tree
 // when a check fails. Publish only the reviewed paths on the approved branch.
 function integrate(ctx,phase,active,job){
  const {repo,env,dir,state,save}=ctx;
- const id=job.id,base=head(repo);
- if(branch(repo)!==state.branch||base!==state.head)throw Error('PARALLEL_BASE_CHANGED');
- clean(repo);
+ const id=job.id,base=clean(repo,state.branch);
+ if(base!==state.head)throw Error('PARALLEL_BASE_CHANGED');
  const scratch=fs.mkdtempSync(path.join(dir,'integration-'));
  gitOut(repo,['worktree','add','--detach',scratch,base]);
  try{
-  const result=land([phase.task],{repo,env,previewRoot:scratch});
+  const result=land([phase.task],{repo,env,previewRoot:scratch,approvedTaskHash:active.contract.input_sha256});
   if(!result.ok)throw Error('INTEGRATION_FAILED: '+JSON.stringify(result.integration).slice(0,1200));
   const expected=active.verify.changed_hashes;
   const files=Object.keys(expected);
@@ -53,29 +55,26 @@ function integrate(ctx,phase,active,job){
    gitOut(scratch,['--literal-pathspecs','add','--',...files]);
    gitOut(scratch,['commit','-m','Parallel Studio '+id]);
   }
-  const revision=head(scratch);
+  const revision=clean(scratch,null);
   const changed=gitOut(scratch,['diff','--name-only','--no-renames','-z',base,revision]).split('\0').filter(Boolean);
   if(!equal(changed.sort(),files.sort()))throw Error('INTEGRATION_COMMIT_SCOPE_CHANGED');
-  clean(scratch);
   if(!equal(hashFiles(scratch,files),expected))throw Error('INTEGRATION_COMMIT_CHANGED');
   requireMode(env);
-  clean(repo);
-  if(head(repo)!==base||branch(repo)!==state.branch)throw Error('PARALLEL_BASE_CHANGED');
   job.publish={base,revision,files:expected,verification_id:active.verify.id};
   save();
-  publish(ctx,job,active);
+  publish(ctx,job,active,true);
  }finally{
   // Only the temporary worktree created above is disposable.
   gitOut(repo,['worktree','remove','--force',scratch]);
  }
 }
 
-function publish({repo,env,state,save},job,active){
+function publish({repo,env,state,save},job,active,fresh=false){
  const {base,revision,files,verification_id}=job.publish;
- clean(repo);
- if(branch(repo)!==state.branch||![base,revision].includes(head(repo)))throw Error('PARALLEL_BASE_CHANGED');
- if(head(repo)!==revision)gitOut(repo,['merge','--ff-only',revision]);
- if(head(repo)!==revision||!equal(hashFiles(repo,Object.keys(files)),files))throw Error('PUBLISH_CHANGED');
+ const current=clean(repo,state.branch);
+ if(current!==base&&(fresh||current!==revision))throw Error('PARALLEL_BASE_CHANGED');
+ if(current!==revision)gitOut(repo,['merge','--ff-only',revision]);
+ if(clean(repo,state.branch)!==revision||!equal(hashFiles(repo,Object.keys(files)),files))throw Error('PUBLISH_CHANGED');
  const at=new Date().toISOString();
  active.land={repo,at,head:revision,files,integration:{ok:true,at}};
  writeState(active,env);
@@ -127,7 +126,7 @@ function collect(ctx,phase,job){
  if(job.publish){
   if(!result.done||active.verify.id!==job.publish.verification_id||
      !equal(active.verify.changed_hashes,job.publish.files))throw Error('PUBLISH_VERIFICATION_CHANGED');
-  if(head(ctx.repo)===job.publish.revision)return publish(ctx,job,active);
+  if(clean(ctx.repo,ctx.state.branch)===job.publish.revision)return publish(ctx,job,active);
   // The original integration did not land. Re-check against the latest tree.
   delete job.publish;
  }
@@ -142,24 +141,89 @@ function collect(ctx,phase,job){
  job.status='READY';
 }
 
-function launch(ctx,phase,job){
+function prepare(ctx,phase,job){
  const {repo,env,state}=ctx;
  if(!job.path){
-  if(head(repo)!==state.head||branch(repo)!==state.branch)throw Error('PARALLEL_BASE_CHANGED');
   const dir=worktreePath(repo,job.id,env);
   if(fs.existsSync(dir)||readState(job.id,env))throw Error('WORKER_PATH_TAKEN');
-  const opened=open([phase.task],{repo,env,host:'codex',parallel:true});
+  const opened=open([phase.task],{repo,env,host:'codex',parallel:true,expectedHead:state.head,
+   expectedBranch:state.branch,approvedTaskHash:contractHash(phase.input)});
   job.path=opened.worktrees[0].path;
+  job.base=opened.head;
   job.missing=opened.missing;
   ctx.save();
  }
- if(!activeTask(ctx,phase,job)){
-  if(dirtyPaths(job.path).length)throw Error('WORKER_DIRTY_BEFORE_START');
-  start(phase.input,{repo:job.path,env,campaign:job.binding,approvedPlan:planContract(phase.p)});
+ if(activeTask(ctx,phase,job))return;
+ return {input:phase.input,options:{repo:job.path,campaign:job.binding,workerBase:job.base??state.head,
+  approvedPlan:planContract(phase.p),...(env===process.env?{}:{env})}};
+}
+
+function startWorker(workerData){
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker(new URL('./parallel-start.mjs',import.meta.url),{workerData});
+  let error;
+  worker.once('error',e=>{error=e;});
+  worker.once('exit',code=>{
+   if(error||code)reject(error??Error('WORKER_START_FAILED: '+code));
+   else resolve();
+  });
+ });
+}
+
+// Reserve lanes before starting any checks. A failed start frees its slot for
+// the next independent job. This cap limits setup threads, not dispatch size.
+export function selectBatch(state,concurrent){
+ const {max_concurrent_jobs,max_write_workers}=state.summary.orchestration;
+ const running=state.jobs.filter(j=>j.status==='RUNNING');
+ const free=Math.min(max_concurrent_jobs,max_write_workers)-running.length;
+ const limit=Math.min(free,concurrent?4:1);
+ const busy=new Set(running.flatMap(j=>j.lanes));
+ const done=new Set(state.jobs.filter(j=>j.status==='DONE').map(j=>j.id));
+ const batch=[];
+ for(const job of state.jobs){
+  if(batch.length>=limit)break;
+  if(!['QUEUED','READY'].includes(job.status)||job.waits.some(w=>!done.has(w.on))||job.lanes.some(l=>busy.has(l)))continue;
+  batch.push(job);
+  for(const lane of job.lanes)busy.add(lane);
  }
- job.status='RUNNING';
- return {task_id:job.id,task:phase.task,repo:job.path,owner:phase.p.owner,lanes:job.lanes,
-  remaining:phase.calls-job.spent,work:job.work,answers:state.questions.filter(q=>q.task_id===job.id&&q.answer)};
+ return batch;
+}
+
+function schedule(ctx,byId,dispatch){
+ const {state,save}=ctx;
+ function complete(job,error){
+  if(error){
+   job.status='BLOCKED';
+   job.error=error.message;
+  }else{
+   const phase=byId.get(job.id);
+   job.status='RUNNING';
+   dispatch.push({task_id:job.id,task:phase.task,repo:job.path,owner:phase.p.owner,lanes:job.lanes,
+    remaining:phase.calls-job.spent,work:job.work,answers:state.questions.filter(q=>q.task_id===job.id&&q.answer)});
+  }
+  save();
+ }
+ for(;;){
+  const batch=selectBatch(state,ctx.concurrent);
+  if(!batch.length)return;
+  const starts=[];
+  for(const job of batch){
+   try{starts.push({job,data:prepare(ctx,byId.get(job.id),job)});}
+   catch(e){complete(job,e);}
+  }
+  if(starts.filter(s=>s.data).length>1){
+   // No queue writes until every thread has exited, including on failure.
+   return Promise.allSettled(starts.map(({data})=>data&&startWorker(data))).then(results=>{
+    results.forEach((r,i)=>complete(starts[i].job,r.reason));
+    return schedule(ctx,byId,dispatch);
+   });
+  }
+  for(const {job,data} of starts){
+   try{if(data)start(data.input,data.options);}
+   catch(e){complete(job,e);continue;}
+   complete(job);
+  }
+ }
 }
 
 export function parallelRun(ctx){
@@ -168,10 +232,8 @@ export function parallelRun(ctx){
  const config=state.summary.orchestration;
  const byId=new Map(phases.map(phase=>[phase.p.task_id,phase]));
  if(!state.jobs){
-  clean(repo);
-  state.branch=branch(repo);
-  if(state.branch!==config.branch)throw Error('PARALLEL_BASE_CHANGED');
-  state.head=head(repo);
+  state.branch=config.branch;
+  state.head=clean(repo,state.branch);
   state.jobs=config.graph.map(node=>({...node,status:'QUEUED',
    binding:{digest:state.digest,thread:state.thread,calls:byId.get(node.id).calls}}));
   save();
@@ -196,7 +258,6 @@ export function parallelRun(ctx){
    const job=jobFor(id);
    if(command==='retry'?job.status!=='BLOCKED':!['RUNNING','NEEDS_USER'].includes(job.status))
     throw Error('INVALID_JOB_STATUS: '+id);
-
   }
   for(const id of ids){
    const job=jobFor(id);
@@ -212,21 +273,13 @@ export function parallelRun(ctx){
    save();
   }
  }
- if(command!=='status'){
-  const running=jobs.filter(j=>j.status==='RUNNING');
-  const busy=new Set(running.flatMap(j=>j.lanes));
-  for(const job of jobs){
-   if(running.length>=Math.min(config.max_concurrent_jobs,config.max_write_workers))break;
-   if(!['QUEUED','READY'].includes(job.status)||job.waits.some(w=>jobFor(w.on).status!=='DONE')||
-      job.lanes.some(l=>busy.has(l)))continue;
-   try{
-    dispatch.push(launch(ctx,byId.get(job.id),job));
-    running.push(job);
-    for(const lane of job.lanes)busy.add(lane);
-   }catch(e){job.status='BLOCKED';job.error=e.message;}
-   save();
-  }
- }
+ const scheduled=command!=='status'&&schedule(ctx,byId,dispatch);
+ if(scheduled)return scheduled.then(()=>report(state,dispatch));
+ return report(state,dispatch);
+}
+
+function report(state,dispatch){
+ const {jobs}=state;
  const outstanding=pending(state);
  const status=jobs.every(j=>j.status==='DONE')?'DONE':jobs.some(j=>j.status==='RUNNING')?'CONTINUE':
   outstanding.length?'NEEDS_USER':'BLOCKED';

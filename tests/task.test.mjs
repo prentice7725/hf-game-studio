@@ -1,6 +1,7 @@
 // 작업 컨트롤러 테스트. 예시 작업 파일이 모두 plan을 통과하고, 위험한 입력은 거절되고,
 // start(red-first)와 verify(검사·범위·기준 파일 불변)가 실제 git 저장소에서 기대대로 동작하는지 본다.
-import {run as runPersistent} from '../scripts/persistent.mjs';
+import {run as runPersistent,runAsync as runPersistentAsync} from '../scripts/persistent.mjs';
+import {selectBatch} from '../scripts/lib/parallel.mjs';
 import {requireMode} from '../scripts/lib/persistent-host.mjs';
 import {reserveStudioCall} from '../scripts/lib/execution.mjs';
 import test from 'node:test';
@@ -857,9 +858,24 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
   fs.writeFileSync(file,JSON.stringify(data));
   return file;
  };
+ // The first two start checks must overlap while the lead owns the lock.
+ // Later verify/integration checks see the file and do not use the barrier.
+ const baseline=(id,peer)=>node(`
+  const fs=require('node:fs'),path=require('node:path'),home=${JSON.stringify(env.HFGS_HOME)};
+  if(fs.existsSync('${id}.txt'))process.exit(0);
+  if(!fs.existsSync(path.join(home,'campaigns','parallel','lock')))process.exit(2);
+  fs.writeFileSync(path.join(home,'${id}.baseline'),String(process.pid));
+  const until=Date.now()+60000;
+  while(!fs.existsSync(path.join(home,'${peer}.baseline'))){
+   if(Date.now()>until)process.exit(2);
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);
+  }
+  process.exit(1);
+ `.trim().replace(/\s+/g,' '));
  const inputs=new Map();
  const phases=['art','rules','music','ui','gallery'].map(id=>{
-  const target=id+'.txt',cmd=node("process.exit(require('fs').existsSync('"+target+"')?0:1)");
+  const target=id+'.txt',cmd=id==='art'?baseline(id,'rules'):id==='rules'?baseline(id,'art'):
+   node("process.exit(require('fs').existsSync('"+target+"')?0:1)");
   const after=id==='ui'?['rules']:id==='gallery'?['art']:[];
   const input=codeTask({task_id:id,after,scope:{paths:[target]},acceptance_commands:[cmd],
    acceptance_map:{AC1:[cmd]},execution:{version:1,evidence:id==='art'?{AC1:['human']}:{}}});
@@ -871,8 +887,11 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
  const step=(cmd,arg)=>runPersistent(cmd,file,arg,{env,repo:dir});
  const job=(result,id)=>result.jobs.find(j=>j.id===id);
  const dispatched=(result,ids)=>assert.deepEqual(result.dispatch.map(j=>j.task_id),ids,JSON.stringify(result.jobs));
- const first=step('approve',step('plan').digest);
+ const first=await runPersistentAsync('approve',file,step('plan').digest,{env,repo:dir});
  dispatched(first,['art','rules']);
+ assert.equal(fs.existsSync(path.join(env.HFGS_HOME,'campaigns','parallel','lock')),false);
+ assert.notEqual(fs.readFileSync(path.join(env.HFGS_HOME,'art.baseline'),'utf8'),
+  fs.readFileSync(path.join(env.HFGS_HOME,'rules.baseline'),'utf8'));
  assert.notEqual(first.dispatch[0].repo,first.dispatch[1].repo);
  // Both workers must be alive before either can write. No model calls.
  const {execFile}=await import('node:child_process');
@@ -921,7 +940,12 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
  assert.equal(wait.status,'NEEDS_USER',JSON.stringify(wait.jobs));
  assert.deepEqual(wait.completed.map(c=>c.task_id),['rules','music','ui']);
  assert.equal(job(wait,'gallery').status,'QUEUED');
- recordEvidence(inputs.get('art'),{repo:job(first,'art').path,env,record:{type:'human',ac:'AC1',by:'user',decision:'confirmed',observation:'fixture accepted'}});
+ const art=job(first,'art').path;
+ const approveArt=()=>recordEvidence(inputs.get('art'),{repo:art,env,record:{type:'human',ac:'AC1',by:'user',decision:'confirmed',observation:'fixture accepted'}});
+ fs.writeFileSync(path.join(art,'art.txt'),'unverified edit');
+ assert.throws(approveArt,/VERIFICATION_CHANGED/);
+ fs.writeFileSync(path.join(art,'art.txt'),'art');
+ approveArt();
  const gallery=step('next','art');
  dispatched(gallery,['gallery']);
  complete(gallery,'gallery');
@@ -929,4 +953,55 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
  assert.equal(done.status,'DONE',JSON.stringify(done.jobs));
  assert.equal(done.completed.length,5);
  assert.deepEqual(dirtyPaths(dir),[]);
+});
+
+test('Parallel Studio: a broken baseline only blocks its job, releases its slot and keeps its dependents queued',async t=>{
+ const {dir,env:base}=gameRepo(t);
+ const env={...persistentEnv,HFGS_HOME:base.HFGS_HOME,CODEX_HOME:base.HFGS_HOME};
+ const write=(id,body)=>{
+  const file=path.join(env.HFGS_HOME,id+'.json');
+  fs.writeFileSync(file,JSON.stringify(body));
+  return file;
+ };
+ const phases=['broken','independent','follower','replacement'].map(id=>{
+  const cmd=node('process.exit('+(id==='broken'?2:1)+')');
+  const input=codeTask({task_id:id,scope:{paths:[id+'.txt']},after:id==='follower'?['broken']:[],
+   acceptance_commands:[cmd],acceptance_map:{AC1:[cmd]},execution:{version:1}});
+  return {task:write(id,input),calls:0};
+ });
+ const file=write('run',{id:'mixed',phases,budget:{calls:0},
+  orchestration:{mode:'parallel',max_write_workers:2,local_commits:true}});
+ const step=(command,arg)=>runPersistentAsync(command,file,arg,{repo:dir,env});
+ const {digest}=await step('plan');
+ await assert.rejects(step('approve','wrong'),/APPROVAL_MISMATCH/);
+ const result=await step('approve',digest);
+ assert.deepEqual(result.dispatch.map(j=>j.task_id),['independent','replacement'],JSON.stringify(result.jobs));
+ const jobs=new Map(result.jobs.map(j=>[j.id,j]));
+ assert.equal(jobs.get('broken').status,'BLOCKED');
+ assert.match(jobs.get('broken').error,/ACCEPTANCE_BROKEN/);
+ assert.equal(jobs.get('follower').status,'QUEUED');
+ assert.equal(jobs.get('follower').path,undefined);
+ assert.deepEqual((await step('next')).dispatch,[]);
+ assert.deepEqual((await step('status')).jobs,result.jobs);
+ assert.deepEqual(dirtyPaths(dir),[]);
+});
+
+test('Parallel Studio: reserve shared lanes before launch and respect both limits across batches',()=>{
+ const job=(id,lanes=[],status='QUEUED',waits=[])=>({id,lanes,status,waits});
+ const orchestration={max_write_workers:6,max_concurrent_jobs:7};
+ const jobs=[job('art',['asset-pipeline'],'NEEDS_USER'),job('gallery',[],'QUEUED',[{on:'art'}]),
+  job('live',['godot-editor'],'RUNNING'),job('playtest',['godot-editor']),
+  job('screen1',['local-server']),job('screen2',['local-server']),
+  job('code'),job('music',['asset-pipeline']),job('ui'),job('rules')];
+ const state={summary:{orchestration},jobs};
+ const ids=concurrent=>selectBatch(state,concurrent).map(j=>j.id);
+ assert.deepEqual(ids(true),['screen1','code','music','ui']);
+ assert.deepEqual(ids(false),['screen1']);
+ orchestration.max_write_workers=2;
+ assert.deepEqual(ids(true),['screen1']);
+ jobs[4].status='RUNNING';
+ assert.deepEqual(ids(true),[]);
+ jobs[0].status='DONE';
+ jobs[2].status='DONE';
+ assert.deepEqual(ids(true),['gallery']);
 });

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {worktreeStatus} from './lib/git-state.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,visualPaths} from './lib/checks.mjs';
@@ -585,7 +586,7 @@ export function writeState(state,env=process.env){
 
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
-export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
+export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,workerBase,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
  const model=hostModel(host,env);
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
@@ -599,7 +600,10 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
  if(old&&!old.verify?.ok&&!restart)fail(`이미 시작한 작업: ${stateFile(p.task_id,env)}. 이어서 하려면 check·verify를, 처음부터 다시 하려면 --restart`);
  if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env)}. 다시 열려면 --restart`);
- const dirty=p.execution?verificationPaths(repo,{head:head(repo,git)},git):dirtyPaths(repo,{git});
+ const initial=p.execution?verificationSnapshot(repo,{},git):null;
+ if(workerBase&&(initial?.head!==workerBase||initial.branch!==null))fail('WORKER_BASE_CHANGED');
+ if(workerBase&&initial.dirty)fail('WORKER_DIRTY_BEFORE_START');
+ const dirty=initial?.paths??dirtyPaths(repo,{git});
  const list=xs=>`${xs.slice(0,5).join(', ')}${xs.length>5?' ...':''}`;
  // 리뷰는 시작 커밋과 diff를 보므로, 범위 밖의 커밋 안 된 변경(준비 단계 애드온 등)이 리뷰 대상에 섞인다.
  const foreign=dirty.filter(f=>!inScope(f,[...p.scope,...p.allow_out_of_scope]));
@@ -608,11 +612,11 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const dirtyBefore=hashFiles(repo,dirty);
  let structureBefore=null;
  if(p.execution&&(p.change_profile??'PATCH')==='PATCH'){
-  try{structureBefore=changeReport(repo,{changed:dirty,profile:p.change_profile,base:head(repo,git),git});}
+  try{structureBefore=changeReport(repo,{changed:dirty,profile:p.change_profile,base:initial.head,git});}
   catch(e){structureBefore={error:String(e.message)};}
  }
  const criteriaBefore=p.execution?hashFiles(repo,p.criteria_files):null;
- if(old?.contract&&restart&&(old.head!==head(repo,git)||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
+ if(old?.contract&&restart&&(old.head!==initial.head||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
   fail('PLAN_CHANGED: v1 재시작은 기존 기준선과 파일 상태를 복원한 뒤 가능. 새 기준이 필요하면 사유를 기록하고 새 task_id로 시작');
  // 정적 검사는 수용 검사보다 먼저, 손대기 전 트리에서 모두 통과해야 한다. 원래 있던 위반을 눈감아 주는 기준선은 두지 않는다.
  const staticBase=checks(repo,p.static_commands,checkOptions(p));
@@ -641,7 +645,10 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
  const binding=old?.campaign??campaign;
- const state={...(binding?{campaign:binding}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:head(repo,git),
+ const final=workerBase?worktreeStatus(repo,git):null;
+ if(workerBase&&(final.head!==workerBase||final.branch!==null))fail('WORKER_BASE_CHANGED');
+ if(final?.dirty)fail('WORKER_DIRTY_BEFORE_START');
+ const state={...(binding?{campaign:binding}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.mode==='STUDIO'?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
@@ -734,7 +741,8 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const criteriaChanged=p.criteria_files.filter(f=>criteriaNow[f]!==(state.criteria_before[f]??null));
  if(criteriaChanged.length)errors.push(`검사 기준 파일이 바뀜: ${criteriaChanged.join(', ')} (되돌리고, 기준을 고쳐야 하면 별도 작업으로)`);
  // 범위: 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 본다.
- const now=state.contract?verificationPaths(repo,state,git):dirtyPaths(repo,{git}),nowHash=hashFiles(repo,now);
+ const snapshot=state.contract?verificationSnapshot(repo,state,git):null;
+ const now=snapshot?.paths??dirtyPaths(repo,{git}),nowHash=hashFiles(repo,now);
  const changed=now.filter(f=>!(f in state.dirty_before)||state.dirty_before[f]!==nowHash[f]);
  const allowed=[...p.scope,...p.allow_out_of_scope];
  const outOfScope=changed.filter(f=>!inScope(f,allowed));
@@ -743,7 +751,13 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const ok=!static_failed.length&&!failed.length&&!errors.length;
  // 변경 종류 보고(관측 전용): 새 의존성·테이블·소스 파일 같은 구조 변경을 알려 준다. 통과 여부는 바꾸지 않고, 실패해도 verify는 그대로다.
  let structure=null;
- try{structure=changeReport(repo,{changed,profile:p.change_profile,base:state.head,git,beforeChanges:state.structure_before?.changes??[]});}
+ try{
+  // At an unchanged, initially clean base, an untracked-only status already
+  // tells us every changed path is new. Otherwise inspect the original tree.
+  const onlyNew=snapshot&&snapshot.head===state.head&&!snapshot.tracked&&!Object.keys(state.dirty_before).length;
+  structure=changeReport(repo,{changed,profile:p.change_profile,base:state.head,git,
+   tracked:onlyNew?new Set():undefined,beforeChanges:state.structure_before?.changes??[]});
+ }
  catch(e){structure={mode:'observe-only',error:String(e.message).slice(0,200)};}
  if(state.contract&&(p.change_profile??'PATCH')==='PATCH'){
   const uncertain=Boolean(structure.error||structure.truncated||structure.unknown?.length||state.structure_before?.error||state.structure_before?.truncated||state.structure_before?.unknown?.length||
@@ -762,21 +776,29 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
  if(state.contract){
   state.verify.check_results=[...static_results,...results];
-  state.verify.id=verificationIdentity(repo,state,git);
+  // Bind to exactly the files checked above. Evidence and finish always take a fresh snapshot.
+  state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
  }
  writeState(state,env);
  return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};
 }
 
 // Include commits since start, deletions, untracked files and user changes present at start.
-function verificationPaths(repo,state,git){
- const tracked=git(repo,['diff','--name-only','--no-renames','-z',state.head,'--']).split('\0').filter(Boolean);
- const untracked=git(repo,['ls-files','--others','--exclude-standard','-z']).split('\0').filter(Boolean);
- return [...new Set([...tracked,...untracked,...Object.keys(state.dirty_before??{})])].sort();
+function verificationSnapshot(repo,state,git){
+ const current=worktreeStatus(repo,git);
+ const base=state.head??current.head;
+ // Status includes both index and worktree. When they differ, compare the
+ // actual files to the original base, including commits since start.
+ const tracked=current.tracked||base!==current.head
+  ?git(repo,['diff','--name-only','--no-renames','-z',base,'--']).split('\0').filter(Boolean):[];
+ return {...current,paths:[...new Set([...tracked,...current.untracked,...Object.keys(state.dirty_before??{})])].sort()};
+}
+function verificationDigest(state,head,files,criteria){
+ return contractHash({head,base:state.verify.base,plan:state.contract.plan_sha256,files,criteria});
 }
 export function verificationIdentity(repo,state,git=gitOut){
- return contractHash({head:head(repo,git),base:state.verify.base,plan:state.contract.plan_sha256,
-  files:hashFiles(repo,verificationPaths(repo,state,git)),criteria:hashFiles(repo,state.plan.criteria_files)});
+ const current=verificationSnapshot(repo,state,git);
+ return verificationDigest(state,current.head,hashFiles(repo,current.paths),hashFiles(repo,state.plan.criteria_files));
 }
 function executionState(input,{repo,env,root,host,git}){
  if(!TASK_ID.test(input?.task_id??''))fail('잘못된 task_id');

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {waves,strands,writeSet,worktreePath,ignoredDirs,open,land,close,reviewGap} from '../scripts/wave.mjs';
+import {gitOut,waves,strands,writeSet,worktreePath,ignoredDirs,open,land,close,reviewGap} from '../scripts/wave.mjs';
 import {recordEvidence,plan,start,verify,readState,STUDIO_ROOT} from '../scripts/task.mjs';
 
 const T=(id,o={})=>({id,after:[],writes:[`${id}.txt`],criteria:[],lanes:[],...o});
@@ -291,6 +291,7 @@ test('vNext parallel write protects the interface, isolates changes and integrat
  const left=build('parallel-left','src/left.txt','left'),right=build('parallel-right','src/right.txt','right');
  const shared=build('shared-settings','project.godot','settings');
  assert.throws(()=>open([left.file,shared.file],{repo:dir,env}),/PARALLEL_WRITE_LEAD_ONLY/);
+ assert.throws(()=>open([left.file],{repo:dir,env,approvedTaskHash:'stale'}),/TASK_CHANGED/);
  const opened=open([left.file,right.file],{repo:dir,env});
  const paths=opened.worktrees.map(w=>w.path);
  assert.notEqual(paths[0],paths[1]);
@@ -303,7 +304,15 @@ test('vNext parallel write protects the interface, isolates changes and integrat
   const v=verify(specs[i].input,{repo:paths[i],env});assert.equal(v.ok,true);
   recordEvidence(specs[i].input,{repo:paths[i],env,record:{type:'self_review',by:'lead',observation:'only one file',boundaries:'fixed interface',risks:'none'}});
  }
- const result=land([left.file,right.file],{repo:dir,env});
+ assert.throws(()=>land([left.file],{repo:dir,env,approvedTaskHash:'stale'}),/TASK_CHANGED/);
+ // New paths at an unchanged base must not incur a pair of rev-parses per file.
+ const commands=[];
+ const result=land([left.file,right.file],{repo:dir,env,git:(cwd,args)=>{
+  commands.push(args);
+  return gitOut(cwd,args);
+ }});
+ assert.equal(commands.filter(a=>a[0]==='rev-parse'&&a.some(v=>v.includes(':src/'))).length,0);
+ assert.equal(commands.filter(a=>a[0]==='diff'&&a.includes(opened.head)).length,0);
  assert.equal(result.ok,true);
  assert.equal(fs.readFileSync(path.join(dir,'src/left.txt'),'utf8'),'left');
  assert.equal(fs.readFileSync(path.join(dir,'src/right.txt'),'utf8'),'right');
