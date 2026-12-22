@@ -17,7 +17,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  const m=JSON.parse(bytes);
  if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
     !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
- const files=[],metrics=[],seen=new Set();
+ const files=[],claudeFrames=[],metrics=[],seen=new Set();
  let total=0;
  for(const item of m.files){
   const name=protectedFile(root,item.path);
@@ -38,6 +38,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
     if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
    }
    const id='frame-'+(files.length+1);
+   if(reviewer==='claude')claudeFrames.push({id,data});
    files.push({id,label:id,path:name,mimeType:'image/png',sha256:item.sha256});
   }else{
    const values=JSON.parse(data);
@@ -48,7 +49,8 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  }
  if(files.length){
   const media=files.map(({id,label})=>({id,label})),approvedInputs={root,files};
-  if(reviewer==='gemini-api')Object.assign(options,{media,approvedInputs});
+  if(reviewer==='claude')options.claudeFrames=claudeFrames;
+  else if(reviewer==='gemini-api')Object.assign(options,{media,approvedInputs});
   else if(reviewer==='agy'&&options.payloadMode==='temp-dir'&&env.HFGS_AGY_VISION_VERIFIED_VERSION&&files.length<=3)
    Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});
   else throw Error('REVIEW_VISION_UNAVAILABLE');

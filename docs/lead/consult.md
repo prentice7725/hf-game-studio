@@ -38,7 +38,7 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 
 ## 검증 재사용과 리뷰 종료
 
-실행 계약이 있는 작업의 `review --task`는 최근 60분 이내 통과한 `task verify`의 정적·수용 검사 결과를 재사용한다. 검증 전후 작업 트리가 같고 현재 검증 ID, 계획, 명령, 결과 해시, 런타임·환경, 루트 의존성 잠금 파일과 설치 메타데이터가 일치해야 한다. 보고서의 `checks_reused`를 확인한다. 검증본 자체가 달라졌으면 새로 verify한다. 환경 변경, 만료 또는 이전 기록이면 전체 명령을 실행한다. `task verify` 자체는 항상 전체 검사를 실행한다. 외부 서비스, 설치 폴더 내부 수동 편집 같은 미추적 입력에 의존하는 작업은 `HFGS_VERIFY_TTL_MINUTES=0`으로 재사용을 끈다.
+실행 계약이 있는 작업의 `review --task`는 최근 60분 이내 통과한 `task verify`의 정적·수용 검사 결과를 재사용한다. 검증 전후 작업 트리가 같고 현재 검증 ID, 계획, 명령, 결과 해시, 런타임·환경, 루트와 하위 프로젝트의 의존성 잠금 파일과 설치 메타데이터가 일치해야 한다. 보고서의 `checks_reused`를 확인한다. 검증본 자체가 달라졌으면 새로 verify한다. 환경 변경, 만료 또는 이전 기록이면 전체 명령을 실행한다. `task verify` 자체는 항상 전체 검사를 실행한다. 예를 들어 `prototype/node_modules/.package-lock.json`의 생성·변경·삭제도 재검사를 유발한다. 디렉터리 링크와 설치된 개별 패키지 내부는 순회하지 않는다. 외부 서비스, 설치 폴더 내부 수동 편집 같은 미추적 입력에 의존하는 작업은 `HFGS_VERIFY_TTL_MINUTES=0`으로 재사용을 끈다.
 
 리뷰 CLI의 준비 시간은 기본 30초이며 `HFGS_PROBE_TIMEOUT_SECONDS`로 1~60초를 지정한다. 준비·인증 사전 검사와 요청 파일 작성 실패는 예산을 쓰지 않는다. CLI가 시작된 뒤 원격 전송 여부를 알 수 없으면 실패도 한 번으로 센다. 자동 재시도 역시 별도 시도다.
 
@@ -65,6 +65,7 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 node "$HFGS/scripts/consult.mjs" review --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json --approve-evidence <승인된-매니페스트-SHA256>
 ```
 
-- 파일은 최대 12개다. `screenshots/`와 `gameplay/`의 RGB·RGBA PNG 프레임 합계는 15 MB 이하다. Gemini API 또는 번들·시각 입력을 검증한 조직용 agy에서만 이미지를 전달한다. agy는 최대 3장이며 `HFGS_AGY_BUNDLE_VERIFIED_VERSION`과 `HFGS_AGY_VISION_VERIFIED_VERSION`이 실제 버전과 일치해야 한다. 지원하지 않는 경로는 호출 전에 중단한다.
+- 파일은 최대 12개다. `screenshots/`와 `gameplay/`의 RGB·RGBA PNG 프레임 합계는 15 MB 이하다. Claude Code, Gemini API 또는 번들·시각 입력을 검증한 조직용 agy에서만 이미지를 전달한다. agy는 최대 3장이며 `HFGS_AGY_BUNDLE_VERIFIED_VERSION`과 `HFGS_AGY_VISION_VERIFIED_VERSION`이 실제 버전과 일치해야 한다. 지원하지 않는 경로는 호출 전에 중단한다.
+- Claude를 사용하려면 매니페스트의 `reviewer`와 명령의 `--reviewer`를 모두 `claude`로 지정하고 해당 매니페스트를 승인받는다. 승인한 PNG는 장당 최대 5 MB이며 CLI 표준 입력으로 전달한다. 이미지 리뷰에는 `--input-format stream-json`과 `--no-session-persistence`를 지원하는 Claude Code가 필요하다. 이미지 없이 실행하면 기존 텍스트 경로를 사용한다.
 - 모든 리뷰어에게 `performance.json`, `browser-results.json`, `acceptance-results.json`을 전달할 수 있다. 파일별 16 KiB 이내의 평면 객체만 허용한다. 키는 `fps`, `fps_p95`, `frame_ms`, `load_ms`, `memory_mb`, `passed`, `failed`, `skipped`, `AC1` 같은 수용 기준 ID이며 값은 숫자 또는 불리언이다. 예시는 `{"fps":60,"load_ms":830}`이다.
 - 첨부 자료는 리뷰를 돕는다. 필수 관찰 기록과 사용자 확인을 별도로 남긴다.

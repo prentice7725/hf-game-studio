@@ -10,7 +10,7 @@ export const reader='generic';
 export const DEFAULT_MODEL='claude-opus-5-5';
 export const binary=(env=process.env)=>env.HFGS_CLAUDE_BIN||'claude';
 export const requiredFlags=['--model','--output-format','--json-schema','--session-id','--safe-mode','--tools','--allowedTools','--disallowedTools','--permission-mode'];
-export const probe=(options={})=>probeCli('Claude Code',binary(),[...requiredFlags,...(options.reasoning_effort?['--effort']:[])],[],{auth});
+export const probe=(options={})=>probeCli('Claude Code',binary(),[...requiredFlags,...(options.claudeFrames?['--input-format','--verbose','--no-session-persistence']:[]),...(options.reasoning_effort?['--effort']:[])],[],{auth});
 
 // 읽기 도구만 준다. Bash·편집·하위 에이전트·MCP가 없으면 트리를 바꿀 수단이 없다. 그래도 호출하는 쪽이 전후로 작업 트리를 비교한다.
 export const TOOLS='Read,Glob,Grep';
@@ -19,10 +19,20 @@ export const DENY=['Agent','Task','Skill','mcp__*','Edit','Write','Bash',...SECR
 export function command({prompt,schema,options={}}){
  const session=crypto.randomUUID();
  // safe-mode로 사용자 플러그인·훅·메모리를 끄고, dontAsk로 허용 목록 밖은 묻지 않고 거절한다.
+ const frames=options.claudeFrames;
  const args=['-p','--model',options.model??DEFAULT_MODEL,...(options.reasoning_effort?['--effort',options.reasoning_effort]:[]),
-  '--safe-mode','--output-format','json','--json-schema',JSON.stringify(schema),'--permission-mode','dontAsk',
+  '--safe-mode','--output-format',frames?'stream-json':'json','--json-schema',JSON.stringify(schema),'--permission-mode','dontAsk',
   '--tools',TOOLS,'--allowedTools',TOOLS,'--disallowedTools',DENY.join(','),'--max-turns',String(options.max_turns??40),'--session-id',session];
- return {args,session,stdin:prompt};
+ if(!frames)return {args,session,stdin:prompt};
+ args.push('--input-format','stream-json','--verbose','--no-session-persistence');
+ const content=[];
+ for(const {id,data} of frames){
+  if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
+  content.push({type:'text',text:id},{type:'image',source:{type:'base64',media_type:'image/png',data:data.toString('base64')}});
+ }
+ content.push({type:'text',text:prompt});
+ const message={type:'user',session_id:session,parent_tool_use_id:null,message:{role:'user',content}};
+ return {args,session,stream:true,stdin:JSON.stringify(message)+'\n'};
 }
 
 // 한도에 걸린 Claude는 is_error 결과 하나를 내고 0이 아닌 코드로 끝난다. 그 문구만 꺼낸다.
@@ -34,7 +44,7 @@ export function diagnose(stdout){
 
 export function parse(stdout,request){
  let e;
- try{e=JSON.parse(stdout);}catch{throw Error('Claude가 JSON이 아닌 응답을 냄');}
+ try{e=JSON.parse(request?.stream?stdout.trimEnd().split(/\r?\n/).at(-1):stdout);}catch{throw Error('Claude가 JSON이 아닌 응답을 냄');}
  if(!e||e.type!=='result'||e.is_error===true||e.subtype!=='success')throw Error('Claude가 성공하지 못한 결과를 냄'+(e?.subtype?`: ${e.subtype}`:''));
  if(request?.session&&e.session_id!==request.session)throw Error('Claude 세션이 요청과 다름');
  // 거부된 도구 호출이 있으면 읽으려던 것을 못 읽고 낸 답일 수 있다.

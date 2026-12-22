@@ -2,19 +2,48 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash,planContract,callDirectory,reserveStudioCall} from './execution.mjs';
 
+const metadata=new Set(['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','pnpm-workspace.yaml',
+ 'yarn.lock','bun.lock','bun.lockb','.pnp.cjs','project.godot','.env','.env.local','.npmrc','.yarnrc.yml']);
+const installed=new Set(['.package-lock.json','.modules.yaml','.yarn-state.yml','.pnpm-workspace-state-v1.json']);
+
+// Discover nested projects even when the install state is ignored by Git.
+// Never descend into installed package trees or directory links.
+function dependencyInputs(repo){
+ const inputs={},pending=[repo];
+ while(pending.length){
+  const dir=pending.pop();
+  for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+   const name=entry.name,file=path.join(dir,name);
+   if(name==='.git')continue;
+   if(name==='node_modules'){
+    if(!entry.isDirectory())return null;
+    for(const marker of installed){
+     const target=path.join(file,marker);
+     const stat=fs.lstatSync(target,{throwIfNoEntry:false});
+     if(!stat)continue;
+     if(!stat.isFile())return null;
+     inputs[path.relative(repo,target)]=contractHash(fs.readFileSync(target).toString('base64'));
+    }
+   }else if(entry.isDirectory())pending.push(file);
+   else if(metadata.has(name)){
+    if(!entry.isFile())return null;
+    inputs[path.relative(repo,file)]=contractHash(fs.readFileSync(file).toString('base64'));
+   }
+  }
+ }
+ return inputs;
+}
+
 // Hash inputs, never persist environment values. Per-tool invocation IDs rotate between calls.
 export function checkContext(repo,env=process.env){
- const inputs={};
- for(const name of ['package.json','package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lock','bun.lockb',
-  'node_modules/.package-lock.json','node_modules/.modules.yaml','node_modules/.yarn-state.yml','.pnp.cjs',
-  'project.godot','.env','.env.local','.npmrc']){
-  const file=path.join(repo,name);
-  if(fs.existsSync(file))inputs[name]=contractHash(fs.readFileSync(file).toString('base64'));
- }
+ let inputs;
+ try{inputs=dependencyInputs(repo);}catch{return null;}
+ if(!inputs)return null;
  const variables=Object.entries(env).filter(([k])=>!['CODEX_TOOL_CALL_ID','HFGS_PERSISTENT_CALL','_'].includes(k)).sort();
  return contractHash({repo,node:process.version,platform:process.platform,arch:process.arch,inputs,variables});
 }
 export function receipt(state,context){
+ if(!context)return null;
  const {id,at,check_results}=state.verify;
  return contractHash({id,at,check_results,context});
 }
