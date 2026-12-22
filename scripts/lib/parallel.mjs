@@ -10,7 +10,7 @@ import {worktreeStatus} from './git-state.mjs';
 import {requireMode} from './persistent-host.mjs';
 
 export function parallelPlan(config,phases,repo){
- const policy={scheduler:'dag',isolation:'git-worktree',integration:'sequential',failure_policy:'continue_independent',human_decisions:'batch'};
+ const policy={scheduler:'dag',isolation:'git-worktree',integration:config?.integration==='batch'?'batch':'sequential',failure_policy:'continue_independent',human_decisions:'batch'};
  const keys=['mode','max_concurrent_jobs','max_write_workers','local_commits',...Object.keys(policy)];
  for(const [key,value] of Object.entries(policy))
   if(config?.[key]!==undefined&&config[key]!==value)throw Error('INVALID_PARALLEL_POLICY: '+key);
@@ -39,50 +39,130 @@ function clean(repo,expectedBranch){
 
 // Check a private copy of the proposed integration. Never reset the user's tree
 // when a check fails. Publish only the reviewed paths on the approved branch.
-function integrate(ctx,phase,active,job){
+function integrate(ctx,items){
  const {repo,env,dir,state,save}=ctx;
- const id=job.id,base=clean(repo,state.branch);
+ const base=clean(repo,state.branch);
  if(base!==state.head)throw Error('PARALLEL_BASE_CHANGED');
  const scratch=fs.mkdtempSync(path.join(dir,'integration-'));
  gitOut(repo,['worktree','add','--detach',scratch,base]);
  try{
-  const result=land([phase.task],{repo,env,previewRoot:scratch,approvedTaskHash:active.contract.input_sha256});
-  if(!result.ok)throw Error('INTEGRATION_FAILED: '+JSON.stringify(result.integration).slice(0,1200));
-  const expected=active.verify.changed_hashes;
-  const files=Object.keys(expected);
+  const result=land(items.map(i=>i.phase.task),{repo,env,previewRoot:scratch,
+   approvedTaskHashes:items.map(i=>i.active.contract.input_sha256)});
+  if(!result.ok)throw Error('INTEGRATION_FAILED: '+JSON.stringify(result.integration.filter(r=>!r.ok)).slice(0,1200));
+  const expected=Object.fromEntries(items.flatMap(i=>Object.entries(i.active.verify.changed_hashes)));
   if(!equal(hashFiles(scratch,dirtyPaths(scratch)),expected))throw Error('INTEGRATION_FILES_CHANGED');
-  if(files.length){
-   gitOut(scratch,['--literal-pathspecs','add','--',...files]);
-   gitOut(scratch,['commit','-m','Parallel Studio '+id]);
+  let revision=base;
+  const records=[];
+  for(const {job,active} of items){
+   const files=active.verify.changed_hashes,paths=Object.keys(files);
+   const previous=revision;
+   if(paths.length){
+    gitOut(scratch,['--literal-pathspecs','add','--',...paths]);
+    gitOut(scratch,['commit','-m','Parallel Studio '+job.id]);
+   }
+   revision=records.length===items.length-1?clean(scratch,null):gitOut(scratch,['rev-parse','HEAD']).trim();
+   const changed=gitOut(scratch,['diff','--name-only','--no-renames','-z',previous,revision]).split('\0').filter(Boolean);
+   if(!equal(changed.sort(),paths.sort()))throw Error('INTEGRATION_COMMIT_SCOPE_CHANGED');
+   records.push({id:job.id,revision,files,verification_id:active.verify.id});
   }
-  const revision=clean(scratch,null);
-  const changed=gitOut(scratch,['diff','--name-only','--no-renames','-z',base,revision]).split('\0').filter(Boolean);
-  if(!equal(changed.sort(),files.sort()))throw Error('INTEGRATION_COMMIT_SCOPE_CHANGED');
-  if(!equal(hashFiles(scratch,files),expected))throw Error('INTEGRATION_COMMIT_CHANGED');
+  if(!equal(hashFiles(scratch,Object.keys(expected)),expected))throw Error('INTEGRATION_COMMIT_CHANGED');
+  if(items.length>1)items.forEach((item,i)=>{item.active=checkRecord(ctx,item,records[i]);});
   requireMode(env);
-  job.publish={base,revision,files:expected,verification_id:active.verify.id};
+  // From here the merge may already have happened. Never replay individual
+  // commits until the journal has been reconciled with the approved branch.
+  const journal={base,revision,records};
+  if(items.length>1)state.batch=journal;
+  else items[0].job.publish={base,...records[0]};
   save();
-  publish(ctx,job,active,true);
+  publish(ctx,items,journal,true);
  }finally{
-  // Only the temporary worktree created above is disposable.
   gitOut(repo,['worktree','remove','--force',scratch]);
  }
 }
 
-function publish({repo,env,state,save},job,active,fresh=false){
- const {base,revision,files,verification_id}=job.publish;
+function publish({repo,env,state,save},items,{base,revision,records},fresh=false){
  const current=clean(repo,state.branch);
- if(current!==base&&(fresh||current!==revision))throw Error('PARALLEL_BASE_CHANGED');
+ if(current!==(fresh?base:revision))throw Error('PARALLEL_BASE_CHANGED');
  if(current!==revision)gitOut(repo,['merge','--ff-only',revision]);
- if(clean(repo,state.branch)!==revision||!equal(hashFiles(repo,Object.keys(files)),files))throw Error('PUBLISH_CHANGED');
+ if(clean(repo,state.branch)!==revision||records.some(({files})=>!equal(hashFiles(repo,Object.keys(files)),files)))
+  throw Error('PUBLISH_CHANGED');
  const at=new Date().toISOString();
- active.land={repo,at,head:revision,files,integration:{ok:true,at}};
- writeState(active,env);
+ for(const [i,{active}] of items.entries()){
+  active.land={repo,at,head:records[i].revision,files:records[i].files,integration:{ok:true,at}};
+  writeState(active,env);
+ }
  state.head=revision;
- state.completed.push({task_id:job.id,verification_id,revision});
- job.status='DONE';
- delete job.publish;
+ for(const [i,{job}] of items.entries()){
+  const {verification_id,revision}=records[i];
+  state.completed.push({task_id:job.id,verification_id,revision});
+  job.status='DONE';
+  delete job.publish;
+ }
+ if(items.length>1)delete state.batch;
  save();
+}
+
+function checkRecord(ctx,{phase,job},record){
+ const active=activeTask(ctx,phase,job);
+ if(!active||!finish(phase.input,{env:ctx.env,repo:job.path}).done||
+    active.verify.id!==record.verification_id||!equal(active.verify.changed_hashes,record.files))
+  throw Error('PUBLISH_VERIFICATION_CHANGED');
+ return active;
+}
+
+function independent(items){
+ const lanes=new Set(),ids=new Set(items.map(i=>i.job.id)),paths=new Set();
+ for(const {job,active} of items){
+  if(job.waits.some(w=>ids.has(w.on)))return false;
+  for(const lane of job.lanes){
+   if(lanes.has(lane))return false;
+   lanes.add(lane);
+  }
+  for(const name of Object.keys(active.verify.changed_hashes)){
+   const key=name.normalize('NFC').toLowerCase();
+   if(paths.has(key))return false;
+   paths.add(key);
+  }
+ }
+ return true;
+}
+
+function submit(ctx,byId,jobs){
+ const {state,save,command}=ctx;
+ const ready=[];
+ function single(job,defer=false){
+  if(state.questions.some(q=>q.task_id===job.id&&!q.answer))return;
+  delete job.error;
+  try{
+   if(command==='retry'&&!job.publish)job.status='READY';
+   else{
+    const item=collect(ctx,byId.get(job.id),job);
+    if(item){
+     if(defer)ready.push(item);
+     else integrate(ctx,[item]);
+    }
+   }
+  }catch(e){
+   if(job.status!=='DONE')job.status='BLOCKED';
+   job.error=e.message;
+  }
+  save();
+ }
+ const batch=command==='next'&&state.summary.orchestration.integration==='batch'&&jobs.length>1;
+ for(const job of jobs)single(job,batch);
+ if(!ready.length)return;
+ if(ready.length>1&&independent(ready)){
+  const task_ids=ready.map(i=>i.job.id);
+  try{
+   integrate(ctx,ready);
+   return {task_ids,status:'BATCHED'};
+  }catch(e){
+   if(state.batch||ready.some(i=>i.job.status==='DONE'))throw e;
+   for(const {job} of ready)single(job);
+   return {task_ids,status:'SEQUENTIAL_FALLBACK',reason:e.message};
+  }
+ }
+ for(const {job} of ready)single(job);
 }
 
 function questions(state,items,answer){
@@ -126,13 +206,13 @@ function collect(ctx,phase,job){
  if(job.publish){
   if(!result.done||active.verify.id!==job.publish.verification_id||
      !equal(active.verify.changed_hashes,job.publish.files))throw Error('PUBLISH_VERIFICATION_CHANGED');
-  if(clean(ctx.repo,ctx.state.branch)===job.publish.revision)return publish(ctx,job,active);
+  if(clean(ctx.repo,ctx.state.branch)===job.publish.revision)return publish(ctx,[{job,active}],{...job.publish,records:[job.publish]});
   // The original integration did not land. Re-check against the latest tree.
   delete job.publish;
  }
  job.manual=result.missing.filter(m=>m.type==='human'&&m.reason==='OBSERVATION_MISSING'||m.reason==='STRUCTURE_UNKNOWN');
  job.work=result.missing.filter(m=>!job.manual.includes(m));
- if(result.done)return integrate(ctx,phase,active,job);
+ if(result.done)return {phase,active,job};
  if(job.manual.length&&!job.work.length){job.status='NEEDS_USER';return;}
  if(job.work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')&&job.spent>=phase.calls)
   throw Error('REVIEW_BUDGET_EXHAUSTED');
@@ -244,6 +324,20 @@ export function parallelRun(ctx){
   const dir=callDirectory({task_id:job.id,campaign:job.binding},homeDir(env));
   job.spent=fs.existsSync(dir)?fs.readdirSync(dir).filter(f=>/^\d+$/.test(f)).length:0;
  }
+ if(state.batch&&command!=='status'){
+  if(command!=='next'||arg)throw Error('BATCH_RECOVERY_REQUIRES_EMPTY_NEXT');
+  if(clean(repo,state.branch)===state.batch.base){
+   // No merge occurred. The next explicit submission must re-run checks.
+   delete state.batch;
+   save();
+  }else{
+   const items=state.batch.records.map(record=>{
+    const job=jobFor(record.id),phase=byId.get(job.id);
+    return {job,phase,active:checkRecord(ctx,{job,phase},record)};
+   });
+   publish(ctx,items,state.batch);
+  }
+ }
  if(command==='ask'||command==='answer'){
   questions(state,JSON.parse(fs.readFileSync(arg,'utf8')),command==='answer');
   save();
@@ -251,6 +345,7 @@ export function parallelRun(ctx){
  // A returned worker must have stopped editing before the lead submits its ID.
  // Never inspect or publish an in-flight worker merely because verify exists.
  const dispatch=[];
+ let integration;
  if(command==='next'||command==='retry'){
   const ids=arg?arg.split(','):[];
   if(new Set(ids).size!==ids.length||ids.some(id=>!jobFor(id)))throw Error('INVALID_JOB_LIST');
@@ -259,31 +354,19 @@ export function parallelRun(ctx){
    if(command==='retry'?job.status!=='BLOCKED':!['RUNNING','NEEDS_USER'].includes(job.status))
     throw Error('INVALID_JOB_STATUS: '+id);
   }
-  for(const id of ids){
-   const job=jobFor(id);
-   if(state.questions.some(q=>q.task_id===id&&!q.answer))continue;
-   delete job.error;
-   try{
-    if(command==='retry'&&!job.publish)job.status='READY';
-    else collect(ctx,byId.get(id),job);
-   }catch(e){
-    if(job.status!=='DONE')job.status='BLOCKED';
-    job.error=e.message;
-   }
-   save();
-  }
+  integration=submit(ctx,byId,ids.map(jobFor));
  }
  const scheduled=command!=='status'&&schedule(ctx,byId,dispatch);
- if(scheduled)return scheduled.then(()=>report(state,dispatch));
- return report(state,dispatch);
+ if(scheduled)return scheduled.then(()=>report(state,dispatch,integration));
+ return report(state,dispatch,integration);
 }
 
-function report(state,dispatch){
+function report(state,dispatch,integration){
  const {jobs}=state;
  const outstanding=pending(state);
  const status=jobs.every(j=>j.status==='DONE')?'DONE':jobs.some(j=>j.status==='RUNNING')?'CONTINUE':
   outstanding.length?'NEEDS_USER':'BLOCKED';
- return {status,dispatch,questions:outstanding,completed:state.completed,
+ return {status,dispatch,...(state.batch?{pending_batch:state.batch.records.map(r=>r.id)}:{}),...(integration?{integration}:{}),questions:outstanding,completed:state.completed,
   spent:jobs.reduce((n,j)=>n+j.spent,0),budget:state.summary.budget,
   jobs:jobs.map(({binding,...job})=>({...job,calls:binding.calls}))};
 }
