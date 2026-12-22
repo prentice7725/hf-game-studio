@@ -96,8 +96,15 @@ export function inspectScreenshotPng(buf){
  return {status:'CHECKED',pixel_sha256:digest.digest('hex'),blank:transparent?'transparent':black?'black':null};
 }
 
-// Count alpha=0 on decoded samples, including palette and color-key transparency.
-function transparentPixelRatio(buf,{width,height,colorType}){
+// Share the exact same palette, interlacing and color-key handling with review sheets.
+export function decodePng(buf){
+ const info=readPng(buf),{width,height}=info;
+ if(width*height>32*1024*1024)throw Error('비교 시트 PNG 크기 한도 초과');
+ const rgba=Buffer.alloc(width*height*4);
+ transparentPixelRatio(buf,info,rgba);
+ return {width,height,rgba};
+}
+function transparentPixelRatio(buf,{width,height,colorType},rgba){
  const depth=buf[24],interlace=buf[28],channels=channelsByType[colorType];
  if(!width||!height||!depthsByType[colorType]?.includes(depth)||buf[26]||buf[27]||interlace>1)
   throw Error('지원하지 않는 PNG 헤더');
@@ -128,7 +135,7 @@ function transparentPixelRatio(buf,{width,height,colorType}){
  const alphaChannel=colorType===4||colorType===6;
  const passes=(interlace?adam7:[[0,0,1,1]]).map(([x,y,dx,dy])=>{
   const columns=Math.ceil((width-x)/dx),rows=Math.ceil((height-y)/dy);
-  return {columns,rows,bytes:Math.ceil(columns*channels*depth/8)};
+  return {x0:x,y0:y,dx,dy,columns,rows,bytes:Math.ceil(columns*channels*depth/8)};
  }).filter(p=>p.columns>0&&p.rows>0);
  const expected=passes.reduce((total,p)=>total+(p.bytes+1)*p.rows,0);
  if(expected>256*1024*1024)throw Error('PNG 픽셀 데이터가 검사 한도를 초과함');
@@ -136,19 +143,26 @@ function transparentPixelRatio(buf,{width,height,colorType}){
  if(pixels.length!==expected)throw Error('잘못된 PNG 픽셀 데이터 길이');
  let at=0,clear=0;
  const stride=Math.ceil(channels*depth/8);
- for(const {columns,rows,bytes} of passes){
+ for(const {x0,y0,dx,dy,columns,rows,bytes} of passes){
   let prior=Buffer.alloc(bytes);
   for(let y=0;y<rows;y++){
    const row=pixels.subarray(at+1,at+1+bytes);
    unfilter(row,prior,stride,pixels[at]);
    at+=bytes+1;
    for(let x=0;x<columns;x++){
-    if(alphaChannel&&sample(row,depth,x*channels+channels-1)===0)clear++;
-    else if(colorType===3){
-     const index=sample(row,depth,x);
-     if(index>=colors)throw Error('잘못된 PNG 팔레트 인덱스');
-     if(transparency?.[index]===0)clear++;
-    }else if(colorKey?.every((value,i)=>sample(row,depth,x*channels+i)===value))clear++;
+    const pos=x*channels,max=(1<<depth)-1;
+    const index=colorType===3?sample(row,depth,x):0;
+    if(colorType===3&&index>=colors)throw Error('잘못된 PNG 팔레트 인덱스');
+    const alpha=alphaChannel?sample(row,depth,pos+channels-1):
+     colorType===3?(transparency?.[index]??255):
+     colorKey?.every((value,i)=>sample(row,depth,pos+i)===value)?0:max;
+    if(alpha===0)clear++;
+    if(rgba){
+     const dest=((y0+y*dy)*width+x0+x*dx)*4;
+     for(let c=0;c<3;c++)rgba[dest+c]=colorType===3?palette[index*3+c]:
+      Math.round(sample(row,depth,pos+(channels<=2?0:c))*255/max);
+     rgba[dest+3]=colorType===3?alpha:Math.round(alpha*255/max);
+    }
    }
    prior=row;
   }

@@ -10,7 +10,9 @@
 //   status   TASK.json   저장된 run_id로 미확정 실행과 채택 상태를 다시 조회하고 노트를 보여 준다.
 // 사용법:
 //   node scripts/assets.mjs generate TASK.json [TASK2.json ...] [--repo DIR] [--candidates N] [--allow-experimental]
-//   node scripts/assets.mjs sheet TASK.json [--repo DIR]
+//   node scripts/assets.mjs sheet TASK.json [--repo DIR] [--format png|html]
+//   node scripts/assets.mjs batch BATCH.json [--repo DIR] [--candidates N] [--seed S]
+//   node scripts/assets.mjs progress|resume BATCH_ID [--repo DIR]
 //   node scripts/assets.mjs pick TASK.json <N> --approved --sha256 HASH [--from FILE --conversion JSON] [--repo DIR]
 //   node scripts/assets.mjs status TASK.json
 // MCP 서버는 HFGS_ASSET_MCP(JSON {"command":..,"args":[..],"env":{..}})가 있으면 그것을, 없으면 현재 호스트 우선으로
@@ -23,6 +25,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {spawn as spawnChild,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {writeSheet} from './lib/asset-sheet.mjs';
 import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
 import {resolveHost,normalizeHost} from './lib/host.mjs';
 import {checkAsset,readPng} from '../tools/check-assets.mjs';
@@ -338,7 +341,7 @@ export const noteFile=(id,env=process.env)=>path.resolve(homeDir(env),'assets',s
 export const candidateDir=(id,env=process.env)=>path.resolve(homeDir(env),'assets',safeId(id));
 const sha=data=>createHash('sha256').update(data).digest('hex');
 // JSON object order is not part of a task, a spec, or an MCP result.
-const hash=value=>sha(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+export const hash=value=>sha(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v));
 const now=()=>new Date().toISOString();
 const stat=f=>fs.lstatSync(f,{throwIfNoEntry:false});
@@ -347,7 +350,7 @@ const relSafe=(repo,f)=>path.relative(repo,f).split(path.sep).join('/');
 const stopped=['FAILED','BLOCKED','UNAVAILABLE','TIMEOUT','UNKNOWN'];
 const runId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 function conflict(msg){fail('CONFLICT: '+msg,false);}
-function regular(file){
+export function regular(file){
  if(!str(file)||!path.isAbsolute(file)||!stat(file)?.isFile()||fs.realpathSync(file)!==path.resolve(file))
   conflict('일반 파일 경로만 허용: '+file);
  return fs.readFileSync(file);
@@ -373,14 +376,14 @@ export function readNote(id,env=process.env){
  try{return JSON.parse(regular(file).toString('utf8'));}
  catch(e){conflict('노트 읽기 실패: '+e.message);}
 }
-function persist(file,note){
+export function persist(file,note){
  const tmp=file+'.'+randomUUID()+'.tmp';
  const fd=fs.openSync(tmp,'wx',0o600);
  try{fs.writeFileSync(fd,JSON.stringify(note,null,1)+'\n');fs.fsyncSync(fd);}
  finally{fs.closeSync(fd);}
  fs.renameSync(tmp,file);
 }
-function context(task,repo){
+export function context(task,repo){
  const t=target(task,{repo});
  if(!task.scope.paths.includes(t.file))conflict('대상이 task 범위 밖에 있음');
  const {dest,target_sha256}=destination(repo,t.file);
@@ -389,6 +392,30 @@ function context(task,repo){
  if(task.asset_pipeline.reference_images)identity.reference_sha256=pipelineReferences(task.asset_pipeline)
   .map(ref=>sha(regular(path.resolve(repo,ref))));
  return {t,dest,target_sha256,identity};
+}
+// Reclaim only a local lock whose owner is known to have exited. Serialize
+// reclaimers so an older read can never unlink a replacement worker's lock.
+export function acquireAssetLock(file){
+ const record=JSON.stringify({pid:process.pid,host:os.hostname(),at:now()});
+ const create=name=>fs.writeFileSync(name,record,{flag:'wx',mode:0o600});
+ const busy=()=>conflict('동시 실행 잠금: '+file);
+ try{create(file);}
+ catch(e){
+  if(e.code!=='EEXIST')throw e;
+  const guard=file+'.recover';
+  try{create(guard);}catch{busy();}
+  try{
+   let owner;
+   try{owner=JSON.parse(regular(file));}catch{busy();}
+   if(owner.host!==os.hostname()||!Number.isSafeInteger(owner.pid)||owner.pid<=0)busy();
+   let dead=false;
+   try{process.kill(owner.pid,0);}catch(error){dead=error.code==='ESRCH';}
+   if(!dead)busy();
+   fs.unlinkSync(file);
+   try{create(file);}catch{busy();}
+  }finally{fs.unlinkSync(guard);}
+ }
+ return ()=>fs.unlinkSync(file);
 }
 async function locked(task,repo,env,mode,fn){
  repo=fs.realpathSync(repo);
@@ -404,9 +431,7 @@ async function locked(task,repo,env,mode,fn){
  if(inside(repo,base)||inside(repo,fs.realpathSync(ancestor))||fs.realpathSync(ancestor)!==ancestor)
   conflict('후보와 노트는 게임 저장소 밖의 실제 폴더에 보관');
  fs.mkdirSync(base,{recursive:true});
- const lock=file+'.lock';
- try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,at:now()}),{flag:'wx',mode:0o600});}
- catch(e){if(e.code==='EEXIST')conflict('동시 실행 잠금: '+lock);throw e;}
+ const unlock=acquireAssetLock(file+'.lock');
  try{
   const existing=stat(file);
   const note=existing||mode!=='generate'?readNote(task.task_id,env):
@@ -415,6 +440,15 @@ async function locked(task,repo,env,mode,fn){
      hash(Object.fromEntries(Object.keys(ctx.identity).map(key=>[key,note[key]])))!==hash(ctx.identity)||
      note.candidates.some((c,i)=>c?.n!==i+1||!/^[a-f0-9-]{36}$/.test(c.intent_id)||c.brief_sha256!==note.brief_sha256))
    conflict('작업·프로젝트·대상·규격 또는 노트 불일치');
+  // Legacy single-reference notes did not record this hash. Bind new ones
+  // without changing the identity contract of existing receipts.
+  const checkReference=()=>{
+   if(!task.asset_pipeline.reference_image)return;
+   const ref=path.resolve(repo,task.asset_pipeline.reference_image);
+   if(!existing&&!note.reference_sha256)note.reference_sha256=[sha(regular(ref))];
+   if(note.reference_sha256&&note.reference_sha256[0]!==sha(regular(ref)))conflict('참조 이미지 변경');
+  };
+  checkReference();
   if(mode==='generate'&&existing)conflict('기존 노트 재제출 금지. status로 확인하고 새 요청에는 별도 task_id 사용');
   if(mode!=='status'&&(note.picked||note.target_sha256!==ctx.target_sha256))conflict('이미 반입했거나 계획 뒤 대상 변경');
   if(stat(dir)&&!stat(dir).isDirectory())conflict('후보 경로 오류');
@@ -427,13 +461,14 @@ async function locked(task,repo,env,mode,fn){
   };
   const recheck=()=>{
    if(fs.realpathSync(repo)!==repo)conflict('저장소 경로 변경');
+   checkReference();
    const current=context(task,repo);
    if(hash(current.identity)!==hash(ctx.identity)||current.target_sha256!==note.target_sha256)
     conflict('작업·규격 또는 대상 변경');
   };
   await fn({...ctx,repo,file,dir,note,save,recheck});
   return {note,file,dir};
- }finally{fs.unlinkSync(lock);}
+ }finally{unlock();}
 }
 
 // 작업이 만들 애셋과 그 매니페스트 항목. 애셋 작업은 파일 하나를 만든다(후보가 여럿이어도 고르는 것은 하나).
@@ -495,9 +530,9 @@ export function prepareBrief(brief,task,spec,{allowExperimental=false}={}){
 const usages=['CANDIDATE','APPROVED_FOR_SCOPE','DIAGNOSTIC','REVIEW_ONLY','ADOPTED'];
 const adoptionActions={CANDIDATE:'DECIDE',ADOPTED:'USE',REJECTED:'FIX_INPUT'};
 const adoptionResult=v=>v?.version===1&&Object.hasOwn(adoptionActions,v.review);
-const previewable=c=>c.status==='REVIEW_REQUIRED'&&(c.previewable===true||c.eligible===true)&&!!c.candidate;
+export const previewable=c=>c.status==='REVIEW_REQUIRED'&&(c.previewable===true||c.eligible===true)&&!!c.candidate;
 const rowIdentity=({usage,...row})=>row;
-const technicalPass=(v,qa)=>v?.technical_qa==='PASS'&&!(qa??[]).some(q=>['FAILED','FAIL','BLOCKED','NEEDS_REVIEW'].includes(q.status));
+export const technicalPass=(v,qa)=>v?.technical_qa==='PASS'&&!(qa??[]).some(q=>['FAILED','FAIL','BLOCKED','NEEDS_REVIEW'].includes(q.status));
 const roles=['SOURCE','PREVIEW','OPAQUE_MASTER','TRANSPARENT_DELIVERY','IMAGE','AUDIO_ORIGINAL','AUDIO_WAV','FRAME','SHEET','TIMING','GODOT','PHASER','REPORT'];
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 function verified(row){
@@ -629,13 +664,35 @@ async function inspect(ctx,c,client,timeoutMs){
  try{recordInspection(ctx,c,r);}
  catch(e){stop(ctx,c,'BLOCKED',e.message);}
 }
-export async function generate(task,{repo=process.cwd(),client,candidates=1,seed,intervalMs=5000,timeoutMs=30*60*1000,env=process.env,log=()=>{},sleep=sleepMs,allowExperimental=false}={}){
+async function pollRun(ctx,c,client,{intervalMs=5000,timeoutMs=30*60*1000,sleep=sleepMs}){
+ const deadline=Date.now()+timeoutMs;
+ while(PENDING.includes(c.status)){
+  const remaining=deadline-Date.now();
+  if(remaining<=0){stop(ctx,c,'TIMEOUT','원격 실행은 계속 돌 수 있다. status로 확인');break;}
+  await inspect(ctx,c,client,remaining);
+  if(PENDING.includes(c.status))await sleep(Math.max(0,Math.min(intervalMs,deadline-Date.now())));
+ }
+}
+
+export async function generate(task,{repo=process.cwd(),client,candidates=1,seed,intervalMs=5000,timeoutMs=30*60*1000,env=process.env,log=()=>{},sleep=sleepMs,allowExperimental=false,batch}={}){
  if(!Number.isInteger(candidates)||candidates<1||candidates>8)fail('--candidates는 1~8');
  if(seed!==undefined&&(!Number.isSafeInteger(seed)||seed<0||!Number.isSafeInteger(seed+candidates-1)))fail('--seed는 0 이상의 안전한 정수');
  if(![intervalMs,timeoutMs].every(v=>Number.isFinite(v)&&v>=0&&v<=2147483647))fail('시간 범위 오류');
  if(allowExperimental===true&&!task.asset_pipeline?.workflow_id)fail('--allow-experimental에는 명시적인 workflow_id가 필요');
- return locked(task,repo,env,'generate',async ctx=>{
-  const {note,save,t}=ctx;
+ return locked(task,repo,env,batch?.continuing?'continue':'generate',async ctx=>{
+  const {note,t}=ctx;
+  if(batch){
+   batch.validate(ctx);
+   if(batch.continuing){
+    if(hash(note.batch??null)!==hash(batch.binding)||note.authorized_candidates!==candidates||
+       !note.candidates.length||note.candidates.length>=candidates||
+       !note.candidates.every(c=>previewable(c)&&!c.spec_errors.length&&technicalPass(c.result_v1,c.qa)))
+     conflict('배치의 기존 후보를 재제출할 수 없음');
+   }else note.batch=batch.binding;
+   const original=ctx.save;
+   ctx.save=()=>{original();batch.record(note);};
+  }
+  const {save}=ctx;
   const args=briefArgs(task,t,{repo:ctx.repo});
   const built=await client.call('asset_build_brief',args);
   if(built.status!=='BRIEF_READY'||!built.brief)fail('asset_build_brief 실패: '+built.status,false);
@@ -660,11 +717,14 @@ export async function generate(task,{repo=process.cwd(),client,candidates=1,seed
   if(references.length>1&&(!Number.isSafeInteger(route.max_reference_images)||route.max_reference_images<references.length))
    fail(`asset_route 차단(BLOCKED): ${workflow}의 참조 ${references.length}장 지원을 서버가 확인하지 않음 (max_reference_images)`,false);
   log('경로: '+workflow);
+  if(batch?.continuing&&(note.brief_sha256!==hash(brief)||note.candidates.some(c=>c.workflow_id!==workflow)))
+   conflict('배치 재개 중 brief 또는 워크플로 변경');
   note.brief_sha256=hash(brief);
   note.authorized_candidates=candidates;
-  if(allowExperimental===true)note.experimental_consent={source:'--allow-experimental',workflow_id:workflow,at:now()};
-  for(let i=0;i<candidates;i++){
+  if(allowExperimental===true&&!note.experimental_consent)note.experimental_consent={source:'--allow-experimental',workflow_id:workflow,at:now()};
+  for(let i=note.candidates.length;i<candidates;i++){
    ctx.recheck();
+   batch?.checkInputs();
    if(hash(brief)!==note.brief_sha256)conflict('brief 변경');
    const c={n:i+1,intent_id:randomUUID(),seed:seed===undefined?null:seed+i,workflow_id:workflow,
     brief_sha256:note.brief_sha256,status:'UNKNOWN',error:'제출 여부 수동 대조 필요',started_at:now(),
@@ -694,21 +754,20 @@ export async function generate(task,{repo=process.cwd(),client,candidates=1,seed
    }
    c.status=g.status;c.error=null;
    save();
-   const deadline=Date.now()+timeoutMs;
-   while(PENDING.includes(c.status)){
-    const remaining=deadline-Date.now();
-    if(remaining<=0){stop(ctx,c,'TIMEOUT','원격 실행은 계속 돌 수 있다. status로 확인');break;}
-    await inspect(ctx,c,client,remaining);
-    if(PENDING.includes(c.status))await sleep(Math.max(0,Math.min(intervalMs,deadline-Date.now())));
-   }
+   await pollRun(ctx,c,client,{intervalMs,timeoutMs,sleep});
    log('후보 '+c.n+': '+c.status+' '+(previewable(c)?(c.spec_errors.length?'규격 불일치':c.error??'규격 OK'):c.error??'검토 필요'));
    if(!previewable(c)||c.spec_errors.length||!technicalPass(c.result_v1,c.qa))break;
   }
  });
 }
 
-export async function status(task,{repo=process.cwd(),env=process.env,client}={}){
+export function readBatchNote(task,repo,env,validate){
+ return locked(task,repo,env,'status',validate);
+}
+
+export async function status(task,{repo=process.cwd(),env=process.env,client,recovery}={}){
  return locked(task,repo,env,'status',async ctx=>{
+  if(recovery)recovery.validate(ctx);
   if(ctx.note.picked)return;
   for(const c of ctx.note.candidates){
    if(!runId(c.run_id)){
@@ -717,7 +776,9 @@ export async function status(task,{repo=process.cwd(),env=process.env,client}={}
    }
    if(PENDING.includes(c.status)||['TIMEOUT','UNKNOWN','REVIEW_REQUIRED'].includes(c.status)||
       (c.status==='BLOCKED'&&adoptionResult(c.result_v1)&&c.result_v1.execution==='COMPLETED'&&c.result_v1.blocked_reason===null)){
-    await inspect(ctx,c,client,300000);
+   if(recovery&&previewable(c)&&!c.spec_errors?.length&&technicalPass(c.result_v1,c.qa))continue;
+   await inspect(ctx,c,client,300000);
+   if(recovery&&PENDING.includes(c.status))await pollRun(ctx,c,client,recovery);
    }
   }
  });
@@ -725,26 +786,40 @@ export async function status(task,{repo=process.cwd(),env=process.env,client}={}
 
 const html=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 
-export async function comparisonSheet(task,{repo=process.cwd(),env=process.env}={}){
+export function loadImage(file,expected,label){
+ const data=regular(file),digest=sha(data);
+ if(expected&&digest!==expected)conflict('비교 시트 이미지 해시 불일치: '+label);
+ const mime={'.png':'png','.jpg':'jpeg','.jpeg':'jpeg','.webp':'webp'}[path.extname(file).toLowerCase()];
+ if(!mime)fail('비교 시트 참조는 PNG, JPEG, WebP만 지원: '+file,false);
+ return {data,digest,mime};
+}
+export async function comparisonSheet(task,{repo=process.cwd(),env=process.env,format='png'}={}){
+ if(!['png','html'].includes(format))fail('--format은 png 또는 html');
  let output;
  await locked(task,repo,env,'status',async ({repo,dir,note,t})=>{
   if(t.sfx)fail('비교 시트는 이미지 작업 전용');
   const references=pipelineReferences(task.asset_pipeline).map((ref,i)=>({
-   file:path.resolve(repo,ref),label:`${i===0?'편집 원본':'기준 '+i} · ${ref}`,hash:note.reference_sha256?.[i]
+   file:path.resolve(repo,ref),badge:i?'R'+i:'SRC',label:`${i===0?'편집 원본':'기준 '+i} · ${ref}`,hash:note.reference_sha256?.[i]
   }));
   const candidates=note.candidates.filter(previewable).map(c=>{
    const file=path.join(dir,c.intent_id+t.ext);
    if(file!==c.candidate||!/^[a-f0-9]{64}$/.test(c.sha256))conflict('비교 시트 후보 경로 또는 해시 오류');
    const state=adoptionResult(c.result_v1)?(c.eligible?' · 채택됨':' · 미리보기 전용'):'';
-  return {file,label:`후보 ${c.n}${state}`,hash:c.sha256,errors:[...(c.spec_errors??[]),...(c.error?[c.error]:[])]};
+   const failed=!!c.spec_errors?.length||!technicalPass(c.result_v1,c.qa);
+   return {file,failed,preview:!c.eligible,badge:'#'+c.n+' '+(failed?'QA!':!c.eligible?'VIEW':'OK'),label:`후보 ${c.n}${state}`,hash:c.sha256,errors:[...(c.spec_errors??[]),...(c.error?[c.error]:[])]};
   });
   if(!candidates.length)fail('비교 시트를 만들 수 있는 이미지 후보가 없음',false);
+  const items=[...references,...candidates];
+  if(format==='png'){
+   for(const item of items){
+    item.hash??=sha(regular(item.file));
+    item.load=()=>loadImage(item.file,item.hash,item.label);
+   }
+   output=await writeSheet(dir,'comparison-'+randomUUID(),t.file,items);
+   return;
+  }
   const cell=({file,label,hash,errors})=>{
-   const data=regular(file);
-   const digest=sha(data);
-   if(hash&&hash!==digest)conflict('비교 시트 이미지 해시 불일치: '+label);
-   const mime={'.png':'png','.jpg':'jpeg','.jpeg':'jpeg','.webp':'webp'}[path.extname(file).toLowerCase()];
-   if(!mime)fail('비교 시트 참조는 PNG, JPEG, WebP만 지원: '+file,false);
+   const {data,digest,mime}=loadImage(file,hash,label);
    return `<figure><a href="${html(pathToFileURL(file).href)}"><img alt="${html(label)}" src="data:image/${mime};base64,${data.toString('base64')}"></a>
 <figcaption><strong>${html(label)}</strong><code>${digest}</code>${errors?.length?`<p>${html(errors.join(' · '))}</p>`:''}</figcaption></figure>`;
   };
@@ -758,7 +833,7 @@ figure{margin:0}figure a{display:grid;height:260px;place-items:center;background
 img{display:block;width:100%;height:260px;object-fit:contain}figcaption{padding:.6rem 0}code{display:block;overflow-wrap:anywhere}
 </style><h1>${html(t.file)}</h1>
 <p>이미지를 누르면 원본이 열립니다. 번호와 SHA-256을 확인한 뒤 승인합니다.</p>
-<main>${[...references,...candidates].map(cell).join('\n')}</main></html>`;
+<main>${items.map(cell).join('\n')}</main></html>`;
   output=path.join(dir,'comparison-'+randomUUID()+'.html');
   fs.writeFileSync(output,content,{flag:'wx',mode:0o600});
  });
@@ -863,8 +938,9 @@ export async function pick(task,n,{repo=process.cwd(),approved=false,sha256,from
 }
 
 function parseArgs(argv){
- const [command,taskFile,...rest]=argv,opts={positional:[]};
- const FLAGS={'--repo':'repo','--candidates':'candidates','--seed':'seed','--interval':'interval','--timeout':'timeout','--from':'from','--conversion':'conversion','--sha256':'sha256'};
+ const [command,...rest]=argv,opts={positional:[]};
+ const taskFile=command==='progress'&&rest[0]?.startsWith('--')?undefined:rest.shift();
+ const FLAGS={'--format':'format','--repo':'repo','--candidates':'candidates','--seed':'seed','--interval':'interval','--timeout':'timeout','--from':'from','--conversion':'conversion','--sha256':'sha256'};
  for(let i=0;i<rest.length;i++){
   const a=rest[i];
   if(a==='--json')opts.json=true;
@@ -878,15 +954,38 @@ function parseArgs(argv){
 }
 const int=(v,name)=>{const n=Number(v);if(!Number.isInteger(n))fail(`${name}는 정수`);return n;};
 
+async function refreshProgress(note,repo){
+ if(!note.batch)return;
+ try{
+  const {assetBatch}=await import('./lib/asset-runs.mjs');
+  await assetBatch('progress',note.batch.id,{repo});
+ }catch(error){
+  // The task receipt is already durable. A stale index never invalidates a pick.
+  console.error('배치 요약은 progress로 갱신하세요: '+error.message);
+ }
+}
+
 async function main(argv){
  const {command,taskFile,opts}=parseArgs(argv);
- if(!['generate','pick','status','sheet'].includes(command)||!taskFile)fail('사용법: assets.mjs <generate|pick|status|sheet> TASK.json [...]');
- if(command!=='generate'&&opts.allowExperimental)fail('--allow-experimental은 generate 전용');
+ if(!['generate','pick','status','sheet','batch','progress','resume'].includes(command)||(!taskFile&&command!=='progress'))fail('사용법: assets.mjs <generate|pick|status|sheet|batch|progress|resume> TASK.json [...]');
+ if(!['generate','batch'].includes(command)&&opts.allowExperimental)fail('--allow-experimental은 generate 또는 batch 전용');
  if(command!=='generate'&&opts.positional.length!==(command==='pick'?1:0))fail('작업 인자 수 오류');
- const task=JSON.parse(fs.readFileSync(taskFile,'utf8'));
+ const format=opts.format??'png';
+ if(!['png','html'].includes(format))fail('--format은 png 또는 html');
+ const task=['progress','resume','generate'].includes(command)?null:JSON.parse(fs.readFileSync(taskFile,'utf8'));
  const repo=path.resolve(opts.repo??process.cwd());
+ if(command==='progress'&&!taskFile){
+  const {listAssetRuns}=await import('./lib/asset-runs.mjs');
+  const rows=listAssetRuns({repo,warn:m=>console.error(m)});
+  if(opts.json)console.log(JSON.stringify(rows,null,1));
+  else if(!rows.length)console.log('이 저장소의 에셋 배치 기록이 없습니다.');
+  else for(const r of rows)console.log(r.id,r.updated_at,r.total,JSON.stringify(r.counts));
+  return 0;
+ }
  if(command==='sheet'){
-  console.log('비교 시트: '+await comparisonSheet(task,{repo}));
+  const file=await comparisonSheet(task,{repo,format});
+  if(format==='png')console.log('PNG: '+file.slice(0,-3)+'.png');
+  console.log('비교 시트: '+file);
   return 0;
  }
  let server;
@@ -895,74 +994,50 @@ async function main(argv){
   return server.call(...args);
  }};
  try{
+  if(['batch','progress','resume','generate'].includes(command)){
+   const {assetBatch}=await import('./lib/asset-runs.mjs');
+   const legacy=command==='generate',create=legacy||command==='batch';
+   const spec=legacy?{id:randomUUID(),tasks:[taskFile,...opts.positional]}:task;
+   if(create&&(!spec||typeof spec.id!=='string'||!Array.isArray(spec.tasks)||Object.keys(spec).some(key=>!['id','tasks'].includes(key))))
+    fail('배치 파일에는 id와 tasks 배열이 필요합니다');
+   if(!create&&[opts.candidates,opts.seed,opts.format].some(v=>v!==undefined))
+    fail('재개할 때 후보 수·시드·형식을 변경할 수 없습니다');
+   const files=create?spec.tasks.map(f=>path.resolve(legacy?process.cwd():path.dirname(taskFile),f)):undefined;
+   const result=await assetBatch(legacy?'batch':command,create?spec.id:taskFile,{
+    repo,client,files,format,allowExperimental:!!opts.allowExperimental,
+    candidates:opts.candidates===undefined?1:int(opts.candidates,'--candidates'),
+    seed:opts.seed===undefined?undefined:int(opts.seed,'--seed'),
+    intervalMs:opts.interval===undefined?5000:Number(opts.interval)*1000,
+    timeoutMs:opts.timeout===undefined?30*60*1000:Number(opts.timeout)*60*1000,
+    log:m=>console.error(m)});
+   const {run,results,report,stopped}=result;
+   if(opts.json)console.log(JSON.stringify(legacy?(files.length===1?results[0]:results):run,null,1));
+   else{
+    for(const entry of run.tasks){
+     console.log(entry.task_id,entry.status,entry.error??'');
+     for(const c of entry.candidates)console.log(' ',c.n,c.run_id??'-',c.status,c.sha256??'',c.error??'');
+     if(entry.comparison_png)console.log('PNG: '+entry.comparison_png);
+     if(entry.comparison_sheet)console.log('비교 시트: '+entry.comparison_sheet);
+    }
+    console.log('진행 기록: '+report+' · 검토 뒤 pick TASK.json N --approved --sha256 HASH');
+   }
+   return stopped?1:0;
+  }
   if(command==='status'){
    const {note}=await status(task,{repo,client});
+   await refreshProgress(note,repo);
    console.log(JSON.stringify(note,null,1));
    return note.picked||note.candidates.some(previewable)?0:1;
   }
   if(command==='pick'){
    const [n]=opts.positional;
    if(!n)fail('pick에는 후보 번호가 필요함');
-   const {dest,candidate}=await pick(task,/^\d{1,2}$/.test(n)?Number(n):n,{repo,client,approved:opts.approved,
+   const {dest,candidate,note}=await pick(task,/^\d{1,2}$/.test(n)?Number(n):n,{repo,client,approved:opts.approved,
     sha256:opts.sha256,from:opts.from,conversion:opts.conversion});
+   await refreshProgress(note,repo);
    console.log('후보 '+candidate.n+' → '+relSafe(repo,dest)+'. 다음: task.mjs verify');
    return 0;
   }
-  const tasks=[task,...opts.positional.map(file=>JSON.parse(fs.readFileSync(file,'utf8')))];
-  const ids=new Set(),destinations=new Set();
-  for(const entry of tasks){
-   plan(entry,{repo,baselineWarning:false,warn:()=>{}});
-   const file=target(entry,{repo}).file;
-   const key=(s)=>process.platform==='win32'?s.toLowerCase():s;
-   if(ids.has(key(entry.task_id))||destinations.has(key(file)))fail('배치 작업 ID 또는 납품 파일 중복');
-   ids.add(key(entry.task_id));
-   destinations.add(key(file));
-  }
-  if(opts.allowExperimental&&tasks.some(entry=>!entry.asset_pipeline.workflow_id))
-   fail('--allow-experimental에는 각 작업에 명시적인 workflow_id가 필요');
-  const options={repo,client,allowExperimental:opts.allowExperimental,
-   candidates:opts.candidates===undefined?1:int(opts.candidates,'--candidates'),
-   seed:opts.seed===undefined?undefined:int(opts.seed,'--seed'),
-   intervalMs:opts.interval===undefined?5000:Number(opts.interval)*1000,
-   timeoutMs:opts.timeout===undefined?30*60*1000:Number(opts.timeout)*60*1000,
-   log:m=>console.error(m)};
-  const results=[];
-  let exitCode=0;
-  for(const entry of tasks){
-   let result;
-   try{result=await generate(entry,options);}
-   catch(error){
-    if(!results.length)throw error;
-    console.error(`${entry.task_id}: ${error.message}`);
-    exitCode=error.usage===false?1:2;
-    break;
-   }
-   const {note,file}=result;
-   let sheet,sheetError;
-   if(note.output_class!=='SFX'&&note.candidates.some(previewable)){
-    try{sheet=await comparisonSheet(entry,{repo});}
-    catch(error){
-     sheetError=error.message;
-     console.error(`${entry.task_id} 비교 시트 실패: ${sheetError}. sheet 명령으로 다시 만들 수 있습니다.`);
-    }
-   }
-   results.push({...note,...(sheet?{comparison_sheet:sheet}:{}),...(sheetError?{comparison_sheet_error:sheetError}:{})});
-   if(!opts.json){
-    for(const c of note.candidates){
-     console.log(c.n,c.run_id??'-',c.status,c.error??'',previewable(c)?c.candidate+' SHA256 '+c.sha256+(c.eligible?'':' (미리보기 전용)'):'반입 금지');
-     if(c.diagnostics?.length)console.log('진단 전용',c.diagnostics);
-    }
-    if(sheet)console.log('비교 시트: '+sheet);
-    console.log('노트: '+file+' 사용자 검토 후에만 pick TASK.json N --approved --sha256 HASH');
-   }
-   const last=note.candidates.at(-1);
-   if(!last||!previewable(last)||last.spec_errors?.length||!technicalPass(last.result_v1,last.qa)||sheetError){
-    exitCode=1;
-    break;
-   }
-  }
-  if(opts.json)console.log(JSON.stringify(tasks.length===1?results[0]:results,null,1));
-  return exitCode;
  }finally{server?.close();}
 }
 
