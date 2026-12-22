@@ -34,7 +34,9 @@ import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mj
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
-import {reserveStudioCall} from './lib/execution.mjs';
+import {approvedEvidence} from './lib/review-evidence.mjs';
+import {reusable,reviewAttempt} from './lib/review-cycle.mjs';
+import {followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
 import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -171,7 +173,7 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
  const notes=[
   ...(state.plan.no_visual_check?[`No visual check was run for this task (the author's stated reason: ${state.plan.no_visual_check}). Judge whether the change really leaves the screen unchanged.`]:[]),
   ...(state.plan.static_off?[`Automatic static checks were turned off for this task (the author's stated reason: ${state.plan.static_off}).`]:[]),
-  ...(state.verify.evidence?.length?[`Visual evidence saved by task.mjs verify (screenshots a human checks; open them if you can read images): ${state.verify.evidence.map(e=>e.file).join(', ')}`]:[])
+  ...(!state.contract&&state.verify.evidence?.length?[`Visual evidence saved by task.mjs verify (screenshots a human checks; open them if you can read images): ${state.verify.evidence.map(e=>e.file).join(', ')}`]:[])
  ];
  // 작성자는 그 작업을 시작한 리드다. 예전 기록에는 host가 없다.
  // 검사 시간 제한도 작업 파일에서 정한 값을 그대로 쓴다. verify에서 통과한 검사가 리뷰에서 시간 초과로 실패하지 않는다.
@@ -201,7 +203,7 @@ function taskReviewer(family,env,policy){
  return pickReviewer(family,available);
 }
 
-export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
+export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  if(taskState){
   if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
@@ -243,29 +245,35 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const authorFamily=taskState&&taskState.plan.execution.review==='independent'?(familyOf(null,authorModel)??'unknown'):familyOf(author,authorModel);
  if(!authorFamily)fail(`작성자 계열을 알 수 없음: ${author}${authorModel?' '+authorModel:''}`);
  if(authorFamily===reviewerFamily&&taskState?.plan.execution.review!=='independent')fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
+ const evidence=approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,options,env);
  const before=changes(repo,base,git);
  if(!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
- const checks=runChecks(repo,commands,{spawn,...(checkTimeoutMs?{timeoutMs:checkTimeoutMs}:{})});
- if(taskState&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,taskState,git)!==taskState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
+ const reused=reusable(taskState,commands,env);
+ const checks=reused?taskState.verify.check_results:runChecks(repo,commands,{spawn,...(checkTimeoutMs?{timeoutMs:checkTimeoutMs}:{})});
+ if(taskState&&!reused&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,taskState,git)!==taskState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
- const {diff,changed,untracked}=commands.length?changes(repo,base,git):before;
+ const {diff,changed,untracked}=commands.length&&!reused?changes(repo,base,git):before;
  const bundle=adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
  const sources=taskState?.plan.execution.sources??[];
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
- const prompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
- const r=retrying(()=>guarded(repo,()=>{
+ const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
+ const prompt=evidence?JSON.stringify({...JSON.parse(basePrompt),review_evidence:evidence}):basePrompt;
+ const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,beforeDispatch=>guarded(repo,()=>{
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-  if(taskState?.campaign||taskState?.plan.execution.mode==='STUDIO')reserveStudioCall(taskState,homeDir(env),env);
-  return invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
- },{git}));
+  if(invoke!==invokeCli)beforeDispatch();
+  const response=invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+  const actual=response.model_version?familyOf(null,response.model_version):null;
+  if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
+  if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
+  return response;
+ },{git})));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
- if(taskState&&actualFamily&&reviewerFamily!=='unknown'&&actualFamily!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
- if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!r.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
  const {verdict,advisory}=judge(r.result);
  const report={kind:'review',...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
-  criteria,checks,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
+  ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
+ report.backlog=followUps(report);
  return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
 }
 
@@ -351,9 +359,12 @@ export function dispose(report,entries,{now=()=>new Date().toISOString()}={}){
   if(!f)fail(`보고서에 없는 지적: ${id}`);
   if(!DISPOSITIONS.includes(disposition))fail(`처분은 ${DISPOSITIONS.join(', ')} 중 하나: ${disposition}`);
   if(['dismissed','contract_misread'].includes(disposition)&&!str(reason))fail(`${id}: ${disposition}에는 이유가 필요함`);
+  if(['blocker','critical','major'].includes(f.severity)&&['consider','noted'].includes(disposition))fail('REVIEW_REQUIRED: '+id);
+  delete f.reason;
   f.disposition=disposition;
   if(str(reason))f.reason=reason.trim();
  }
+ report.backlog=followUps(report);
  return report;
 }
 
@@ -418,7 +429,7 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const {report,file,warnings}=review({...input,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  const {report,file,warnings}=review({...input,evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
   print(report,file,warnings);
   return report.verdict==='pass'?0:1;
  }

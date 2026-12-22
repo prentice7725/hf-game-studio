@@ -710,6 +710,7 @@ test('vNext: 독립 검토가 없으면 완료할 수 없다',t=>{
  const other={kind:'review',task_id:'some-other-task',verification_id:state.verify.id,repo:state.repo,base:state.verify.base,verdict:'pass',findings:[],created_at:new Date().toISOString(),coverage:'FULL',author_family:'anthropic',reviewer_family:'openai'};
  fs.writeFileSync(path.join(reports,'other.json'),JSON.stringify(other));
  assert.equal(finish(input,opts).status,'BLOCKED');
+ assert.ok(state.verify.receipt);
  const auto={...reviewInputFromTask(input.task_id,{env}),reviewer:'auto'};
  const isolated={...env,HFGS_CODEX_BIN:path.join(dir,'missing-codex'),HFGS_CLAUDE_BIN:path.join(dir,'missing-claude'),HFGS_GEMINI_MODEL:'gemini-test',GEMINI_API_KEY:''};
  assert.throws(()=>review(auto,{env:isolated,invoke:assert.fail}),/REVIEWER_REQUIRED/);
@@ -814,7 +815,7 @@ test('Persistent approval binds scope and budget, advances automatically and bat
   acceptance_map:{AC1:[checkB]},execution:{version:1,evidence:{AC1:['human']}}});
  write('a.json',a);
  write('b.json',b);
- const spec={id:'batch',budget:{calls:0},phases:[{task:'a.json',calls:0},{task:'b.json',calls:0}]};
+ const spec={id:'batch',completionPolicy:{maxPhaseMinutes:120},budget:{calls:0},phases:[{task:'a.json',calls:0},{task:'b.json',calls:0}]};
  const file=write('run.json',spec);
  const step=(cmd,arg)=>runPersistent(cmd,file,arg,opts);
  const {digest}=step('plan');
@@ -830,6 +831,15 @@ test('Persistent approval binds scope and budget, advances automatically and bat
  assert.throws(()=>step('next'),/CAMPAIGN_CHANGED/);
  write('b.json',b);
  assert.equal(step('next').work[0].reason,'VERIFY_REQUIRED');
+ const detail={task_id:a.task_id,step:'browser',current:8,total:9};
+ assert.deepEqual(step('progress',write('detail.json',detail)).progress.detail,detail);
+ assert.equal(step('status').progress.stop_after,b.task_id);
+ assert.equal(step('status').progress.calls_used,0);
+ const started=JSON.parse(fs.readFileSync(stateFile(a.task_id,env),'utf8'));
+ fs.writeFileSync(stateFile(a.task_id,env),JSON.stringify({...started,phase_started_at:'2000-01-01T00:00:00Z'}));
+ assert.equal(step('next').status,'CHECKPOINT');
+ assert.equal(step('status').checkpoint.reason,'PHASE_TIME_LIMIT');
+ fs.writeFileSync(stateFile(a.task_id,env),JSON.stringify(started));
  step('ask',write('questions.json',[{id:'later',text:'Optional naming?',defer:true}]));
  function complete(input){
   fs.writeFileSync(path.join(dir,input.scope.paths[0]),'done');
@@ -848,6 +858,8 @@ test('Persistent approval binds scope and budget, advances automatically and bat
  const done=step('next');
  assert.equal(done.status,'DONE');
  assert.equal(done.completed.length,2);
+ assert.equal(done.progress.completed,2);
+ assert.equal(done.progress.auto_expand,false);
  assert.deepEqual(step('next'),done);
 });
 

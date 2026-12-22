@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {callDirectory,contractHash,planContract} from './lib/execution.mjs';
+import {completionPolicy,usage,limitReason} from './lib/review-cycle.mjs';
+import {contractHash,planContract} from './lib/execution.mjs';
 import {plan,start,finish,readState,homeDir} from './task.mjs';
 import {parallelPlan,parallelRun} from './lib/parallel.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
@@ -15,7 +16,7 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
  const thread=requireMode(env);
  repo=fs.realpathSync(repo);
  const spec=read(file);
- if(!exact(spec,['id','budget','phases','orchestration'])||!validId(spec.id)||!exact(spec.budget,['calls'])||
+ if(!exact(spec,['id','budget','phases','orchestration','completionPolicy'])||!validId(spec.id)||!exact(spec.budget,['calls'])||
     !count(spec.budget.calls)||!Array.isArray(spec.phases)||!spec.phases.length)throw Error('INVALID_CAMPAIGN');
  let allocated=0;
  const seen=new Set();
@@ -38,6 +39,10 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
   mode:p.execution.mode,review:p.execution.review,team:p.team,calls,criteria:p.success_criteria,
   input_sha256:contractHash(input),plan_sha256:planContract(p)
  }))};
+ if(spec.completionPolicy!==undefined){
+  if(spec.orchestration!==undefined)throw Error('COMPLETION_POLICY_REQUIRES_SEQUENTIAL_PHASES');
+  summary.completionPolicy=completionPolicy(spec.completionPolicy);
+ }
  if(spec.orchestration!==undefined)summary.orchestration=parallelPlan(spec.orchestration,phases,repo);
  const digest=contractHash({thread,summary});
  const dir=path.join(homeDir(env),'campaigns',spec.id);
@@ -56,7 +61,7 @@ function execute(command,file,arg,options={},concurrent){
  const env=options.env??process.env;
  const {summary,digest,phases,thread,dir}=campaign(file,options);
  if(command==='plan')return {summary,digest};
- if(!['approve','next','ask','answer','status',...(summary.orchestration?['retry']:[])].includes(command))throw Error('INVALID_COMMAND');
+ if(!['approve','next','ask','answer','status',...(summary.orchestration?['retry']:['progress'])].includes(command))throw Error('INVALID_COMMAND');
  const repo=summary.repo;
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
@@ -82,8 +87,23 @@ function execute(command,file,arg,options={},concurrent){
    if(state.thread!==thread||state.digest!==digest||contractHash({thread,summary:state.summary})!==digest)throw Error('CAMPAIGN_CHANGED_REAPPROVAL_REQUIRED');
   }
   if(summary.orchestration)return parallelRun({command,arg,repo,env,phases,dir,state,save,concurrent});
+  const progress=()=>{
+   const rows=summary.phases.map((phase,i)=>{
+    const id=phase.task_id,done=state.completed[i];
+    const counts=done??usage({task_id:id,campaign:{digest}},homeDir(env));
+    return {task_id:id,objective:phase.objective,status:done?'DONE':i===state.completed.length?'ACTIVE':'QUEUED',
+     spent:counts.spent,reviews:counts.reviews??0,review_failures:counts.review_failures??0};
+   });
+   const sum=key=>rows.reduce((n,r)=>n+r[key],0);
+   return {campaign:summary.id,completed:state.completed.length,total:rows.length,phases:rows,
+    calls_used:sum('spent'),calls_limit:summary.budget.calls,reviews:sum('reviews'),review_failures:sum('review_failures'),
+    stop_after:rows.at(-1).task_id,auto_expand:false,backlog:state.completed.flatMap(r=>r.backlog??[]),
+    ...(state.detail?.task_id===rows[state.completed.length]?.task_id&&state.detail?{detail:state.detail}:{})};
+  };
+  const done=()=>({status:'DONE',completed:state.completed,progress:progress()});
+  const bind=calls=>({digest,thread,calls,...(summary.completionPolicy?{completionPolicy:summary.completionPolicy}:{})});
   const index=state.completed.length;
-  if(index===phases.length)return {status:'DONE',completed:state.completed};
+  if(index===phases.length)return done();
   const {input,p,calls,task}=phases[index];
   const task_id=p.task_id;
   const pending=()=>state.questions.filter(q=>!q.answer);
@@ -104,12 +124,16 @@ function execute(command,file,arg,options={},concurrent){
    }
    save();
   }
-  const directory=callDirectory({task_id,campaign:{digest}},homeDir(env));
-  const spent=fs.existsSync(directory)?fs.readdirSync(directory).filter(f=>/^\d+$/.test(f)).length:0;
-  const info={task_id,task,phase:index+1,total:phases.length,questions:pending(),calls,spent};
-  if(command==='status'||command==='ask'||command==='answer')return {...info,status:waiting()?'NEEDS_USER':'ACTIVE',history:state.questions,completed:state.completed};
+  if(command==='progress'){
+   const detail=read(arg);
+   if(!exact(detail,['task_id','step','current','total'])||detail.task_id!==task_id||typeof detail.step!=='string'||!detail.step.trim()||detail.step.length>120||!count(detail.current)||!count(detail.total)||!detail.total||detail.current>detail.total)throw Error('INVALID_PROGRESS');
+   state.detail=detail;save();
+  }
+  const counts=usage({task_id,campaign:{digest}},homeDir(env)),spent=counts.spent;
+  const info={task_id,task,progress:progress(),phase:index+1,total:phases.length,questions:pending(),calls,spent};
+  if(command==='status'||command==='progress'||command==='ask'||command==='answer')return {...info,status:waiting()?'NEEDS_USER':state.checkpoint?'CHECKPOINT':'ACTIVE',checkpoint:state.checkpoint,history:state.questions,completed:state.completed};
   const active=readState(task_id,env);
-  const binding={digest,thread,calls};
+  const binding=bind(calls);
   if(active){
    if(active.repo!==repo||active.host!=='codex'||contractHash(active.campaign??null)!==contractHash(binding))
     throw Error('CAMPAIGN_TASK_MISMATCH');
@@ -117,19 +141,25 @@ function execute(command,file,arg,options={},concurrent){
    const manual=result.missing.filter(m=>(m.type==='human'&&m.reason==='OBSERVATION_MISSING')||m.reason==='STRUCTURE_UNKNOWN');
    const work=result.missing.filter(m=>!manual.includes(m));
    if(work.length){
+    const limit=limitReason(active,counts);
+    if(limit&&(limit==='PHASE_TIME_LIMIT'||work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE'||m.reason.startsWith('REVIEW_REQUIRED:')||m.reason==='REVIEW_REJECTED'))){
+     state.checkpoint={at:new Date().toISOString(),task_id,reason:limit,work,verification_id:active.verify?.id,...counts};
+     save();return {...info,status:'CHECKPOINT',checkpoint:state.checkpoint,result};
+    }
     const exhausted=spent>=calls&&work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE');
     const blocked=exhausted||work.some(m=>m.type==='contract'||m.reason==='TASK_HELD'||m.reason.startsWith('STRUCTURE_BLOCKED:'));
     return {...info,status:blocked?'BLOCKED':'CONTINUE',...(exhausted?{reason:'REVIEW_BUDGET_EXHAUSTED'}:{}),result,work,questions:[...pending(),...manual]};
    }
    if(!result.done||waiting())return {...info,status:'NEEDS_USER',questions:[...pending(),...manual],result};
-   state.completed.push({task_id,spent,verification_id:active.verify.id});
+   delete state.checkpoint;
+   state.completed.push({task_id,...counts,verification_id:active.verify.id,backlog:result.backlog.map(f=>({...f,task_id}))});
    save();
-   if(index+1===phases.length)return {status:'DONE',completed:state.completed};
+   if(index+1===phases.length)return done();
   }else if(waiting())return {...info,status:'NEEDS_USER'};
   const next=phases[state.completed.length];
   if(readState(next.p.task_id,env))throw Error('TASK_ALREADY_EXISTS');
-  start(next.input,{repo,env,campaign:{digest,thread,calls:next.calls},approvedPlan:planContract(next.p)});
-  return {status:'CONTINUE',phase:state.completed.length+1,total:phases.length,task:next.task,
+  start(next.input,{repo,env,campaign:bind(next.calls),approvedPlan:planContract(next.p)});
+  return {status:'CONTINUE',progress:progress(),phase:state.completed.length+1,total:phases.length,task:next.task,
    task_id:next.p.task_id,calls:next.calls,work:'IMPLEMENT',questions:pending()};
  }
 }

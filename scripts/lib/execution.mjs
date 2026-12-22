@@ -86,7 +86,7 @@ export function callDirectory(state,home){
  return path.join(home,'calls',state.task_id+'-'+contractHash(epoch).slice(0,16));
 }
 // O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
-export function reserveStudioCall(state,home,env=process.env){
+export function reserveStudioCall(state,home,env=process.env,kind="studio"){
  if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
  const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
  if(state.campaign&&(!Number.isSafeInteger(limit)||limit<1))throw Error('STUDIO_BUDGET_EXHAUSTED');
@@ -95,7 +95,7 @@ export function reserveStudioCall(state,home,env=process.env){
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
  for(let index=1;index<=limit;index++){
   try{
-   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,at:new Date().toISOString()}),{flag:'wx',mode:0o600});
+   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,kind,status:"dispatched",at:new Date().toISOString()}),{flag:'wx',mode:0o600});
    return index;
   }catch(e){if(e.code!=='EEXIST')throw e;}
  }
@@ -153,6 +153,13 @@ export function matchingReview(state,dir){
   r.repo===state.repo&&r.base===state.verify.base&&r.coverage==='FULL'&&r.author_family&&r.reviewer_family&&(state.plan.execution.review!=='cross_family'||r.author_family!==r.reviewer_family))
  .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))).at(-1);
 }
+export function followUps(review){
+ return (review?.findings??[]).filter(f=>['minor','nit'].includes(f.severity)&&
+  !['act','dismissed','contract_misread'].includes(f.disposition)&&
+  (f.severity==='nit'||['noted','consider'].includes(f.disposition)))
+  .map(({id,file,line,severity,issue,suggestion})=>({id,file,line,severity,issue,suggestion}));
+}
+
 export function decision(state,{current,review,records=[],studioError}={}){
  const missing=[], add=(type,reason,ac)=>missing.push({...(ac?{ac}:{}),type,reason});
  let failed=false,blocked=false;
@@ -199,13 +206,20 @@ export function decision(state,{current,review,records=[],studioError}={}){
    if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');
   }else if(!review){blocked=true;add('review','INDEPENDENT_REVIEW_UNAVAILABLE');}
   else{
-   if(review.verdict!=='pass'&&!(review.findings??[]).length){failed=true;add('review','REVIEW_REJECTED');}
+   if(review.blocking_criteria?.length||review.verdict!=='pass'&&!(review.findings??[]).length){failed=true;add('review','REVIEW_REJECTED');}
    for(const f of review.findings??[]){
+    if(['blocker','critical','major'].includes(f.severity)){
+     if(!['dismissed','contract_misread'].includes(f.disposition)||!text(f.reason)){
+      failed=true;add('review','REVIEW_REQUIRED:'+f.id);
+     }
+     continue;
+    }
+    if(f.severity==='nit'&&!f.disposition)continue;
     if(!f.disposition||f.disposition==='act'||(f.disposition==='consider'&&!text(f.reason)))
      add('review','FINDING_UNRESOLVED:'+f.id);
    }
   }
  }
  const status=failed?'FAILED':blocked?'BLOCKED':missing.length?'PENDING':'DONE';
- return {task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,next:missing[0]?.reason??null};
+ return {task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,backlog:followUps(review),next:missing[0]?.reason??null};
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {probe as probeCli,extractResult} from '../cli.mjs';
+import {probeTimeout,probe as probeCli,extractResult} from '../cli.mjs';
 import {assertCommandLine} from '../platform.mjs';
 import {cliEnv} from '../env.mjs';
 
@@ -47,7 +47,7 @@ export function listedModels(text){
 }
 export function checkModel(cli,model,{spawn=spawnSync,env=process.env}={}){
  if(env[ALLOW_UNLISTED_ENV]==='1')return {model,status:'skipped'};
- const r=spawn(cli.executable,[...(cli.prefix_args??[]),'models'],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+ const r=spawn(cli.executable,[...(cli.prefix_args??[]),'models'],{encoding:'utf8',timeout:probeTimeout(),maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
  if(r.error||r.status!==0)return {model,status:'unverified',reason:'agy models '+(r.error?.code==='ETIMEDOUT'?'시간 초과':r.error?.message??`종료 코드 ${r.status}`)};
  const names=listedModels(r.stdout);
  if(!names.length)return {model,status:'unverified',reason:'agy models 목록이 비어 있음'};
@@ -65,7 +65,7 @@ export const probe=(options={})=>{
 
 // `agy mcp list` 표에서 STATUS가 enabled인 서버 이름. 목록을 못 얻으면 빈 목록(경고만 못 할 뿐 실행은 막지 않는다).
 export function enabledMcpServers(cli,{spawn=spawnSync}={}){
- const r=spawn(cli.executable,[...(cli.prefix_args??[]),'mcp','list'],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+ const r=spawn(cli.executable,[...(cli.prefix_args??[]),'mcp','list'],{encoding:'utf8',timeout:probeTimeout(),maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
  if(r.error||r.status!==0)return [];
  return String(r.stdout??'').split(/\r?\n/).slice(1).map(l=>l.trim().split(/\s+/)).filter(c=>c.length>=3&&c[2]==='enabled').map(c=>c[0]);
 }
