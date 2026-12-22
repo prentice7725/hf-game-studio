@@ -10,9 +10,11 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
+Codex Persistent 활성 시에만 [페이즈 연속 실행](docs/lead/persistent.md)을 따른다.
+
 ## 경계
 
-- **커밋·푸시는 사용자가 시킬 때만 한다.** 준비 변경(애드온, 마일스톤 문서, 갱신한 도구)과 끝난 작업은 다음 작업을 start하기 전에 사용자에게 커밋을 묻는다. 리뷰는 시작 커밋과의 diff를 보므로 커밋하지 않은 변경은 다음 리뷰에 섞인다.
+- **커밋·푸시는 사용자가 시킬 때만 한다.** 이전 변경이 리뷰에 섞이지 않도록 다음 start 전에 미승인 커밋만 묻는다.
 - **변경은 `scope.paths` 안에서만 한다.** 작업 파일과 작업 중 메모는 게임 저장소 밖(`~/.hf-game-studio/` 아래 등)이나 `.gitignore`된 곳에 둔다.
 - **검사 기준 파일은 고치지 않는다.** 스키마, 애셋 매니페스트, 용어집, 정적 검사 설정, 참조 이미지는 범위에 넣을 수 없고 verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
 - **그림과 소리는 사용자가 보고 듣고 승인한다.** `assets.mjs pick TASK.json N --sha256 HASH --approved`는 사용자의 승인을 받은 후보 해시로만 실행한다. 리드가 임의로 승인하지 않는다. 승인 전 애셋은 아틀라스나 장면에 넣지 않는다.
@@ -85,9 +87,9 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 | 화면·UI·플레이테스트·규칙 정합성·에셋 감사 | [docs/lead/quality.md](docs/lead/quality.md) |
 | 장르 템플릿·전략 비교 | [docs/lead/genres.md](docs/lead/genres.md) |
 | 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
-| 저장소를 처음 준비한다, 새 단계나 새 마일스톤을 시작한다, plan·start가 검사 도구가 스킬과 다르다고 경고했다 | [docs/lead/setup.md](docs/lead/setup.md) |
-| 작업 파일을 쓴다, start·verify가 거절했다, 수용 검사 명령을 직접 적는다 | [docs/lead/task.md](docs/lead/task.md) |
-| 글 작업을 한다, 리뷰어·작가를 바꾼다, 전문가 호출이 실패했다, Gemini API로 쓴다 | [docs/lead/consult.md](docs/lead/consult.md) |
+| 저장소 준비·마일스톤 시작·검사 도구 불일치 | [docs/lead/setup.md](docs/lead/setup.md) |
+| 작업 파일·수용 검사 작성, start·verify 거절 | [docs/lead/task.md](docs/lead/task.md) |
+| 글 작업·리뷰어 변경·호출 실패·Gemini API | [docs/lead/consult.md](docs/lead/consult.md) |
 | `art-image`·`art-edit`·`sfx` 작업을 한다 | [docs/lead/assets.md](docs/lead/assets.md) |
 | 셰이더·VFX·모션 | [docs/lead/effects.md](docs/lead/effects.md) |
 | gs-ui, /gs-art-direction, 목업, 토큰, SVG, 화면 비교, Godot 입력, 시뮬레이션 | [docs/lead/visual.md](docs/lead/visual.md) |

@@ -254,7 +254,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const prompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
  const r=retrying(()=>guarded(repo,()=>{
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-  if(taskState?.plan.execution.mode==='STUDIO')reserveStudioCall(taskState,homeDir(env));
+  if(taskState?.campaign||taskState?.plan.execution.mode==='STUDIO')reserveStudioCall(taskState,homeDir(env),env);
   return invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
  },{git}));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;

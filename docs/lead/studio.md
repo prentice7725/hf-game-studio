@@ -89,3 +89,7 @@ execution.version=1을 작업 파일에 지정하면 DIRECT와 STANDARD에서 �
 `execution: {"version":1,"mode":"STUDIO","review":"self","budget":{"calls":4}}`와 함께 team.pool, team.specialists를 지정한다. Gemini가 풀에 있으면 team.gemini_backend를 명시한다. team.efforts는 공급자별 추론 강도를 전달한다. 호출 상한은 작업별로 고정되며 별도 세션 리뷰, 재시도와 부책임자까지 포함한다. 호출 예약은 실패하더라도 사용한 슬롯으로 보존한다. 실패한 역할은 기존 resolve 규칙에 따라 총괄이 직접 처리한 근거를 남긴다. 보고서 없음 또는 미해결은 완료를 차단한다.
 
 조직이 실제 호출을 허용하고 API 키와 모델 ID가 설정된 환경에서는 `studio.mjs smoke gemini-api --media`가 합성 PNG 두 장과 WAV만 이용해 모델의 입력 인식 여부를 시험한다. 조직 계정 agy는 `studio.mjs smoke agy --bundle`로 자료 폴더 접근, `studio.mjs smoke agy --media`로 이미지 식별을 시험한다. 성공한 설치 버전만 각각 HFGS_AGY_BUNDLE_VERIFIED_VERSION, HFGS_AGY_VISION_VERIFIED_VERSION에 기록한다. 이 시험은 모델을 실제 호출한다.
+
+## Codex Persistent 모드
+
+[여러 페이즈 일괄 승인과 재개](persistent.md)를 따른다. 일반 세션은 기존 작업 절차를 사용한다.

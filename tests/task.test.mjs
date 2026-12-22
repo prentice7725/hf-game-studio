@@ -1,5 +1,8 @@
 // 작업 컨트롤러 테스트. 예시 작업 파일이 모두 plan을 통과하고, 위험한 입력은 거절되고,
 // start(red-first)와 verify(검사·범위·기준 파일 불변)가 실제 git 저장소에서 기대대로 동작하는지 본다.
+import {run as runPersistent} from '../scripts/persistent.mjs';
+import {requireMode} from '../scripts/lib/persistent-host.mjs';
+import {reserveStudioCall} from '../scripts/lib/execution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -773,4 +776,75 @@ test('P1 independent same-family review requires a fresh CLI session',t=>{
  const reviewed=review(request,{env,invoke:()=>({result,session_id:'fresh-independent-session'})});
  assert.equal(reviewed.report.author_family,reviewed.report.reviewer_family);
  assert.equal(finish(input,opts).status,'DONE');
+});
+
+const persistentEnv={CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000',CODEX_TOOL_CALL_ID:'call1',HFGS_PERSISTENT_CALL:'call1'};
+
+test('Persistent requires detected Codex, current host confirmation and matching thread',()=>{
+ assert.equal(requireMode(persistentEnv),persistentEnv.CODEX_THREAD_ID);
+ for(const change of [{CODEX_THREAD_ID:undefined,HFGS_HOST:'codex'},{HFGS_HOST:'agy'},{GEMINI_CLI:'1'},
+  {HFGS_PERSISTENT_CALL:undefined},{CODEX_TOOL_CALL_ID:'call2'},{CODEX_THREAD_ID:'invalid'}])
+  assert.throws(()=>requireMode({...persistentEnv,...change}),/CODEX_PERSISTENT_REQUIRED|HOST_SIGNAL_CONFLICT/);
+});
+
+test('Persistent reservations count retries and survive reload',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-calls-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const state={task_id:'review',plan:{execution:{}},campaign:{thread:persistentEnv.CODEX_THREAD_ID,digest:'abc',calls:2}};
+ assert.throws(()=>reserveStudioCall(state,home,{...persistentEnv,CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000001'}),/THREAD_CHANGED/);
+ assert.equal(reserveStudioCall(state,home,persistentEnv),1);
+ assert.equal(reserveStudioCall(structuredClone(state),home,persistentEnv),2);
+ assert.throws(()=>reserveStudioCall(state,home,persistentEnv),/BUDGET_EXHAUSTED/);
+});
+
+test('Persistent approval binds scope and budget, advances automatically and batches human decisions',t=>{
+ const {dir,env:base}=gameRepo(t);
+ const env={...persistentEnv,HFGS_HOME:base.HFGS_HOME,CODEX_HOME:base.HFGS_HOME};
+ const opts={repo:dir,env};
+ const write=(name,data)=>{
+  const file=path.join(env.HFGS_HOME,name);
+  fs.writeFileSync(file,JSON.stringify(data));
+  return file;
+ };
+ const a=codeTask({task_id:'phase-a',acceptance_map:{AC1:[RED]},execution:{version:1}});
+ const checkB=node("process.exit(require('fs').existsSync('second.txt')?0:1)");
+ const b=codeTask({task_id:'phase-b',after:['phase-a'],scope:{paths:['second.txt']},acceptance_commands:[checkB],
+  acceptance_map:{AC1:[checkB]},execution:{version:1,evidence:{AC1:['human']}}});
+ write('a.json',a);
+ write('b.json',b);
+ const spec={id:'batch',budget:{calls:0},phases:[{task:'a.json',calls:0},{task:'b.json',calls:0}]};
+ const file=write('run.json',spec);
+ const step=(cmd,arg)=>runPersistent(cmd,file,arg,opts);
+ const {digest}=step('plan');
+ assert.throws(()=>step('next'),/APPROVAL_REQUIRED/);
+ assert.throws(()=>step('approve','wrong'),/APPROVAL_MISMATCH/);
+ write('b.json',{...b,execution:{version:1,review:'independent'}});
+ write('run.json',{...spec,phases:[spec.phases[0],{task:'b.json',calls:1}]});
+ assert.throws(()=>step('plan'),/CAMPAIGN_BUDGET_EXCEEDED/);
+ write('b.json',b);
+ write('run.json',spec);
+ assert.equal(step('approve',digest).task_id,a.task_id);
+ write('b.json',{...b,scope:{paths:['second.txt','third.txt']}});
+ assert.throws(()=>step('next'),/CAMPAIGN_CHANGED/);
+ write('b.json',b);
+ assert.equal(step('next').work[0].reason,'VERIFY_REQUIRED');
+ step('ask',write('questions.json',[{id:'later',text:'Optional naming?',defer:true}]));
+ function complete(input){
+  fs.writeFileSync(path.join(dir,input.scope.paths[0]),'done');
+  assert.equal(verify(input,opts).ok,true);
+  recordEvidence(input,{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'1/2',risks:'none'}});
+ }
+ complete(a);
+ assert.equal(step('next').task_id,b.task_id);
+ complete(b);
+ const waiting=step('next');
+ assert.equal(waiting.status,'NEEDS_USER');
+ assert.equal(waiting.questions.length,2);
+ step('answer',write('answers.json',[{id:'later',text:'Keep name'}]));
+ assert.equal(step('next').status,'NEEDS_USER');
+ recordEvidence(b,{...opts,record:{type:'human',ac:'AC1',by:'user',decision:'confirmed',observation:'confirmed'}});
+ const done=step('next');
+ assert.equal(done.status,'DONE');
+ assert.equal(done.completed.length,2);
+ assert.deepEqual(step('next'),done);
 });

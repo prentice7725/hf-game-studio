@@ -304,7 +304,7 @@ export async function main([cmd,taskId,...extra],env=process.env){
   writeState(state,env);
   let link=prior??{status:'failed'};
   try{
-   const report=await dispatch(state,{env,previous,retry:extra,reserve:()=>reserveStudioCall(state,homeDir(env))});
+   const report=await dispatch(state,{env,previous,retry:extra,reserve:()=>reserveStudioCall(state,homeDir(env),env)});
    const data=JSON.stringify(redactValue(report),null,2);
    fs.writeFileSync(file,data,{flag:'wx',mode:0o600});
    link={status:report.status,pending:report.pending,file,digest:digest(data),usage:report.usage,reviews:report.reviews};
