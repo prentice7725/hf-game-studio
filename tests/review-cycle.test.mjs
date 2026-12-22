@@ -125,3 +125,58 @@ test('completion policy never expands scope and checkpoints at explicit limits',
  assert.throws(()=>completionPolicy({autoExpandScope:true}));
  assert.throws(()=>completionPolicy({maxReviewRounds:0}));
 });
+
+test('nested project installation changes invalidate the receipt without walking installed packages',t=>{
+ const {state,repo,commands}=fixture(t);
+ const modules=path.join(repo,'prototype','node_modules');
+ fs.mkdirSync(path.join(modules,'dependency'),{recursive:true});
+ const marker=path.join(modules,'.package-lock.json');
+ const cached=()=>reusable(state,commands,{});
+ const verify=()=>{state.verify.receipt=receipt(state,checkContext(repo,{}));};
+ fs.writeFileSync(marker,'{}');
+ assert.equal(cached(),false);
+ verify();
+ fs.writeFileSync(path.join(modules,'dependency','package.json'),'{}');
+ assert.equal(cached(),true);
+ fs.writeFileSync(marker,'{"rev":2}');
+ assert.equal(cached(),false);
+ verify();
+ fs.unlinkSync(marker);
+ assert.equal(cached(),false);
+ verify();
+ fs.mkdirSync(path.join(repo,'packages','ui'),{recursive:true});
+ fs.writeFileSync(path.join(repo,'packages','ui','pnpm-lock.yaml'),'lockfileVersion: 9');
+ assert.equal(cached(),false);
+});
+
+test('Claude review sends only approved frame bytes on stdin and validates the streamed result',t=>{
+ const {state,home,repo,git,commands}=fixture(t);
+ const dir=path.join(home,'screenshots');fs.mkdirSync(dir);
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const image=path.join(dir,'desk.png');
+ fs.writeFileSync(image,png);
+ const file=path.join(home,'manifest.json');
+ fs.writeFileSync(file,JSON.stringify({verification_id:state.verify.id,reviewer:'claude',sanitized:true,
+  files:[{path:'screenshots/desk.png',sha256:sha(png)}]}));
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: desk'],author:'codex',
+  host:'codex',authorModel:'gpt-6',reviewer:'claude',evidenceFile:file,evidenceApproval:sha(fs.readFileSync(file))};
+ const {report}=review(input,{git,env:{},dir:home,spawn:assert.fail,invoke:(adapter,req)=>{
+  fs.writeFileSync(image,'changed after approval');
+  const request=adapter.command(req);
+  assert.ok(request.args.includes('--no-session-persistence'));
+  assert.ok(request.args.includes('--safe-mode'));
+  assert.ok(!request.args.join(' ').includes(png.toString('base64')));
+  const {message,session_id}=JSON.parse(request.stdin);
+  assert.equal(session_id,request.session);
+  assert.equal(message.content[1].source.data,png.toString('base64'));
+  assert.equal(message.content.at(-1).text,req.prompt);
+  const result={type:'result',subtype:'success',session_id,structured_output:{verdict:'pass',findings:[],blocking_criteria:[]}};
+  const stream='{"type":"system"}\n'+JSON.stringify(result)+'\n';
+  assert.throws(()=>adapter.parse(stream,{...request,session:'wrong'}),/세션/);
+  assert.throws(()=>adapter.parse(JSON.stringify({...result,permission_denials:[{tool_name:'Write'}]}),request),/허용/);
+  return adapter.parse(stream,request);
+ }});
+ assert.equal(report.review_evidence.frames[0].sha256,sha(png));
+ assert.ok(!JSON.stringify(report).includes(png.toString('base64')));
+ assert.throws(()=>review(input,{git,env:{},dir:home,invoke:assert.fail}),/EVIDENCE_CHANGED/);
+});

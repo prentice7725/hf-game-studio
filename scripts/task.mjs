@@ -784,7 +784,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   state.verify.check_results=[...static_results,...results];
   // Bind to exactly the files checked above. Evidence and finish always take a fresh snapshot.
   state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
-  if(ok&&reuse&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
+  if(ok&&reuse&&context&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
  }
  writeState(state,env);
  return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};

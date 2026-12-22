@@ -40,6 +40,7 @@ Codex가 현재 대화에서 직접 작업한다. 별도 데몬을 시작하지 
 ```json
 {
   "id": "inventory-r1",
+  "completionPolicy": {"maxReviewRounds": 3, "maxPhaseMinutes": 120},
   "budget": {"calls": 3},
   "phases": [
     {"task": "inventory.json", "calls": 0},
