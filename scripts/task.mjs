@@ -23,7 +23,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,visualPaths} from './lib/checks.mjs';
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
-import {resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector,assertLocalDirector} from './lib/host.mjs';
+import {unsupportedModel,resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector,assertLocalDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
@@ -165,7 +165,8 @@ export function pipelineDirectives(p,{classes=[],repo=process.cwd(),scope=[],edi
   if(!sfx)fail('asset_pipeline.duration_seconds는 SFX에만 쓸 수 있음');
   if(typeof p.duration_seconds!=='number'||!(p.duration_seconds>0))fail('asset_pipeline.duration_seconds는 0보다 큰 초 단위 숫자');
  }
- if(p.workflow_id!==undefined&&!/^[a-z0-9][a-z0-9_]{0,63}$/.test(p.workflow_id))fail('asset_pipeline.workflow_id는 소문자·숫자·_로 된 워크플로 ID(예: codex_imagegen, grok_imagine)');
+ if(p.workflow_id!==undefined&&!/^[a-z0-9][a-z0-9_]{0,63}$/.test(p.workflow_id))fail('asset_pipeline.workflow_id는 소문자·숫자·_로 된 워크플로 ID(예: codex_imagegen)');
+ if(unsupportedModel(p.workflow_id))fail('지원하지 않는 asset_pipeline.workflow_id: '+p.workflow_id);
  if(p.reference_image!==undefined&&p.reference_images!==undefined)
   fail('asset_pipeline.reference_image와 reference_images 중 하나만 지정');
  const field=p.reference_images===undefined?'reference_image':'reference_images';

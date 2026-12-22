@@ -409,6 +409,14 @@ function harness(t,{audio=false,pixel=false}={}){
  return {run,choose,check,read,file,dest,task,options,hooks,answer,output,sha256,calls,id,dir,env};
 }
 
+test('자동 선택된 미지원 워크플로는 생성 전에 차단한다',async t=>{
+ const h=harness(t);
+ delete h.task.asset_pipeline.workflow_id;
+ h.hooks.route={selected_workflow:'grok_imagine'};
+ await assert.rejects(h.run({candidates:1}),/BLOCKED.*workflow_id/);
+ h.check(0);
+});
+
 test('F2 실험 동의가 없는 강등 경로는 차단하며 일반 작업 재시도는 재제출하지 않는다',async t=>{
  const h=harness(t);
  h.task.asset_pipeline.workflow_id='regular';
@@ -424,7 +432,7 @@ test('여러 작업이 MCP 세션을 공유하고 다중 참조·실험 동의·
  const uniform='design/refs/uniform.png';
  fs.writeFileSync(path.join(dir,uniform),png(128,128));
  first.asset_pipeline={...pipeline,reference_images:[reference_image,uniform]};
- second.asset_pipeline={...second.asset_pipeline,workflow_id:'grok_imagine'};
+ second.asset_pipeline={...second.asset_pipeline,workflow_id:'codex_imagegen'};
  const paths=[first,second].map((task,i)=>{
   const file=path.join(dir,`task${i}.json`);
   fs.writeFileSync(file,JSON.stringify(task));

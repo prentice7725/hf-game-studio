@@ -26,6 +26,7 @@ import readline from 'node:readline';
 import {spawn as spawnChild,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {writeSheet} from './lib/asset-sheet.mjs';
+import {unsupportedModel} from './lib/host.mjs';
 import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
 import {resolveHost,normalizeHost} from './lib/host.mjs';
 import {checkAsset,readPng} from '../tools/check-assets.mjs';
@@ -706,6 +707,7 @@ export async function generate(task,{repo=process.cwd(),client,candidates=1,seed
   }
   const route=await client.call('asset_route',{brief});
   const workflow=route.selected_workflow;
+  if(unsupportedModel(workflow))fail('asset_route 차단(BLOCKED): 지원하지 않는 workflow_id '+workflow,false);
   const experimental=route.experimental===true||route.requires_experimental_consent===true||
    [route.workflow_status,route.workflow?.status,route.selected_workflow_status,route.validation_status].includes('EXPERIMENTAL');
   if(route.status!=='ROUTED'||!str(workflow)||route.selected_pipeline!==note.output_class||

@@ -12,7 +12,7 @@ const BASE=new Set(['PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','HOME','USE
  'HTTP_PROXY','HTTPS_PROXY','NO_PROXY','ALL_PROXY','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME','XDG_RUNTIME_DIR']);
 export const PASS_ENV='HFGS_ENV_PASS';
 
-// auth: 그 벤더의 인증 변수 접두사(예: ['OPENAI_','CODEX_']). Grok에게 OPENAI_API_KEY를 줄 이유가 없다.
+// auth: 그 벤더의 인증 변수 접두사(예: ['OPENAI_','CODEX_']). 다른 공급자에게 OPENAI_API_KEY를 줄 이유가 없다.
 export function cliEnv(auth=[],env=process.env){
  const extra=new Set((env[PASS_ENV]??'').split(',').map(s=>s.trim().toUpperCase()).filter(Boolean));
  const prefixes=['LC_',...auth];

@@ -58,7 +58,7 @@ test('기획자 모델 제한과 잘못된 배정은 호출 전 검사한다',as
  assert.throws(()=>state({specialists:[{role:critic}]}),/기획자/);
  assert.throws(()=>state({specialists:[{role:planner},{role:planner}]}),/기획자/);
  assert.equal(eligiblePlanner('grok','grok-example',env),false);
- assert.equal(eligiblePlanner('grok','grok-example',{HFGS_MOONSHOT_GROK_MODELS:'grok-example'}),true);
+ assert.equal(eligiblePlanner('grok','grok-example',{HFGS_MOONSHOT_GROK_MODELS:'grok-example'}),false);
  assert.equal(eligiblePlanner('gemini','gemini-neon',env),true);
  assert.equal(eligiblePlanner('claude','gpt-6.1-astra',env),false);
  const r=await dispatch(state({pool:['codex'],models:{codex:'gpt-6-luna'}}),{...options,invoke:async()=>{throw Error('unexpected');}});

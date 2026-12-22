@@ -81,7 +81,7 @@
       ]
     },
     "art-edit": {
-      "$comment": "승인된 참조 이미지를 고치는 작업(표정·포즈 변형). ComfyUI 워크플로는 모두 text-to-image라 Codex·Grok CLI provider(workflow_id)로만 된다. 참조 이미지는 검사 기준이라 범위 밖에 둔다.",
+      "$comment": "승인된 참조 이미지를 고치는 작업(표정·포즈 변형). ComfyUI 워크플로는 모두 text-to-image라 Codex CLI provider(workflow_id)로만 된다. 참조 이미지는 검사 기준이라 범위 밖에 둔다.",
       "owner": "asset-pipeline",
       "role": "technical-artist",
       "verify": "assets",

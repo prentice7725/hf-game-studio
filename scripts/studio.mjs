@@ -1,4 +1,5 @@
 // 팀 운영 명령과 복구 절차는 docs/lead/studio.md 참조.
+import {PROVIDERS} from './lib/team.mjs';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ import {readOnlyOrders} from './lib/cli.mjs';
 import {redactText,redactValue} from './lib/redaction.mjs';
 
 import {normalizeUsage} from './lib/usage.mjs';
-import {familyOf} from './lib/host.mjs';
+import {familyOf,unsupportedModel} from './lib/host.mjs';
 import {planner,critic,eligiblePlanner,moonshotSchema,validateIdeas} from './lib/moonshot.mjs';
 import {isReview,reviewSchema,summarize} from '../tools/quality-review.mjs';
 import {digest,jobs,loadReport,resolveReport,totals} from './lib/studio-report.mjs';
@@ -50,9 +51,11 @@ function authorize(state,env,host){
 }
 
 function route(provider,team,env){
+ if(!PROVIDERS.includes(provider))throw Error('지원하지 않는 팀 공급자: '+provider);
  const id=provider==='gemini'?geminiAdapter(team.gemini_backend,env):provider;
  const configured=id==='gemini-api'?env.HFGS_GEMINI_MODEL:id==='agy'?env.HFGS_AGY_MODEL:undefined;
  const model=team.models[provider]??configured??ADAPTERS[id].DEFAULT_MODEL;
+ if(unsupportedModel(model))throw Error('지원하지 않는 모델');
  const effort=team.efforts?.[provider];
  return {provider,id,model:model??null,options:{...(model?{model}:{}),...(effort?{reasoning_effort:effort}:{})}};
 }
@@ -62,7 +65,7 @@ function preflight({provider,id,model,options},probe){
 }
 const check=(id,options)=>ADAPTERS[id].probe(options);
 export function doctor(team={models:{}},env=process.env,probe=check){
- const providers=team.specialists?[...new Set(jobs(team).flatMap(j=>j.candidates))]:['codex','claude','grok','gemini'];
+ const providers=team.specialists?[...new Set(jobs(team).flatMap(j=>j.candidates))]:PROVIDERS;
  return providers.map(provider=>{
   const target=route(provider,team,env);
   const row={provider,adapter:target.id,model:target.model,authentication:'unverified'};
@@ -100,7 +103,7 @@ function smokeWav(){
 export async function smoke(adapter,env=process.env,{probe=check,invoke=invokeWorker,mode='text'}={}){
  const {host}=resolveHost({env});
  assertDirector(hostModel(host,env),host);
- if(!Object.hasOwn(ADAPTERS,adapter))throw Error('smoke codex|claude|grok|agy|gemini-api');
+ if(!Object.hasOwn(ADAPTERS,adapter))throw Error('smoke codex|claude|agy|gemini-api');
  if(!['text','bundle','media'].includes(mode)||mode==='bundle'&&adapter!=='agy'||mode==='media'&&!['agy','gemini-api'].includes(adapter))throw Error('SMOKE_MODE_UNSUPPORTED');
  const google=['agy','gemini-api'].includes(adapter);
  const target=route(google?'gemini':adapter,{models:{},gemini_backend:adapter==='agy'?'agy':'api'},env);
@@ -176,7 +179,7 @@ export async function dispatch(state,{env=process.env,host=resolveHost({env}).ho
   const avoid=job.role===planner?familyOf(host,state.host_model):job.role===critic?familyOf(proposal.provider):null;
   if(avoid)candidates.sort((a,b)=>Number(familyOf(a)===avoid)-Number(familyOf(b)===avoid));
   for(const provider of candidates){
-   if(job.role===planner&&!eligiblePlanner(provider,route(provider,p.team,env).model,env)){
+   if(job.role===planner&&!eligiblePlanner(provider,route(provider,p.team,env).model)){
     unavailable.push({provider,role:planner,reason:'문샷 기획 모델 자격 미달 또는 미확인'});
     continue;
    }

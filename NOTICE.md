@@ -38,7 +38,6 @@ hyperfusion의 `acceptance.mjs`·`acceptance-integrity.mjs` 설계를 옮겨 온
 | scripts/lib/cli.mjs | scripts/adapters/common.mjs (probe, hasOption, extractResult, 읽기 전용 지시문, 비밀 경로) |
 | scripts/lib/adapters/codex.mjs | scripts/adapters/codex.mjs, scripts/codex-sandbox.mjs (Windows 샌드박스 진단) |
 | scripts/lib/adapters/agy.mjs | scripts/adapters/antigravity.mjs, scripts/adapters/agy-model.mjs |
-| scripts/lib/adapters/grok.mjs | scripts/adapters/grok.mjs |
 | scripts/lib/redaction.mjs | scripts/redaction.mjs |
 | scripts/lib/env.mjs | scripts/worker-env.mjs |
 | scripts/lib/platform.mjs | scripts/platform.mjs |

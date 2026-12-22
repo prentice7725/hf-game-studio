@@ -21,13 +21,13 @@ test('기본 팀 규모와 명시적 배정 검사',()=>{
  assert.equal(state().plan.team.deputies.length,0);
  assert.equal(plan({...task,difficulty:'hard'}).team.deputies.length,1);
  assert.equal(state({deputies:2}).plan.team.deputies.length,2);
- for(const team of [{deputies:3},{specialists:[]},{pool:['unknown']},{specialists:[{role:'../other'}]},
-  {pool:['codex'],specialists:[{role:'writer',provider:'grok'}]},{specialists:[{role:'quality-deputy'}]}])
+ for(const team of [{deputies:3},{specialists:[]},{pool:['unknown']},{pool:['grok']},{models:{codex:'grok-4'}},{specialists:[{role:'../other'}]},
+  {pool:['codex'],specialists:[{role:'writer',provider:'claude'}]},{specialists:[{role:'quality-deputy'}]}])
   assert.throws(()=>state(team));
 });
 
-test('네 공급자를 병렬로 호출한 뒤 부책임자 둘이 결과를 각각 검토한다',async()=>{
- const providers=['codex','claude','grok','gemini'];
+test('세 공급자를 병렬로 호출한 뒤 부책임자 둘이 결과를 각각 검토한다',async()=>{
+ const providers=['codex','claude','gemini'];
  const team={specialists:providers.map(provider=>({provider,role:'systems-designer'})),deputies:2};
  let active=0,peak=0,done=0;
  const calls=[];
@@ -35,8 +35,8 @@ test('네 공급자를 병렬로 호출한 뒤 부책임자 둘이 결과를 각
   const input=JSON.parse(prompt);
   calls.push(id);
   if(input.specialist_reports){
-   assert.equal(done,4);
-   assert.equal(input.specialist_reports.length,4);
+   assert.equal(done,3);
+   assert.equal(input.specialist_reports.length,3);
   }else{
    peak=Math.max(peak,++active);
    await new Promise(resolve=>setTimeout(resolve,10));active--;done++;
@@ -44,7 +44,7 @@ test('네 공급자를 병렬로 호출한 뒤 부책임자 둘이 결과를 각
   return {result};
  }});
  assert.equal(peak,3);
- assert.deepEqual(calls,['codex','claude','grok','gemini-api','claude','grok']);
+ assert.deepEqual(calls,['codex','claude','gemini-api','claude','codex']);
  assert.equal(report.deputies.length,2);
  assert.equal(report.status,'integration_required');
  assert.deepEqual(report.pending,[]);
@@ -126,8 +126,9 @@ test('실제 워커와 모의 CLI로 start → 배정 → 보고서 저장을 �
 });
 
 test('진단은 인증을 단정하지 않고 실호출 점검은 지정한 경로와 빈 저장소만 사용한다',async()=>{
- const rows=doctor(undefined,env,id=>{if(id==='grok')throw Error('offline');return {};});
- assert.equal(rows.find(r=>r.provider==='grok').ready,false);
+ const rows=doctor(undefined,env,id=>{if(id==='claude')throw Error('offline');return {};});
+ assert.deepEqual(rows.map(r=>r.provider),['codex','claude','gemini']);
+ assert.equal(rows.find(r=>r.provider==='claude').ready,false);
  assert.ok(rows.every(r=>r.authentication==='unverified'));
  let temp;
  const invoke=async(id,{repo,prompt})=>{
@@ -139,7 +140,8 @@ test('진단은 인증을 단정하지 않고 실호출 점검은 지정한 경�
  };
  assert.equal((await smoke('gemini-api',env,{...mock,invoke})).usage.input_tokens,10);
  assert.equal(fs.existsSync(temp),false);
- await assert.rejects(smoke('grok',{...env,HFGS_HOST_MODEL:'luna'}),/LEAD_/);
+ await assert.rejects(smoke('grok',env,mock),/smoke codex/);
+ await assert.rejects(smoke('claude',{...env,HFGS_HOST_MODEL:'luna'}),/LEAD_/);
 });
 
 test('재배정은 지정한 실패 역할과 영향받는 부책임자만 다시 호출하며 사용량을 누적한다',async()=>{
@@ -153,10 +155,10 @@ test('재배정은 지정한 실패 역할과 영향받는 부책임자만 다�
  assert.deepEqual(previous.pending,['S2']);
  assert.throws(()=>resolveReport(previous,['S1=accept:a','S2=accept:b','D1=accept:c']));
  assert.ok(resolveReport(previous,['S1=accept:a','S2=handled:b','D1=reject:c']));
- const retry=['S2=grok'];
+ const retry=['S2=claude'];
  const opts={...mock,previous,invoke,retry};
  calls.length=0;
- await assert.rejects(dispatch(s,{...opts,retry:['S1=grok']}),/재배정/);
+ await assert.rejects(dispatch(s,{...opts,retry:['S1=gemini']}),/재배정/);
  await assert.rejects(dispatch(s,{...opts,revision:()=>2}),/STUDIO_CHANGED/);
  await assert.rejects(dispatch(s,{...opts,env:{...env,HFGS_GEMINI_BACKEND:'agy'}}),/STUDIO_CHANGED/);
  const r=await dispatch(s,opts);

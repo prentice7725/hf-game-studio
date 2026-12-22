@@ -1,10 +1,11 @@
 // 작업 계획은 오프라인에서 만든다. 실제 호출은 studio.mjs run에서만 한다.
+import {unsupportedModel} from './host.mjs';
 import {planner,critic} from './moonshot.mjs';
-const providers=['codex','claude','grok','gemini'];
+export const PROVIDERS=Object.freeze(['codex','claude','gemini']);
 const preferred={
  'gameplay-programmer':'codex','ui-programmer':'codex','technical-artist':'codex',
  'systems-designer':'gemini','world-builder':'gemini',writer:'gemini',
- 'qa-engineer':'grok','economy-designer':'grok','quality-deputy':'grok'
+ 'qa-engineer':'codex','economy-designer':'gemini','quality-deputy':'codex'
 };
 const related={
  'ui-designer':'ui-programmer','ui-programmer':'ui-designer','art-director':'technical-artist',
@@ -22,11 +23,12 @@ export function planTeam(input,role,lookup){
  const team=input.team===undefined?{}:input.team;
  fields(team,['pool','specialists','deputies','models','context','gemini_backend','efforts']);
  if(team.gemini_backend!==undefined&&!['agy','api'].includes(team.gemini_backend))throw Error('team.gemini_backend는 agy 또는 api');
- const pool=team.pool===undefined?providers:team.pool;
- if(!Array.isArray(pool)||!pool.length||!pool.every(p=>providers.includes(p))||new Set(pool).size!==pool.length)
-  throw Error('team.pool: codex, claude, grok, gemini 중 중복 없이 지정');
+ const pool=team.pool===undefined?PROVIDERS:team.pool;
+ if(!Array.isArray(pool)||!pool.length||!pool.every(p=>PROVIDERS.includes(p))||new Set(pool).size!==pool.length)
+  throw Error('team.pool: codex, claude, gemini 중 중복 없이 지정');
  const models=team.models===undefined?{}:team.models;
  fields(models,pool);
+ if(Object.values(models).some(unsupportedModel))throw Error('team.models: 지원하지 않는 모델');
  if(!Object.values(models).every(text)||team.context!==undefined&&!text(team.context))throw Error('team.models 또는 context 오류');
  const efforts=team.efforts??{};
  fields(efforts,pool);

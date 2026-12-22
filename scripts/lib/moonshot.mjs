@@ -7,9 +7,7 @@ const fields={
  [critic]:['strongest_case','counterexample','risk','change_my_mind','cheapest_test']
 };
 
-export function eligiblePlanner(provider,model,env){
- if(provider==='grok')return /^grok-[\w.-]+$/i.test(model??'')&&
-  (env.HFGS_MOONSHOT_GROK_MODELS??'').split(',').map(x=>x.trim()).includes(model);
+export function eligiblePlanner(provider,model){
  const lead=leadEligibility(model);
  return lead.eligible&&lead.family===familyOf(provider);
 }
