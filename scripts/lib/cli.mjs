@@ -18,12 +18,17 @@ export function hasOption(help,option){
 // 실행 파일과 필수 플래그를 확인한다. 인증은 실제 호출에서만 드러난다.
 // optionalFlags는 있으면 쓰고 없어도 통과하는 플래그로, 결과의 supports에 기록된다.
 // help는 도움말을 여는 인자. 하위 명령의 플래그를 봐야 하는 CLI(codex exec)는 따로 준다.
+export function probeTimeout(env=process.env){
+ const seconds=Number(env.HFGS_PROBE_TIMEOUT_SECONDS??30);
+ if(!Number.isInteger(seconds)||seconds<1||seconds>60)throw Error('INVALID_PROBE_TIMEOUT');
+ return seconds*1000;
+}
 export function probe(name,binary,requiredFlags,optionalFlags=[],{help:helpArgs=['--help'],auth=[],spawn=spawnSync}={}){
  const {executable,prefix_args}=resolveExecutable(name,binary);
  const shown=prefix_args.at(-1)??executable;
  // 도움말을 stderr로 내거나 0이 아닌 코드로 끝내는 CLI도 있어 두 스트림을 합쳐 본다.
  const run=(...flag)=>{
-  const inspect=()=>spawn(executable,[...prefix_args,...flag],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+  const inspect=()=>spawn(executable,[...prefix_args,...flag],{encoding:'utf8',timeout:probeTimeout(),maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
   let r=inspect();
   // 인증·모델 요청은 반복하지 않는다. 시작 지연이 있는 버전 조회만 한 번 더 확인한다.
   if(flag[0]==='--version'&&r.error?.code==='ETIMEDOUT')r=inspect();
@@ -163,7 +168,7 @@ function createRequestDir(repo){
  if(!safeOutside(root,temp))throw Error('CLI_TEMP_IN_REPO: 저장소 밖 임시 자료 폴더 필요');
  return fs.mkdtempSync(path.join(temp,'hfgs-cli-'));
 }
-export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_TIMEOUT_MS,spawn=spawnSync,probed,now=Date.now}={}){
+export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_TIMEOUT_MS,spawn=spawnSync,probed,beforeDispatch,now=Date.now}={}){
  const counts={},masked=redactText(prompt,counts);
  const cli=probed??adapter.probe(options);
  const dir=createRequestDir(repo);
@@ -177,8 +182,12 @@ export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_T
    requestFiles.set(f.path,createHash('sha256').update(fs.readFileSync(f.path)).digest('hex'));
   }
   const began=now();
-  const r=spawn(cli.executable,[...cli.prefix_args,...request.args],{cwd:repo,input:request.stdin,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,
-   stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:{...cliEnv(adapter.auth),...cli.childEnv}});
+  const args=[...cli.prefix_args,...request.args];
+  const spawnOptions={cwd:repo,input:request.stdin,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,
+   stdio:[request.stdin===undefined?'ignore':'pipe','pipe','pipe'],windowsHide:true,env:{...cliEnv(adapter.auth),...cli.childEnv}};
+  const cancel=beforeDispatch?.();
+  const r=spawn(cli.executable,args,spawnOptions);
+  if(!r.pid&&['ENOENT','EACCES','ENOTDIR','E2BIG'].includes(r.error?.code))cancel?.();
   const duration_ms=Math.max(0,now()-began);
   for(const [file,hash] of requestFiles){
    let actual;

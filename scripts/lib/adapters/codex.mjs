@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {probe as probeCli} from '../cli.mjs';
+import {probeTimeout,probe as probeCli} from '../cli.mjs';
 import {cliEnv} from '../env.mjs';
 
 export const name='codex';
@@ -42,7 +42,7 @@ const codexHome=env=>env.CODEX_HOME||path.join(os.homedir(),'.codex');
 export function mcpOffArgs(cli,{spawn=spawnSync,env=process.env,readConfig=()=>{try{return fs.readFileSync(path.join(codexHome(env),'config.toml'),'utf8');}catch{return '';}}}={}){
  if(env[ALLOW_MCP_ENV]==='1')return [];
  const list=extra=>{
-  const r=spawn(cli.executable,[...(cli.prefix_args??[]),...extra,'mcp','list','--json'],{encoding:'utf8',timeout:15000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+  const r=spawn(cli.executable,[...(cli.prefix_args??[]),...extra,'mcp','list','--json'],{encoding:'utf8',timeout:probeTimeout(),maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
   let out;try{out=JSON.parse(r.stdout);}catch{out=null;}
   if(r.error||r.status!==0||!Array.isArray(out))throw Error(`CLI_UNAVAILABLE: codex mcp list --json 실패(${String(r.stderr??'').trim().split(/\r?\n/).slice(-2).join(' ').slice(0,300)}). MCP 서버를 끌 수 없어 실행하지 않음. ${ALLOW_MCP_ENV}=1이면 건너뜀`);
   return out.filter(s=>s?.enabled!==false&&typeof s?.name==='string').map(s=>s.name);

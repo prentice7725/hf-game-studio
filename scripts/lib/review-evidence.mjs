@@ -1,0 +1,57 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {protectedFile} from './execution.mjs';
+import {inspectScreenshotPng} from '../../tools/check-assets.mjs';
+
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const metric=/^(fps|fps_p95|frame_ms|load_ms|memory_mb|passed|failed|skipped|AC[0-9]+)$/;
+export function approvedEvidence(file,approval,state,reviewer,options,env){
+ if(!file&&!approval)return null;
+ if(!state?.verify?.id||!file||!approval)throw Error('REVIEW_EVIDENCE_APPROVAL_REQUIRED');
+ const manifest=fs.realpathSync(file),root=path.dirname(manifest);
+ const rel=path.relative(fs.realpathSync(state.repo),root);
+ if(!rel||!(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep)))throw Error('EVIDENCE_OUTSIDE_REPO_REQUIRED');
+ const bytes=fs.readFileSync(manifest);
+ if(sha(bytes)!==approval)throw Error('REVIEW_EVIDENCE_APPROVAL_MISMATCH');
+ const m=JSON.parse(bytes);
+ if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
+    !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
+ const files=[],metrics=[],seen=new Set();
+ let total=0;
+ for(const item of m.files){
+  const name=protectedFile(root,item.path);
+  if(seen.has(name))throw Error('DUPLICATE_EVIDENCE');
+  seen.add(name);
+  const image=/^(screenshots|gameplay)\/[a-zA-Z0-9_-]+\.png$/.test(name);
+  if(!image&&!/^(performance|browser-results|acceptance-results)\.json$/.test(name))throw Error('UNSUPPORTED_EVIDENCE');
+  const target=path.join(root,name);
+  if(fs.statSync(target).size>(image?15000000:16384))throw Error('EVIDENCE_TOO_LARGE');
+  const data=fs.readFileSync(target);
+  if(sha(data)!==item.sha256)throw Error('EVIDENCE_CHANGED');
+  if(image){
+   total+=data.length;
+   if(total>15000000||inspectScreenshotPng(data).status==='SKIPPED')throw Error('INVALID_EVIDENCE_PNG');
+   for(let pos=8;pos<data.length;){
+    const type=data.toString('ascii',pos+4,pos+8);
+    pos+=12+data.readUInt32BE(pos);
+    if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
+   }
+   const id='frame-'+(files.length+1);
+   files.push({id,label:id,path:name,mimeType:'image/png',sha256:item.sha256});
+  }else{
+   const values=JSON.parse(data);
+   if(!values||Array.isArray(values)||typeof values!=='object'||!Object.keys(values).length||
+    Object.entries(values).some(([k,v])=>!metric.test(k)||!(Number.isFinite(v)||typeof v==='boolean')))throw Error('UNSAFE_EVIDENCE_FIELDS');
+   metrics.push({type:name,values});
+  }
+ }
+ if(files.length){
+  const media=files.map(({id,label})=>({id,label})),approvedInputs={root,files};
+  if(reviewer==='gemini-api')Object.assign(options,{media,approvedInputs});
+  else if(reviewer==='agy'&&options.payloadMode==='temp-dir'&&env.HFGS_AGY_VISION_VERIFIED_VERSION&&files.length<=3)
+   Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});
+  else throw Error('REVIEW_VISION_UNAVAILABLE');
+ }
+ return {manifest_sha256:approval,frames:files.map(({id,sha256})=>({id,sha256})),metrics};
+}

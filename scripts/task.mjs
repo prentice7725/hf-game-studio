@@ -25,6 +25,7 @@ import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,v
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {unsupportedModel,resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector,assertLocalDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
+import {checkContext,receipt} from './lib/review-cycle.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
 import {lintExperiment} from './experiment.mjs';
@@ -649,7 +650,8 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const final=workerBase?worktreeStatus(repo,git):null;
  if(workerBase&&(final.head!==workerBase||final.branch!==null))fail('WORKER_BASE_CHANGED');
  if(final?.dirty)fail('WORKER_DIRTY_BEFORE_START');
- const state={...(binding?{campaign:binding}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
+ const state={...(binding?{campaign:binding}:{}),
+  ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.mode==='STUDIO'?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
@@ -733,6 +735,9 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   catch{fail(`--base ${base}가 시작 커밋(${state.head.slice(0,7)})에서 이어진 커밋이 아님`);}
  }
  if(state.contract&&Object.entries(hashFiles(repo,p.criteria_files)).some(([f,d])=>d!==(state.criteria_before[f]??null)))fail('PLAN_CHANGED: 검사 기준 파일 변경');
+ const reuse=state.contract&&p.execution.review!=='self'&&checks===runChecks;
+ const context=reuse?checkContext(repo,env):null;
+ const prior=reuse?verificationIdentity(repo,{...state,verify:{base:base??state.head}},git):null;
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
  const static_failed=static_results.filter(r=>!passed(r)).map(r=>r.command);
  const failed=results.filter(r=>!passed(r)).map(r=>r.command);
@@ -779,6 +784,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   state.verify.check_results=[...static_results,...results];
   // Bind to exactly the files checked above. Evidence and finish always take a fresh snapshot.
   state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
+  if(ok&&reuse&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
  }
  writeState(state,env);
  return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};

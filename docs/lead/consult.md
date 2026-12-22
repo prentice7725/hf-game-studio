@@ -35,3 +35,36 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 
 - **작업 트리 비교의 한계:** 추적 파일은 git status와 diff로만 비교한다. assume-unchanged나 clean 필터로 git이 숨기는 변경은 잡지 못한다. 실수를 잡는 장치이지 의도적 우회를 막는 장치가 아니다.
 - **MCP:** Codex는 사용자 설정의 MCP 서버(asset_pipeline 등)를 모두 끄고 부른다. Claude는 읽기 도구(Read, Glob, Grep)만 주고 MCP·셸·편집을 막아 부른다. agy는 실행 단위로 끌 수 없어 켜진 서버를 경고한다. 쓰기 도구가 있는 서버는 `agy mcp disable`로 꺼 두는 편이 안전하다.
+
+## 검증 재사용과 리뷰 종료
+
+실행 계약이 있는 작업의 `review --task`는 최근 60분 이내 통과한 `task verify`의 정적·수용 검사 결과를 재사용한다. 검증 전후 작업 트리가 같고 현재 검증 ID, 계획, 명령, 결과 해시, 런타임·환경, 루트 의존성 잠금 파일과 설치 메타데이터가 일치해야 한다. 보고서의 `checks_reused`를 확인한다. 검증본 자체가 달라졌으면 새로 verify한다. 환경 변경, 만료 또는 이전 기록이면 전체 명령을 실행한다. `task verify` 자체는 항상 전체 검사를 실행한다. 외부 서비스, 설치 폴더 내부 수동 편집 같은 미추적 입력에 의존하는 작업은 `HFGS_VERIFY_TTL_MINUTES=0`으로 재사용을 끈다.
+
+리뷰 CLI의 준비 시간은 기본 30초이며 `HFGS_PROBE_TIMEOUT_SECONDS`로 1~60초를 지정한다. 준비·인증 사전 검사와 요청 파일 작성 실패는 예산을 쓰지 않는다. CLI가 시작된 뒤 원격 전송 여부를 알 수 없으면 실패도 한 번으로 센다. 자동 재시도 역시 별도 시도다.
+
+- `blocker`(Critical)와 `major`는 수정 후 verify와 독립 리뷰를 다시 실행한다. 오탐은 재현 근거와 함께 `dismissed` 또는 `contract_misread`를 기록한다. 차단된 수용 기준이 남으면 완료할 수 없다.
+- `minor`는 리드가 판단한다. 수정하면 `act`, 후속 작업이면 `noted` 또는 근거가 있는 `consider`를 쓴다. `nit`는 미처분이어도 후속 목록에 자동 등록한다. PASS라도 기존 증거·승인 조건이 모두 충족되어야 finish가 DONE을 반환한다.
+
+## 실행 증거를 첨부하는 리뷰
+
+게임 저장소 **밖**에 전용 폴더를 준비한다. 저장 데이터, 사용자 입력, 비밀값이 화면에 보이지 않는지 사람이 먼저 확인한다. 자동으로 화면 속 글자를 지우지 않는다. 파일과 수신 경로를 제시하고 사용자가 전송을 승인한 매니페스트의 SHA-256을 사용한다. 승인한 뒤 파일이나 수신 경로가 달라지면 새 승인을 받는다.
+
+```json
+{
+  "verification_id": "<현재 verify ID>",
+  "reviewer": "gemini-api",
+  "sanitized": true,
+  "files": [
+    {"path":"screenshots/desk.png","sha256":"<파일 SHA-256>"},
+    {"path":"performance.json","sha256":"<파일 SHA-256>"}
+  ]
+}
+```
+
+```sh
+node "$HFGS/scripts/consult.mjs" review --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json --approve-evidence <승인된-매니페스트-SHA256>
+```
+
+- 파일은 최대 12개다. `screenshots/`와 `gameplay/`의 RGB·RGBA PNG 프레임 합계는 15 MB 이하다. Gemini API 또는 번들·시각 입력을 검증한 조직용 agy에서만 이미지를 전달한다. agy는 최대 3장이며 `HFGS_AGY_BUNDLE_VERIFIED_VERSION`과 `HFGS_AGY_VISION_VERIFIED_VERSION`이 실제 버전과 일치해야 한다. 지원하지 않는 경로는 호출 전에 중단한다.
+- 모든 리뷰어에게 `performance.json`, `browser-results.json`, `acceptance-results.json`을 전달할 수 있다. 파일별 16 KiB 이내의 평면 객체만 허용한다. 키는 `fps`, `fps_p95`, `frame_ms`, `load_ms`, `memory_mb`, `passed`, `failed`, `skipped`, `AC1` 같은 수용 기준 ID이며 값은 숫자 또는 불리언이다. 예시는 `{"fps":60,"load_ms":830}`이다.
+- 첨부 자료는 리뷰를 돕는다. 필수 관찰 기록과 사용자 확인을 별도로 남긴다.
