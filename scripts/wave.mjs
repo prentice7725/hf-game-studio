@@ -253,7 +253,7 @@ function copyOver(src,dst){
 
 // 여러 작업을 한꺼번에 들인다. 하나라도 조건에 안 맞으면 아무것도 옮기지 않는다.
 // 옮긴 뒤에는 합친 트리에서 모든 작업의 정적·수용 검사를 다시 돌린다(작업끼리 서로를 깨뜨렸는지는 여기서만 드러난다).
-export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash}={}){
+export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash,approvedTaskHashes}={}){
  const {root:sourceRoot,shared,head:sourceHead}=mainRoot(repo,git);
  const root=previewRoot??sourceRoot;
  if(previewRoot){
@@ -264,8 +264,11 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  if(unreviewed!==undefined&&!(typeof unreviewed==='string'&&unreviewed.trim()))fail('--unreviewed에는 리뷰 없이 들이는 이유를 적을 것');
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
  const problems=[],owner=new Map();
- const tasks=files.map(file=>{
-  const input=readTask(file,approvedTaskHash),id=input?.task_id;
+ if(approvedTaskHashes!==undefined&&(!previewRoot||approvedTaskHash!==undefined||
+    !Array.isArray(approvedTaskHashes)||approvedTaskHashes.length!==files.length))fail('INVALID_TASK_HASHES');
+ const tasks=files.map((file,index)=>{
+  if(approvedTaskHashes&&typeof approvedTaskHashes[index]!=='string')fail('INVALID_TASK_HASHES');
+  const input=readTask(file,approvedTaskHashes?approvedTaskHashes[index]:approvedTaskHash),id=input?.task_id;
   const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env):fail(`task_id가 없거나 형식이 틀림: ${file}`);
   const dir=worktreePath(sourceRoot,id,env);
   if(!state)fail(`LAND_NOT_STARTED: ${id}의 시작 기록이 없음`);

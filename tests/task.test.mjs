@@ -883,7 +883,7 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
   return {task:write(id+'.json',input),calls:0};
  });
  const file=write('run.json',{id:'parallel',budget:{calls:0},phases,
-  orchestration:{mode:'parallel',max_write_workers:2,local_commits:true}});
+  orchestration:{mode:'parallel',max_write_workers:2,local_commits:true,integration:'batch'}});
  const step=(cmd,arg)=>runPersistent(cmd,file,arg,{env,repo:dir});
  const job=(result,id)=>result.jobs.find(j=>j.id===id);
  const dispatched=(result,ids)=>assert.deepEqual(result.dispatch.map(j=>j.task_id),ids,JSON.stringify(result.jobs));
@@ -936,7 +936,9 @@ test('Parallel Studio: held art frees a slot, only its successors wait, independ
  assert.equal(job(answered,'art').status,'NEEDS_USER');
  complete(ui,'ui');
  complete(answered,'music');
- const wait=step('next','music,ui');
+ const wait=await runPersistentAsync('next',file,'music,ui',{env,repo:dir});
+ assert.deepEqual(wait.integration,{status:'BATCHED',task_ids:['music','ui']});
+ assert.notEqual(wait.completed[1].revision,wait.completed[2].revision);
  assert.equal(wait.status,'NEEDS_USER',JSON.stringify(wait.jobs));
  assert.deepEqual(wait.completed.map(c=>c.task_id),['rules','music','ui']);
  assert.equal(job(wait,'gallery').status,'QUEUED');
@@ -1004,4 +1006,44 @@ test('Parallel Studio: reserve shared lanes before launch and respect both limit
  jobs[0].status='DONE';
  jobs[2].status='DONE';
  assert.deepEqual(ids(true),['gallery']);
+});
+
+test('Parallel Studio: batch fallback rechecks each job against the last clean revision',async t=>{
+ const {dir,env:base}=gameRepo(t);
+ const env={...persistentEnv,HFGS_HOME:base.HFGS_HOME,CODEX_HOME:base.HFGS_HOME};
+ const write=(name,data)=>{
+  const file=path.join(env.HFGS_HOME,name+'.json');
+  fs.writeFileSync(file,JSON.stringify(data));
+  return file;
+ };
+ const inputs=['left','right'].map(id=>{
+  const condition=id==='right'?"&&!f.existsSync('left.txt')":"";
+  const cmd=node("const f=require('fs');process.exit(f.existsSync('"+id+".txt')"+condition+"?0:1)");
+  return codeTask({task_id:id,scope:{paths:[id+'.txt']},acceptance_commands:[cmd],
+   acceptance_map:{AC1:[cmd]},execution:{version:1}});
+ });
+ const phases=inputs.map(input=>({task:write(input.task_id,input),calls:0}));
+ const config={id:'fallback',budget:{calls:0},phases,orchestration:{mode:'parallel',local_commits:true}};
+ const file=write('run',config);
+ const step=(command,arg)=>runPersistentAsync(command,file,arg,{repo:dir,env});
+ const serial=await step('plan');
+ config.orchestration.integration='batch';
+ write('run',config);
+ await assert.rejects(step('approve',serial.digest),/APPROVAL_MISMATCH/);
+ const first=await step('approve',(await step('plan')).digest);
+ assert.equal(first.dispatch.length,2);
+ for(const {task_id,repo} of first.dispatch){
+  const input=inputs.find(i=>i.task_id===task_id);
+  fs.writeFileSync(path.join(repo,task_id+'.txt'),task_id);
+  assert.equal(verify(input,{repo,env}).ok,true);
+  recordEvidence(input,{repo,env,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'files',risks:'none'}});
+ }
+ const result=await step('next','left,right');
+ assert.equal(result.integration.status,'SEQUENTIAL_FALLBACK');
+ assert.match(result.integration.reason,/INTEGRATION_FAILED/);
+ assert.deepEqual(result.completed.map(c=>c.task_id),['left']);
+ assert.match(result.jobs.find(j=>j.id==='right').error,/INTEGRATION_FAILED/);
+ assert.equal(fs.readFileSync(path.join(dir,'left.txt'),'utf8'),'left');
+ assert.equal(fs.existsSync(path.join(dir,'right.txt')),false);
+ assert.deepEqual(dirtyPaths(dir),[]);
 });

@@ -134,7 +134,7 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소>
 
 ### Parallel Studio로 이어서 실행하기
 
-Codex Persistent 모드에서는 [Parallel Studio](docs/lead/persistent.md)를 사용할 수 있습니다. 범위, 예산, 병렬 워커와 로컬 통합 커밋을 한 번에 승인하면 독립 작업의 시작 검사와 구현을 병렬로 진행합니다. 아트가 승인을 기다리는 동안에도 규칙과 UI 작업은 계속됩니다. 승인한 아트가 통합되면 갤러리가 자동 배정되고, 검사를 통과한 작업은 하나씩 통합됩니다. 실제 Codex 세션에서 텍스트 예제로 이 흐름을 확인했습니다.
+Codex Persistent 모드에서는 [Parallel Studio](docs/lead/persistent.md)를 사용할 수 있습니다. 범위, 예산, 병렬 워커와 로컬 통합 커밋을 한 번에 승인하면 독립 작업의 시작 검사와 구현을 병렬로 진행합니다. 아트가 승인을 기다리는 동안에도 규칙과 UI 작업은 계속됩니다. 승인한 아트가 통합되면 갤러리가 자동 배정됩니다. 기본 통합 방식은 순차입니다. `orchestration.integration`을 `"batch"`로 승인하면 함께 반환된 독립 작업을 한 임시 트리에서 검사하고 작업별 커밋을 한 번에 반영합니다. 반영 전 일괄 검사가 실패하면 제출 순서대로 하나씩 다시 검증합니다.
 
 ### 이미지·효과음 후보 생성과 반입
 
