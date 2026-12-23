@@ -27,6 +27,7 @@ import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {unsupportedModel,resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector,assertLocalDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
 import {criticalPaths,hybridDispatch} from './lib/hybrid.mjs';
+import {evidenceSummary} from './lib/review-evidence.mjs';
 import {checkContext,receipt} from './lib/review-cycle.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
@@ -379,7 +380,7 @@ export function staticPlan(input,kind,{repo=process.cwd()}={}){
 }
 
 // 화면 검사 명령인지. 화면 증거(스크린샷 경로)도 이 검사들의 출력에서 모은다.
-export const isVisualCheck=c=>/screenshot\.mjs|godot-playtest\.mjs|godot-check\.mjs\S*\s+shot\b/.test(displayCheck(c));
+export const isVisualCheck=c=>/screenshot\.mjs|godot-(?:playtest|capture)\.mjs|godot-check\.mjs\S*\s+shot\b/.test(displayCheck(c));
 
 // 화면을 바꾸는 작업은 화면 검사 없이 시작하지 못한다. 화면이 바뀌지 않으면(규칙 함수만 고침) no_visual_check에 이유를 적는다.
 function visualRule(input,kind,commands){
@@ -391,7 +392,7 @@ function visualRule(input,kind,commands){
  const has=kind.visual_check==='screenshot'?input.screenshot!==undefined:commands.some(isVisualCheck);
  if(!has)fail(kind.visual_check==='screenshot'
   ?`VISUAL_CHECK_REQUIRED: ${input.kind} 작업은 screenshot(작업이 새로 그리는 글자를 expect_text로)이 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것`
-  :`VISUAL_CHECK_REQUIRED: ${input.kind} 작업은 acceptance_commands에 화면 검사(node ${TOOLS_DIR}/godot-playtest.mjs ... 또는 node ${TOOLS_DIR}/godot-check.mjs shot)가 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것`);
+  :`VISUAL_CHECK_REQUIRED: ${input.kind} 작업은 acceptance_commands에 화면 검사(node ${TOOLS_DIR}/godot-capture.mjs CONFIG.json 또는 node ${TOOLS_DIR}/godot-check.mjs shot)가 필요함. 화면이 바뀌지 않는 작업이면 no_visual_check에 이유를 적을 것`);
 }
 
 // 검사 기준 파일. 작업 범위 밖에 있어야 하고 verify에서 바뀌지 않았어야 한다. extra는 정적 검사의 설정 파일.
@@ -799,8 +800,13 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
   if(ok&&reuse&&context&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
  }
+ const preflight=review&&state.contract&&ok?{
+  preflight_command:review.replace(' review --task ',' preflight --task ')+(p.execution.hybrid?'':' --reviewer auto'),
+  preflight:evidenceSummary(state,null,null,null)
+ }:{};
+ Object.assign(state.verify,preflight);
  writeState(state,env);
- return {plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};
+ return {...preflight,plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};
 }
 
 // Include commits since start, deletions, untracked files and user changes present at start.
@@ -965,6 +971,7 @@ function main(){
  console.log(formatTaskUsage(r.usage));
  if(r.ok){
   console.log(r.plan.execution?'\nverify 통과. task.mjs evidence 및 finish로 완료 판정을 확인하세요.':'\nverify 통과. 다음은 다른 계열 리뷰(직접 확인 항목은 리뷰어에게도 보인다):');
+  if(r.preflight_command)console.log('검토 자료 사전 확인',r.preflight_command,r.preflight.missing);
   if(r.review_command)console.log('  $ '+r.review_command);
   // 보이는 모양은 사람이 확인한다. 그 파일을 바로 열 수 있게 경로를 보여 준다(리뷰어에게 이미지는 넘기지 않는다).
   if(r.evidence.length){console.log('화면 증거(보이는 모양은 사람이 확인):');for(const e of r.evidence)console.log(`  ${e.file}`);}

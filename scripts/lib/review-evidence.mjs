@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {protectedFile} from './execution.mjs';
+import {protectedFile,fileHash} from './execution.mjs';
 import {inspectScreenshotPng} from '../../tools/check-assets.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -18,7 +18,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
     !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
  const files=[],claudeFrames=[],metrics=[],seen=new Set();
- let total=0;
+ let total=0,bytes_total=0;
  for(const item of m.files){
   const name=protectedFile(root,item.path);
   if(seen.has(name))throw Error('DUPLICATE_EVIDENCE');
@@ -28,6 +28,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
   const target=path.join(root,name);
   if(fs.statSync(target).size>(image?15000000:16384))throw Error('EVIDENCE_TOO_LARGE');
   const data=fs.readFileSync(target);
+  bytes_total+=data.length;
   if(sha(data)!==item.sha256)throw Error('EVIDENCE_CHANGED');
   if(image){
    total+=data.length;
@@ -38,7 +39,10 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
     if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
    }
    const id='frame-'+(files.length+1);
-   if(reviewer==='claude')claudeFrames.push({id,data});
+   if(reviewer==='claude'){
+    if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
+    claudeFrames.push({id,data});
+   }
    files.push({id,label:id,path:name,mimeType:'image/png',sha256:item.sha256});
   }else{
    const values=JSON.parse(data);
@@ -55,5 +59,32 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
    Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});
   else throw Error('REVIEW_VISION_UNAVAILABLE');
  }
- return {manifest_sha256:approval,frames:files.map(({id,sha256})=>({id,sha256})),metrics};
+ return {manifest_sha256:approval,file_count:m.files.length,bytes_total,frames:files.map(({id,sha256})=>({id,sha256})),metrics};
+}
+
+// Only return counts, identifiers and decisions. Local notes and file paths
+// stay out of both the preflight output and the provider prompt.
+export function evidenceSummary(state,reviewer,model,evidence,approved=false){
+ const missing=[],local=[],linked=new Set(evidence?.frames.map(f=>f.sha256));
+ const checks=state.verify.check_results??[];
+ const passed=checks.filter(c=>c.exit_code===0).length;
+ if(!state.verify.ok||state.held||passed!==checks.length)missing.push('VERIFY_REQUIRED');
+ for(const [ac,types] of Object.entries(state.plan.execution.evidence??{}))for(const type of types){
+  const item=state.observations?.find(r=>r.verification_id===state.verify.id&&r.ac===ac&&r.type===type);
+  let status=item?.decision??'missing';
+  if(type==='human'&&item?.by!=='user')status='missing';
+  if(type!=='human'){
+   try{if(item&&(!item.file||fileHash(item.file)!==item.sha256))status='changed';}
+   catch{status='changed';}
+  }
+  const attached=type==='visual'&&status==='confirmed'&&linked.has(item.sha256);
+  local.push({ac,type,status,attached});
+  if(status!=='confirmed')missing.push(ac+' '+type+' '+status+' — task.mjs evidence');
+  else if(type==='visual'&&!attached)missing.push(ac+' visual — attach matching PNG via --evidence');
+ }
+ if(evidence&&!approved)missing.push('TRANSFER_APPROVAL_REQUIRED');
+ return {verification_id:state.verify.id,reviewer,model,local,
+  external:{checks:checks.length,passed,images:evidence?.frames.length??0,files:evidence?.file_count??0,
+   bytes:evidence?.bytes_total??0,manifest_sha256:evidence?.manifest_sha256??null,transfer_approved:approved},
+  missing,ready:!missing.length};
 }

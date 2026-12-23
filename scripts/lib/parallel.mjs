@@ -1,6 +1,8 @@
 // The Codex lead launches the returned assignments concurrently. Only the lead
 // changes this queue, under the same approval lock as the serial runner.
 import fs from 'node:fs';
+import {isUtf8} from 'node:buffer';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import {hybridDispatch} from './hybrid.mjs';
 import {Worker} from 'node:worker_threads';
@@ -82,7 +84,7 @@ function integrate(ctx,items){
    revision=records.length===items.length-1?clean(scratch,null):gitOut(scratch,['rev-parse','HEAD']).trim();
    const changed=gitOut(scratch,['diff','--name-only','--no-renames','-z',previous,revision]).split('\0').filter(Boolean);
    if(!equal(changed.sort(),paths.sort()))throw Error('INTEGRATION_COMMIT_SCOPE_CHANGED');
-   records.push({id:job.id,revision,files,verification_id:active.verify.id});
+   records.push({id:job.id,revision,files,blobs:objects(scratch,paths,revision),verification_id:active.verify.id});
   }
   if(!equal(hashFiles(scratch,Object.keys(expected)),expected))throw Error('INTEGRATION_COMMIT_CHANGED');
   if(items.length>1)items.forEach((item,i)=>{item.active=checkRecord(ctx,item,records[i]);});
@@ -99,12 +101,51 @@ function integrate(ctx,items){
  }
 }
 
+// Persist Git's clean-filter output separately from the verified worktree bytes.
+function objects(repo,paths,revision){
+ if(!paths.length)return {};
+ const args=revision?['ls-tree','-z',revision]:['ls-files','--stage','-z'];
+ const entries=gitOut(repo,['--literal-pathspecs',...args,'--',...paths]).split('\0').filter(Boolean);
+ const ids=new Map();
+ for(const entry of entries){
+  const tab=entry.indexOf('\t'),name=entry.slice(tab+1);
+  const [mode,kind,value]=entry.slice(0,tab).split(' ');
+  if(revision?kind!=='blob':value!=='0')throw Error('PUBLISH_CHANGED: '+name);
+  ids.set(name,revision?value:kind);
+ }
+ return Object.fromEntries(paths.map(p=>[p,ids.get(p)??null]));
+}
+
+function verifyPublication(repo,items,records){
+ const converted=[];
+ for(const [i,{files,blobs,revision}] of records.entries()){
+  const paths=Object.keys(files),actual=hashFiles(repo,paths);
+  if(blobs&&(!equal(objects(repo,paths,revision),blobs)||!equal(objects(repo,paths),blobs)))
+   throw Error('PUBLISH_CHANGED: index or commit');
+  for(const name of paths){
+   if(actual[name]===files[name])continue;
+   const worker=items[i].active.repo;
+   const fail=()=>{throw Error('PUBLISH_CHANGED: '+name);};
+   if(!blobs?.[name]||!actual[name]||hashFiles(worker,[name])[name]!==files[name])fail();
+   const attr=gitOut(repo,['ls-files','--eol','-z','--',name]).split('\t')[0];
+   if(/-text/.test(attr))fail();
+   const data=[fs.readFileSync(path.join(worker,name)),fs.readFileSync(path.join(repo,name)),
+    execFileSync('git',['-C',repo,'cat-file','blob',blobs[name]],{windowsHide:true,maxBuffer:64*1024*1024})];
+   if(data.some(b=>b.includes(0)||!isUtf8(b))||
+      new Set(data.map(b=>b.toString().replace(/\r\n/g,'\n'))).size!==1)fail();
+   converted.push({task_id:records[i].id,path:name,eol:attr.trim()});
+  }
+ }
+ if(converted.length)throw Error('PUBLISH_EOL_CHANGED '+JSON.stringify(converted)+
+  ' — 검증한 워커 파일을 같은 경로에 바이트 그대로 복원하고 git add -- <복원 경로> 후 스테이징 차이가 없는지 확인하세요. 단일 작업은 retry TASK_ID, 일괄 작업은 next로 재개하세요. 새 커밋을 만들지 마세요.');
+}
+
 function publish({repo,env,state,save},items,{base,revision,records},fresh=false){
  const current=clean(repo,state.branch);
  if(current!==(fresh?base:revision))throw Error('PARALLEL_BASE_CHANGED');
  if(current!==revision)gitOut(repo,['merge','--ff-only',revision]);
- if(clean(repo,state.branch)!==revision||records.some(({files})=>!equal(hashFiles(repo,Object.keys(files)),files)))
-  throw Error('PUBLISH_CHANGED');
+ if(clean(repo,state.branch)!==revision)throw Error('PUBLISH_CHANGED');
+ verifyPublication(repo,items,records);
  const at=new Date().toISOString();
  for(const [i,{active}] of items.entries()){
   active.land={repo,at,head:records[i].revision,files:records[i].files,integration:{ok:true,at}};

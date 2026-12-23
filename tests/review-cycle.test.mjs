@@ -180,3 +180,44 @@ test('Claude review sends only approved frame bytes on stdin and validates the s
  assert.ok(!JSON.stringify(report).includes(png.toString('base64')));
  assert.throws(()=>review(input,{git,env:{},dir:home,invoke:assert.fail}),/EVIDENCE_CHANGED/);
 });
+
+test('preflight separates local decisions from approved images and blocks incomplete review before dispatch',t=>{
+ const {state,home,repo,git,commands}=fixture(t);
+ state.plan.execution.evidence={AC1:['visual','human']};
+ state.verify.check_results[0].output_tail='PRIVATE '+home;
+ state.contract.plan_sha256=planContract(state.plan);
+ state.verify.id=verificationIdentity(repo,state,git);
+ state.verify.receipt=receipt(state,checkContext(repo,{}));
+ const dir=path.join(home,'screenshots');fs.mkdirSync(dir);
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const image=path.join(dir,'one.png'),file=path.join(home,'manifest.json');
+ fs.writeFileSync(image,png);
+ fs.writeFileSync(file,JSON.stringify({verification_id:state.verify.id,sanitized:true,reviewer:'claude',
+  files:[{path:'screenshots/one.png',sha256:sha(png)}]}));
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: game'],
+  author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
+ const run=extra=>review({...input,...extra},{env:{},git,dir:home,spawn:assert.fail,invoke:assert.fail});
+ const preview=()=>run({preflight:true,evidenceFile:file});
+ const first=preview();
+ assert.equal(first.ready,false);
+ assert.equal(first.external.bytes,png.length);
+ assert.equal(first.external.files,1);
+ assert.equal(first.external.manifest_sha256,sha(fs.readFileSync(file)));
+ const approved={evidenceFile:file,evidenceApproval:first.external.manifest_sha256};
+ assert.throws(()=>run(approved),/human missing/);
+ const row={verification_id:state.verify.id,ac:'AC1',decision:'confirmed',observation:'PRIVATE'};
+ state.observations=[{...row,by:'user',type:'human'},{...row,by:'lead',type:'visual',file:image,sha256:sha(png)}];
+ assert.deepEqual(preview().missing,['TRANSFER_APPROVAL_REQUIRED']);
+ assert.throws(()=>run({}),/matching PNG/);
+ assert.throws(()=>run({evidenceFile:file}),/APPROVAL_REQUIRED/);
+ const ready=run({...approved,preflight:true});
+ assert.ok(ready.ready);
+ assert.ok(!JSON.stringify(ready).includes(home)&&!JSON.stringify(ready).includes('PRIVATE'));
+ review({...input,...approved},{env:{},git,dir:home,spawn:assert.fail,invoke:(_,{prompt})=>{
+  assert.ok(!prompt.includes('PRIVATE'));
+  assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,exit_code:0}]);
+  return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};
+ }});
+ fs.appendFileSync(image,'changed');
+ assert.throws(()=>run(approved),/EVIDENCE_CHANGED/);
+});

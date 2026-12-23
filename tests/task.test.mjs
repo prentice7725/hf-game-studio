@@ -562,7 +562,7 @@ test('화면 검사: web-prototype은 screenshot, godot-scene은 플레이테스
  assert.throws(()=>plan({...noShot,no_visual_check:' '},{repo}),/no_visual_check에는/);
  const scene={task_id:'scene',kind:'godot-scene',objective:'x',success_criteria:['AC1: x'],scope:{paths:['scenes/main.tscn']}};
  assert.throws(()=>plan(scene,{repo}),/VISUAL_CHECK_REQUIRED: godot-scene/);
- for(const cmd of [['node','tools/hfgs/godot-playtest.mjs','test/playtest/accept.json'],'node tools/hfgs/godot-check.mjs shot','node tools/hfgs/godot-check.mjs shot --project godot'])
+ for(const cmd of [['node','tools/hfgs/godot-capture.mjs','capture.json'],['node','tools/hfgs/godot-playtest.mjs','test/playtest/accept.json'],'node tools/hfgs/godot-check.mjs shot','node tools/hfgs/godot-check.mjs shot --project godot'])
   assert.doesNotThrow(()=>plan({...scene,acceptance_commands:[cmd]},{repo}),JSON.stringify(cmd));
  assert.throws(()=>plan({...scene,acceptance_commands:['node tools/hfgs/godot-check.mjs all']},{repo}),/VISUAL_CHECK_REQUIRED/);
  assert.throws(()=>plan({...example('contract-rules-godot.json'),no_visual_check:'x'},{repo}),/web-prototype·godot-scene/);

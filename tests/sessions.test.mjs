@@ -284,3 +284,62 @@ test('Git ownership refusal suggests only matching linked paths and same assignm
  assert.equal(recovered.dispatch[0]?.repo,tree,JSON.stringify(recovered.blockers));
  assert.throws(()=>gitOut(foreign,['status']),/dubious ownership/);
 });
+
+test('publication distinguishes EOL conversion and resumes the same journal without a second commit',async t=>{
+ const {approve,run,repo,env,tasks,save}=fixture(t);
+ const git=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:'pipe'}).trim();
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.txt text eol=crlf\n*.png -text\n');
+ git('add','.gitattributes');git('commit','-qm','attributes');
+ const base=git('rev-parse','HEAD');
+ const files={'art.txt':'LF\n','mixed.txt':'one\r\ntwo\n','dos.txt':'dos\r\n','art.png':Buffer.from('89504e470d0a1a0a','hex')};
+ const task={...tasks.art,scope:{paths:Object.keys(files)}};
+ save('art',task);
+ await approve();await run(2,'join','아트');
+ const worker=(await run(2,'next')).dispatch[0].repo;
+ for(const [p,data] of Object.entries(files))fs.writeFileSync(path.join(worker,p),data);
+ const opts={repo:worker,env:env(2)};
+ assert.ok(verify(task,opts).ok);
+ recordEvidence(task,{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'1/2',risks:'none'}});
+ const first=await run(2,'next','art');
+ const message=first.blockers[0]?.error;
+ assert.match(message,/PUBLISH_EOL_CHANGED/);
+ assert.match(message,/art\.txt/);assert.match(message,/mixed\.txt/);
+ assert.doesNotMatch(message,/dos\.txt|art\.png/);
+ for(const name of ['art.txt','mixed.txt'])fs.copyFileSync(path.join(worker,name),path.join(repo,name));
+ for(const name of ['art.txt','art.png']){
+  fs.appendFileSync(path.join(repo,name),'x');
+  await assert.rejects(run(2,'retry','art'),/STUDIO_BASE_CHANGED/);
+  fs.copyFileSync(path.join(worker,name),path.join(repo,name));
+ }
+ git('add','--','art.txt','mixed.txt');
+ assert.equal(git('diff','--cached','--name-only'),'');
+ assert.equal((await run(2,'retry','art')).completed[0].task_id,'art');
+ assert.equal(git('rev-list','--count',base+'..HEAD'),'1');
+});
+
+test('batch EOL recovery reuses the published revisions for both cards',async t=>{
+ const {approve,run,repo,env,tasks,save,config}=fixture(t);
+ const git=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:'pipe'}).trim();
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.txt text eol=crlf\n');
+ git('add','.gitattributes');git('commit','-qm','attributes');
+ const spec=JSON.parse(fs.readFileSync(config.run,'utf8'));
+ spec.orchestration.integration='batch';
+ save('run',spec);
+ save('config',{...config,roles:{worker:['art','rules','gallery']}});
+ await approve();await run(2,'join','worker');
+ const workers=(await run(2,'next')).dispatch;
+ assert.equal(workers.length,2);
+ for(const {task_id:id,repo:tree} of workers){
+  fs.writeFileSync(path.join(tree,id+'.txt'),id+'\n');
+  const opts={repo:tree,env:env(2)};
+  assert.ok(verify(tasks[id],opts).ok);
+  recordEvidence(tasks[id],{...opts,record:{type:'self_review',by:'lead',observation:'diff',boundaries:'1/2',risks:'none'}});
+ }
+ await assert.rejects(run(2,'next','art,rules'),/PUBLISH_EOL_CHANGED/);
+ const head=git('rev-parse','HEAD');
+ for(const {task_id:id,repo:tree} of workers)fs.copyFileSync(path.join(tree,id+'.txt'),path.join(repo,id+'.txt'));
+ git('add','--','art.txt','rules.txt');
+ const recovered=await run(2,'next');
+ assert.equal(recovered.completed.length,2);
+ assert.equal(git('rev-parse','HEAD'),head);
+});
