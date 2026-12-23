@@ -1,0 +1,128 @@
+[
+  {
+    "note": {
+      "id": "RQ-001",
+      "question": "플레이어가 탐험이나 경영 중 무엇을 모으고 어디에 쓸지 어떤 정보로 정하는가?",
+      "refs": [
+        {
+          "id": "REF-1",
+          "url": "https://store.steampowered.com/app/413150/Stardew_Valley/",
+          "retrieved_at": "2026-12-23",
+          "source_type": "official",
+          "evidence_kind": "reported",
+          "claim": "Stardew Valley에서는 농작물을 재배하고 동굴에서 모은 재료로 물건을 제작하거나 도구를 강화할 수 있다."
+        },
+        {
+          "id": "REF-2",
+          "url": "https://store.steampowered.com/app/646570/Slay_the_Spire/",
+          "retrieved_at": "2026-12-23",
+          "source_type": "official",
+          "evidence_kind": "reported",
+          "claim": "Slay the Spire에서는 매 도전마다 달라지는 경로의 위험을 비교하고 기존 카드 및 유물과 조합할 카드를 선택한다."
+        },
+        {
+          "id": "REF-3",
+          "url": "https://store.steampowered.com/app/606150/Moonlighter/",
+          "retrieved_at": "2026-12-23",
+          "source_type": "official",
+          "evidence_kind": "reported",
+          "claim": "Moonlighter에서는 가방 용량 때문에 탐험 중 가져갈 전리품을 수익성에 따라 선별하고 상점에서 직접 판매 가격을 정한다."
+        }
+      ],
+      "findings": [
+        {
+          "id": "F1",
+          "kind": "pattern",
+          "statement": "농장 운영과 탐험을 연결할 때 수집 재료의 용도를 제작과 도구 강화로 나눈다.",
+          "refs": [
+            "REF-1"
+          ]
+        },
+        {
+          "id": "F2",
+          "kind": "pattern",
+          "statement": "덱 구성에서는 새 카드의 가치를 보유 카드 및 장비와의 상호작용으로 판단하게 한다.",
+          "refs": [
+            "REF-2"
+          ]
+        },
+        {
+          "id": "F3",
+          "kind": "pattern",
+          "statement": "반복 도전마다 경로를 바꾸고 위험한 길과 안전한 길을 고르게 한다.",
+          "refs": [
+            "REF-2"
+          ]
+        },
+        {
+          "id": "F4",
+          "kind": "pattern",
+          "statement": "탐험과 상점 경영을 연결할 때 운반 한도를 두고 가져온 물품의 판매 가격은 플레이어가 정하게 한다.",
+          "refs": [
+            "REF-3"
+          ]
+        }
+      ],
+      "stopped_because": "세 작품의 공식 설명에서 자원 활용과 판단 구조를 확인했다. 플레이어 반응과 효과는 검증하지 않았다."
+    },
+    "bindings": [
+      {
+        "game": "Stardew Valley",
+        "aliases": [
+          "스타듀 밸리",
+          "스타듀밸리"
+        ],
+        "genre": "farm",
+        "mechanic": "craft",
+        "finding": "F1"
+      },
+      {
+        "game": "Stardew Valley",
+        "aliases": [],
+        "genre": "farm",
+        "mechanic": "gather",
+        "finding": "F1"
+      },
+      {
+        "game": "Slay the Spire",
+        "aliases": [
+          "슬레이 더 스파이어",
+          "슬더스"
+        ],
+        "genre": "deckbuilding",
+        "mechanic": "deck",
+        "finding": "F2"
+      },
+      {
+        "game": "Slay the Spire",
+        "aliases": [],
+        "genre": "rogue",
+        "mechanic": "encounter",
+        "finding": "F3"
+      },
+      {
+        "game": "Slay the Spire",
+        "aliases": [],
+        "genre": "rogue",
+        "mechanic": "run",
+        "finding": "F3"
+      },
+      {
+        "game": "Moonlighter",
+        "aliases": [
+          "문라이터"
+        ],
+        "genre": "management",
+        "mechanic": "trade",
+        "finding": "F4"
+      },
+      {
+        "game": "Moonlighter",
+        "aliases": [],
+        "genre": "explore",
+        "mechanic": "inventory",
+        "finding": "F4"
+      }
+    ]
+  }
+]

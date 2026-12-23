@@ -1,6 +1,6 @@
 ---
 name: gs-research
-description: 게임플레이 질문 하나를 웹에서 조사해 조사 노트(design/research/RQ-NNN-*.json)로 남긴다. 다른 게임이 같은 결정을 어떻게 다뤘는지, 무엇이 비판받았는지 찾는다. 설계 문서와 이전 실험으로 답이 안 나오고 가설을 둘 이상 세우지 못할 때만 쓴다.
+description: 게임플레이 질문 하나를 웹에서 조사해 조사 노트(design/research/RQ-NNN-*.json)로 남긴다. 다른 게임이 같은 결정을 어떻게 다뤘는지, 무엇이 비판받았는지 찾는다. 설계 문서와 이전 실험으로 답이 안 나오고 가설을 둘 이상 세우지 못할 때 또는 사용자가 레퍼런스 조사를 요청할 때 쓴다.
 ---
 # 조사
 
@@ -57,6 +57,10 @@ description: 게임플레이 질문 하나를 웹에서 조사해 조사 노트(
   - 플레이어 의견은 그 사람의 의견이다. "플레이어들은 ~를 싫어한다"로 넓히지 않는다.
 - `claim`: 한 문장, 리드의 말로. 원문을 옮겨 적지 않는다.
 - `findings.kind`: pattern(이렇게 한다), anti-pattern(이렇게 하면 이런 불만이 나온다), open(출처 없는 리드의 추론. `refs`가 비면 반드시 open).
+
+## Studio v3 지식 그래프
+
+레퍼런스 조사 요청은 먼저 `node $HFGS/scripts/references.mjs query --game "작품명"`으로 검색한다. 기존 기록이 답하지 못한 결정만 조사한다. 노트를 검사한 뒤 각 발견을 게임과 장르·메커닉 ID에 연결해 `node $HFGS/scripts/references.mjs import NOTE.json BINDINGS.json`으로 등록한다. 연결 파일과 공유 범위는 설치 경로의 `docs/lead/concept.md`를 따른다. 근거가 다른 게임에 걸치면 발견을 분리한다. 조사 결과를 실제 플레이 검증으로 표시하지 않는다.
 
 ## 끝내기
 
