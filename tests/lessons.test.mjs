@@ -26,7 +26,7 @@ function fixture(t){
  const report=(status='pass',build='b1')=>write('report.json',{build,checks:['loop','choice','retry'].map(id=>({
   id,status,expected:'expected',observed:'private-input',next:'retry',evidence:'log.json',sha256
  }))});
- return {repo,library,log,report,write,cacheRoot:path.join(tmp,'cache'),env:{...process.env,HFGS_HOME:path.join(tmp,'home'),HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5'}};
+ return {repo,library,log,report,write,cacheRoot:path.join(tmp,'cache'),env:{...process.env,CLAUDE_CODE_SESSION_ID:'',HFGS_HOME:path.join(tmp,'home'),HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5'}};
 }
 test('playtest outcomes persist, deduplicate and preserve conflicting evidence in GDD and cards',t=>{
  const o=fixture(t),opts={...o,check:'choice'};

@@ -56,6 +56,23 @@ test('provider wrappers preserve family, strict lead tiers and exact local allow
  }
 });
 
+test('Opus shorthand and explicit Bedrock model ARNs work without upgrading other tiers',t=>{
+ const {env,file,turn}=fixture(t);
+ const foundation='arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-6-v1:0';
+ const profile='arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-5-6-v1:0';
+ assert.equal(assertDirector('opus[1m]','claude').base,'opus');
+ for(const arn of [foundation,profile]){
+  fs.writeFileSync(file,turn(arn));
+  assert.equal(hostModel('claude',{...env,HFGS_HOST_MODEL:'claude-opus-5-6'}),arn);
+  assert.equal(assertDirector(arn,'claude').base,'claude-opus-5-6');
+  assert.equal(familyOf(null,arn),'anthropic');
+  assert.throws(()=>assertLocalDirector(arn,'claude',{HFGS_DIRECTOR_ALLOWLIST:'claude-opus-5-6'}),/DIRECTOR_NOT_ALLOWED/);
+ }
+ for(const bad of [profile.replace('opus','sonnet'),foundation.replace('anthropic','other'),
+  profile.replace('inference-profile','application-inference-profile'),profile+'/extra','not-'+foundation,'opus[2m]'])
+  assert.throws(()=>assertDirector(bad,'claude'),/LEAD_MODEL_BELOW_MINIMUM/);
+});
+
 test('real Git start and verify use session metadata and keep Codex-only gates',async t=>{
  const {repo,env,turn,file}=fixture(t);
  const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
@@ -76,6 +93,43 @@ test('real Git start and verify use session metadata and keep Codex-only gates',
  assert.throws(()=>verify(input,opts),/LEAD_MODEL_BELOW_MINIMUM/);
  assert.throws(()=>campaign('absent',opts),/CODEX_PERSISTENT_REQUIRED/);
  await assert.rejects(sessions(['status'],opts),/CODEX_PERSISTENT_REQUIRED/);
+});
+
+test('Claude MCP trusts user or untracked local approval, rejects Git content and prioritizes a denial',t=>{
+ const {home,repo}=fixture(t);
+ const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
+ const commit=()=>git('-c','user.name=t','-c','user.email=t@example.invalid','commit','-qm','config');
+ const save=(file,data)=>fs.writeFileSync(file,JSON.stringify(data));
+ const user=path.join(home,'.claude','settings.json'),local=path.join(repo,'.claude','settings.local.json');
+ const enable={enabledMcpjsonServers:['asset-pipeline']},disable={disabledMcpjsonServers:['asset-pipeline']};
+ fs.mkdirSync(path.dirname(local));
+ const bytes=JSON.stringify({mcpServers:{'asset-pipeline':{command:'example'}}});
+ fs.writeFileSync(path.join(repo,'.mcp.json'),bytes);
+ const env={CLAUDECODE:'1'};
+ const get=()=>serverCommand({env,home,repo}).command;
+ save(local,enable);
+ assert.throws(get,/MCP_APPROVAL_REQUIRED/); // not a Git project
+ git('init','-q');
+ assert.throws(get,/HASH_APPROVAL_REQUIRED/);
+ env.HFGS_CLAUDE_MCP_SHA256=createHash('sha256').update(bytes).digest('hex');
+ assert.equal(get(),'example');
+ save(user,disable);assert.throws(get,/DISABLED/);
+ save(user,enable);save(local,disable);assert.throws(get,/DISABLED/);
+ fs.unlinkSync(user);
+ save(local,enable);
+ fs.writeFileSync(path.join(repo,'.gitignore'),'.claude/settings.local.json\n');
+ assert.equal(get(),'example');
+ save(path.join(repo,'.claude/settings.json'),enable);
+ git('add','-f','.claude/settings.local.json','.claude/settings.json');
+ assert.throws(get,/MCP_APPROVAL_REQUIRED/);
+ commit();
+ assert.throws(get,/MCP_APPROVAL_REQUIRED/);
+ git('rm','--cached','.claude/settings.local.json');
+ assert.throws(get,/MCP_APPROVAL_REQUIRED/);
+ save(user,enable);
+ assert.equal(get(),'example');
+ fs.appendFileSync(path.join(repo,'.mcp.json'),' ');
+ assert.throws(get,/HASH_APPROVAL_REQUIRED/);
 });
 
 test('Claude MCP resolves only the matching project, with approval and pinned shared configuration',t=>{

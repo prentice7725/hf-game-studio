@@ -234,6 +234,29 @@ function findAntigravityServer(home){
  return pickServer(path.join(home,'.gemini','settings.json'));
 }
 
+// Only an explicit untracked/ignored result can authorize a checkout-local
+// setting. A staged deletion followed by a new copy yields multiple records.
+function untrackedClaudeSettings(root){
+ const name='.claude/settings.local.json',file=path.join(root,name);
+ if(!fs.existsSync(file)||!fs.lstatSync(path.dirname(file)).isDirectory()||!fs.lstatSync(file).isFile())return {};
+ const r=spawnSync('git',['-C',root,'--no-optional-locks','status','--porcelain=v1','-z',
+  '--no-renames','--ignored','--untracked-files=all','--',name],{encoding:'utf8',windowsHide:true});
+ if(r.status!==0||!['?? ','!! '].some(prefix=>r.stdout===prefix+name+'\0'))return {};
+ return approvalSettings(file);
+}
+
+function approvalSettings(file){
+ if(!fs.existsSync(file))return {};
+ if(!fs.lstatSync(file).isFile())fail('CLAUDE_MCP_INVALID_SETTINGS');
+ const settings=readJsonc(file);
+ if(!settings||typeof settings!=='object'||Array.isArray(settings))fail('CLAUDE_MCP_INVALID_SETTINGS');
+ for(const key of ['enabledMcpjsonServers','disabledMcpjsonServers']){
+  if(settings[key]!==undefined&&(!Array.isArray(settings[key])||!settings[key].every(str)))
+   fail('CLAUDE_MCP_INVALID_SETTINGS: '+key);
+ }
+ return settings;
+}
+
 function findClaudeServer(home,env,repo){
  const custom=env.CLAUDE_CONFIG_DIR;
  if(custom&&!path.isAbsolute(custom))fail('CLAUDE_CONFIG_DIR 절대 경로 필요');
@@ -254,12 +277,17 @@ function findClaudeServer(home,env,repo){
   if(!key)return null;
   const entry=servers[key];
   if(!entry||entry.disabled===true||entry.enabled===false||
-     [project,config].some(c=>includes(c.disabledMcpServers,key))||
-     (hash&&includes(project.disabledMcpjsonServers,key)))fail('CLAUDE_MCP_DISABLED: '+key);
+     [project,config].some(c=>includes(c.disabledMcpServers,key)))fail('CLAUDE_MCP_DISABLED: '+key);
   if(hash){
    // Claude authorizes a name. This process launches the command directly,
    // so also bind the reviewed bytes, without trusting repository settings.
-   if(!includes(project.enabledMcpjsonServers,key))fail('CLAUDE_MCP_APPROVAL_REQUIRED: '+key);
+   const userFile=path.join(custom||path.join(home,'.claude'),'settings.json');
+   // A checkout-provided settings.json must never count as user approval.
+   const rel=fs.existsSync(userFile)?path.relative(root,fs.realpathSync.native(userFile)):null;
+   const user=rel&&(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep))?approvalSettings(userFile):{};
+   const sources=[project,user,untrackedClaudeSettings(root)];
+   if(sources.some(c=>includes(c.disabledMcpjsonServers,key)))fail('CLAUDE_MCP_DISABLED: '+key);
+   if(!sources.some(c=>includes(c.enabledMcpjsonServers,key)))fail('CLAUDE_MCP_APPROVAL_REQUIRED: '+key);
    if(env.HFGS_CLAUDE_MCP_SHA256!==hash)fail('CLAUDE_MCP_HASH_APPROVAL_REQUIRED: '+source+' sha256='+hash);
   }
   return {entry,source:source+' mcpServers.'+key};

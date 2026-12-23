@@ -10,7 +10,12 @@ Claude 호스트에서는 명시적인 HFGS_ASSET_MCP를 우선한다. 그 외�
 
 저장소의 .mcp.json은 Studio가 서버를 직접 실행하므로 두 가지를 확인한다.
 
-1. Claude에서 해당 서버의 사용을 승인한다. 사용자 설정의 해당 프로젝트에 enabledMcpjsonServers로 기록된 이름만 허용한다. 비활성화한 항목이나 승인 기록을 확인할 수 없는 프로젝트 서버는 실행하지 않는다.
+1. Claude에서 해당 서버의 사용을 승인한다. 다음 위치 중 하나의 `enabledMcpjsonServers`에 서버 이름이 있어야 한다. 같은 이름이 어느 한 곳에서라도 `disabledMcpjsonServers`에 있으면 거부한다.
+   - `~/.claude.json`의 해당 게임 프로젝트 항목
+   - `~/.claude/settings.json` 또는 `CLAUDE_CONFIG_DIR`의 사용자 settings.json
+   - Git에서 추적하지 않는 게임의 `.claude/settings.local.json` (Git이 무시한 파일 포함)
+
+   저장소의 `.claude/settings.json`, Git에 추가하거나 커밋한 로컬 설정, 추적 여부를 확인할 수 없는 로컬 설정은 승인에 사용하지 않는다.
 2. 실제 command, args, env와 실행 대상을 검토하고 사용자에게 확인한 뒤 **그 파일의 SHA-256**을 `HFGS_CLAUDE_MCP_SHA256`으로 해당 실행에만 전달한다. PowerShell에서는 `Get-FileHash -Algorithm SHA256 .mcp.json`의 Hash를 소문자로 사용한다. 해시 오류의 값을 자동으로 승인하지 않는다. 설정이 바뀌면 다시 검토한다.
 
 지원되지 않는 승인 방식은 신뢰한 명령을 Claude의 프로젝트별 로컬 설정에 등록하여 사용한다. 서버 실행 승인은 후보 채택·실험 동의·픽셀 검수·파일 해시 승인을 대신하지 않는다. [Claude MCP 범위](https://code.claude.com/docs/en/mcp)
