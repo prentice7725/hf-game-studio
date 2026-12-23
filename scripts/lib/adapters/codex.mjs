@@ -28,6 +28,8 @@ export const probe=()=>{
 // - 플러그인이 넣은 서버(cua_repl 등)는 그렇게 하면 "invalid transport"가 나고, 플러그인을 꺼도 남는다. 같은 이름의 꺼진 가짜 서버로 덮어야 꺼진다.
 // 끈 뒤 목록을 다시 받아 켜진 서버가 남았으면 실행을 막는다. 운영자는 HFGS_CODEX_ALLOW_MCP=1로 이 검사를 건너뛸 수 있다.
 export const ALLOW_MCP_ENV='HFGS_CODEX_ALLOW_MCP';
+// Plugin discovery can take longer than the standard CLI help probe.
+export const MCP_LIST_TIMEOUT_MS=90000;
 const BARE=/^[A-Za-z0-9_-]+$/;
 export function configServerNames(text){
  return new Set([...String(text??'').matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)].map(m=>m[1]??m[2]));
@@ -41,10 +43,12 @@ export function disableMcpArgs(names,configured){
 const codexHome=env=>env.CODEX_HOME||path.join(os.homedir(),'.codex');
 export function mcpOffArgs(cli,{spawn=spawnSync,env=process.env,readConfig=()=>{try{return fs.readFileSync(path.join(codexHome(env),'config.toml'),'utf8');}catch{return '';}}}={}){
  if(env[ALLOW_MCP_ENV]==='1')return [];
+ const timeout=env.HFGS_PROBE_TIMEOUT_SECONDS===undefined?MCP_LIST_TIMEOUT_MS:probeTimeout(env);
  const list=extra=>{
-  const r=spawn(cli.executable,[...(cli.prefix_args??[]),...extra,'mcp','list','--json'],{encoding:'utf8',timeout:probeTimeout(),maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
+  const r=spawn(cli.executable,[...(cli.prefix_args??[]),...extra,'mcp','list','--json'],{encoding:'utf8',timeout,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],windowsHide:true,env:cliEnv(auth)});
   let out;try{out=JSON.parse(r.stdout);}catch{out=null;}
-  if(r.error||r.status!==0||!Array.isArray(out))throw Error(`CLI_UNAVAILABLE: codex mcp list --json 실패(${String(r.stderr??'').trim().split(/\r?\n/).slice(-2).join(' ').slice(0,300)}). MCP 서버를 끌 수 없어 실행하지 않음. ${ALLOW_MCP_ENV}=1이면 건너뜀`);
+  const why=r.error?.code==='ETIMEDOUT'?`시간 초과: 제한 ${timeout/1000}초`:String(r.stderr??'').trim().split(/\r?\n/).slice(-2).join(' ').slice(0,300);
+  if(r.error||r.status!==0||!Array.isArray(out))throw Error(`CLI_UNAVAILABLE: codex mcp list --json 실패(${why}). MCP 서버를 끌 수 없어 실행하지 않음. ${ALLOW_MCP_ENV}=1이면 건너뜀`);
   return out.filter(s=>s?.enabled!==false&&typeof s?.name==='string').map(s=>s.name);
  };
  const args=disableMcpArgs(list([]),configServerNames(readConfig()));
