@@ -10,13 +10,14 @@
 //   run     헤드레스로 시작 장면을 몇 프레임 띄워 스크립트 오류가 없고 HFGS_READY 로그가 나오는지 본다.
 //           헤드리스에는 입력 이벤트가 없어 Dialogic의 'InputMap action "dialogic_default_action" doesn't exist'(PR 20 실측)는 로그에
 //           안 나오므로, 애드온이 project.godot에 요구하는 설정(자동 로드·입력 액션)이 있는지 파일로 따로 본다
-//   shot    창을 띄워(리눅스는 xvfb-run) Movie Maker로 프레임 PNG를 남긴다. 사람이 보는 용도이고 픽셀 비교는 하지 않는다
+//   shot    Windows 격리 데스크톱 또는 현재 표시 장치(리눅스에서 없으면 xvfb-run)로 Movie Maker로 프레임 PNG를 남긴다. 사람이 보는 용도이고 픽셀 비교는 하지 않는다
 //   all     syntax + test + run (shot은 따로)
 // 종료 코드: 통과 0, 실패 1, 사용법·환경 오류 2.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {capture} from './godot-capture.mjs';
 import {ADDONS,hasProjectSetting} from './godot-addons.mjs';
 
 export const SCRIPT_DIRS=['scripts','test'];
@@ -126,6 +127,17 @@ export function shotPrefix({platform=process.platform,env=process.env,has=cmd=>s
 }
 export function takeShot(bin,project,outDir,opts={}){
  fs.mkdirSync(outDir,{recursive:true});
+ if(process.platform==='win32'&&!opts.spawn){
+  const {dir}=capture({project,resolution:'1280x720',count:10,markers:[]},{bin,boot:true});
+  const output=fs.readFileSync(path.join(dir,'engine.log'),'utf8');
+  const files=fs.readdirSync(dir).filter(f=>/^boot\d+\.png$/.test(f)).sort().map(name=>{
+   const file=path.join(outDir,path.basename(dir)+'-'+name);
+   fs.copyFileSync(path.join(dir,name),file,fs.constants.COPYFILE_EXCL);
+   return file;
+  });
+  if(!files.length)throw Error('MISSING_BOOT_FRAMES');
+  return {files,problems:ERROR_PATTERN.test(output)?['Godot boot error: '+dir]:[]};
+ }
  const base=path.join(outDir,`boot-${Date.now()}.png`);
  const r=godot(bin,['--path',project,'--rendering-driver','opengl3','--resolution','1280x720','--write-movie',base,'--fixed-fps','10','--quit-after','10'],{project,...opts,prefix:opts.prefix??shotPrefix()});
  const made=fs.readdirSync(outDir).filter(f=>f.startsWith(path.basename(base,'.png'))&&f.endsWith('.png'));

@@ -34,9 +34,9 @@ import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mj
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
-import {approvedEvidence} from './lib/review-evidence.mjs';
+import {approvedEvidence,evidenceSummary} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt} from './lib/review-cycle.mjs';
-import {reviewScope,followUps} from './lib/execution.mjs';
+import {fileHash,reviewScope,followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
 import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -203,7 +203,7 @@ function taskReviewer(family,env,policy){
  return pickReviewer(family,available);
 }
 
-export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
+export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  if(taskState){
   if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
@@ -249,7 +249,17 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const authorFamily=taskState&&taskState.plan.execution.review==='independent'?(familyOf(null,authorModel)??'unknown'):familyOf(author,authorModel);
  if(!authorFamily)fail(`작성자 계열을 알 수 없음: ${author}${authorModel?' '+authorModel:''}`);
  if(authorFamily===reviewerFamily&&taskState?.plan.execution.review!=='independent')fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
- const evidence=approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,options,env);
+ if(preflight&&!taskState)fail('PREFLIGHT_REQUIRES_VERIFIED_TASK');
+ const hash=preflight&&evidenceFile&&!evidenceApproval?fileHash(evidenceFile):evidenceApproval;
+ const evidence=approvedEvidence(evidenceFile,hash,taskState,reviewer,options,env);
+ const readiness=()=>evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval);
+ if(preflight)return readiness();
+ function requireReady(){
+  if(!taskState)return;
+  const summary=readiness();
+  if(!summary.ready)fail('REVIEW_EVIDENCE_REQUIRED: '+summary.missing.join(', '));
+ }
+ requireReady();
  const before=changes(repo,base,git);
  if(!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
  const reused=reusable(taskState,commands,env);
@@ -257,15 +267,18 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(taskState&&!reused&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,taskState,git)!==taskState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
  const {diff,changed,untracked}=commands.length&&!reused?changes(repo,base,git):before;
- const bundle=adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
+ // Keep local screenshot paths, raw logs and free-form inputs out of external checks.
+ const sharedChecks=taskState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
+ const bundle=adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks:sharedChecks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
  const sources=taskState?.plan.execution.sources??[];
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
- const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
+ const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
  const prompt=evidence?JSON.stringify({...JSON.parse(basePrompt),review_evidence:evidence}):basePrompt;
  const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,reserve=>guarded(repo,()=>{
   const beforeDispatch=()=>{
-   if(taskState?.campaign?.session){
+   requireReady();
+   if(taskState&&(taskState.campaign?.session||evidence)){
     if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
     approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env);
    }
@@ -430,7 +443,7 @@ async function main(){
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='review'||cmd==='write'))console.error('경고: '+hostWarning(resolved));
  const timeoutMs=cmd==='review'||cmd==='write'?timeoutMsFrom(a.timeout_minutes):undefined;
- if(cmd==='review'){
+ if(cmd==='review'||cmd==='preflight'){
   let input;
   if(a.task!==undefined){
    if(a.base||a.repo||a.criteria.length||a.criteria_file||a.check.length)fail('--task는 저장소·기준 커밋·수용 기준·검사를 작업 기록에서 읽으므로 --repo·--base·--criteria·--check와 함께 쓰지 않음');
@@ -440,7 +453,12 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const {report,file,warnings}=review({...input,evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  const outcome=review({...input,preflight:cmd==='preflight',evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  if(cmd==='preflight'){
+   console.log(JSON.stringify(outcome,null,2));
+   return outcome.ready?0:1;
+  }
+  const {report,file,warnings}=outcome;
   print(report,file,warnings);
   return report.verdict==='pass'?0:1;
  }
@@ -464,7 +482,7 @@ async function main(){
   console.table(stats(reports));
   return 0;
  }
- fail('사용법: consult.mjs review|write|dispose|stats ...');
+ fail('사용법: consult.mjs preflight|review|write|dispose|stats ...');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href)

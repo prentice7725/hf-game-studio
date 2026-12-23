@@ -61,6 +61,18 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 }
 ```
 
+### 전송 전에 확인
+
+`task.mjs verify`가 실행 계약의 외부 리뷰에 대해 출력하는 `preflight_command`로 먼저 점검한다. 자동 선택을 썼다면 실제로 표시된 수신처와 모델을 확인하고 동일한 수신처로 전송 동의를 받는다. 이 단계는 모델을 호출하거나 호출 예산을 차감하지 않는다.
+
+```sh
+node "$HFGS/scripts/consult.mjs" preflight --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json
+```
+
+- `local`은 검증 ID가 일치하는 관찰과 사용자 결정이다. 사용자 확인 원문, 로컬 경로와 검사 로그를 검토 증거로 보내지 않는다. `external`에서 자동 검사 수와 통과 수, 첨부 이미지 수, 총 파일 수와 바이트, 목록 해시를 확인한다.
+- 필수 `visual`은 기록한 PNG와 SHA-256이 일치하는 첨부가 필요하다. 필수 `human`은 사용자가 확인한 관찰, `playtest`는 변경되지 않은 관찰 파일이 있어야 한다. 확인되지 않은 항목은 `missing`에 표시된다.
+- 화면 채택과 외부 전송 동의는 별개다. 목록의 해시를 계산하는 것만으로 동의가 기록되지 않는다. 승인 전에는 `TRANSFER_APPROVAL_REQUIRED`와 종료 코드 1이 정상이다. 사용자가 승인한 해시만 `--approve-evidence`에 넣는다. 사전 확인을 건너뛰어도 실제 리뷰가 전송 직전에 다시 검사한다.
+
 ```sh
 node "$HFGS/scripts/consult.mjs" review --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json --approve-evidence <승인된-매니페스트-SHA256>
 ```

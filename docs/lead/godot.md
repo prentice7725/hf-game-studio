@@ -23,3 +23,24 @@
 - **`godot-check.mjs`는 되도록 에디터를 닫고 돌린다.** 마일스톤 2에서는 열어 둔 채 돌리면 gdUnit4가 통과해도 Godot이 종료하다 죽었다(0xC0000005, 검사 도구가 찍힌 결과를 쓴다). 마일스톤 3에서는 에디터를 띄운 채 여러 번 돌려도 재현되지 않았다. 플레이테스트와 함께 검사하는 작업이면 에디터를 띄운 채 verify하고, 실패가 이 충돌이면 에디터를 닫고 `godot-check.mjs all`만 다시 확인한다.
 - 에디터를 열기만 해도 Dialogic이 `project.godot`(`dtl_directory`)과 `.dtl.uid`를 바꾼다. 에디터를 쓰는 작업은 `project.godot`을 범위에 넣는다.
 - gdUnit4는 계속 `godot-check.mjs test`로 돌린다(godot-ai의 `test_run`은 다른 규약).
+
+## Windows에서 사용자 입력과 분리해 캡처하기
+
+일반 검사는 `node tools/hfgs/godot-check.mjs all`의 헤드리스 경로를 쓴다. 헤드리스 통과만으로 실화면을 검증했다고 기록하지 않는다. 부팅 프레임만 필요하면 `godot-check.mjs shot`이 Windows의 별도 데스크톱에서 Movie Maker를 실행한다. 실제 PNG 크기는 프로젝트 뷰포트를 따라 창 크기와 다를 수 있다.
+
+플레이테스트는 아래와 같은 설정 파일을 두고 `node tools/hfgs/godot-capture.mjs capture.json`으로 실행한다. 프로젝트는 설정 파일 기준 상대 경로나 절대 경로다. 빌드와 리소스 가져오기를 먼저 끝낸다. `GODOT_BIN`은 Windows용 Godot 실행 파일이며 기본값은 PATH에 있는 `godot.exe`다.
+
+```json
+{
+  "project": "Game.Godot",
+  "resolution": "1280x720",
+  "count": 3,
+  "markers": ["PLAYTEST_PASS", "HUD_PASS"],
+  "outputEnv": "HFGS_CAPTURE_DIR"
+}
+```
+
+- 게임은 `-- --playtest`를 처리하고 내부 테스트 이벤트로 진행한다. 렌더링 후 지정한 환경변수의 디렉터리에 PNG를 직접 저장하고 성공 표식을 각각 한 줄에 출력한 뒤 종료한다. 기존 게임의 출력 변수는 `*_SCREEN_OUT` 또는 `*_CAPTURE_DIR` 형식도 지원한다.
+- 해상도, PNG 개수와 형식, 모든 표식, 종료 코드, 데스크톱 소속, 전면 활성화 표본을 검사한다. 300프레임 또는 90초를 넘기는 장기 시나리오는 분리한다. 격리 실패 시 일반 창으로 재시도하지 않는다.
+- 실행마다 `HFGS_HOME/captures/run-*`에 로컬 프로필과 로그, 성공 시 `capture.json`을 남긴다. OS 키보드·마우스를 조작하지 않는다. CPU와 GPU는 공유하며 포커스는 표본 측정이다. 신뢰하는 게임 빌드에서만 실행한다.
+- 외부 검토에는 승인한 PNG만 별도 목록에 담는다. 실행 폴더 전체와 프로필, 엔진 로그는 첨부하지 않는다.
