@@ -1,0 +1,67 @@
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {plan} from '../task.mjs';
+import {describePlan,waves} from '../wave.mjs';
+import {contractHash} from './execution.mjs';
+
+const runner=fileURLToPath(new URL('../check-slice.mjs',import.meta.url));
+
+// Decompose the playable slice into engine-specific methods. A primitive owns
+// its implementation and test; only the integration method writes the entry scene.
+export function decompose(d,id,repo){
+ const godot=d.engine==='godot',ext=godot?'gd':'mjs',root='prototype/'+id;
+ const steps=[],tasks=[],plans=[],known=new Set();
+ const file=key=>root+'/'+key+'.'+ext;
+ const taskId=key=>id+'-'+key;
+ const actors=d.mechanics.map(m=>m.id);
+ const design_sha256=contractHash(d);
+ const design_context={design_sha256,concept:d.concept,loop:d.loop,goal:d.goal,forbidden:d.forbidden,
+  modules:actors,dimension:d.dimension,engine:d.engine,
+  contract:'state에서 초기 상태와 명령 형식을 정의한다. 규칙 모듈은 (state, action) 입력으로 {state, events}를 반환한다. 화면과 실제 입력은 main에서 연결한다.'};
+ function primitive(key,needs,objective,criterion,extra=[],visual=false){
+  if(known.has(key)||needs.some(n=>!known.has(n)))throw Error('INVALID_DEPENDENCIES: '+key);
+  const source=file(key),test=file(key+'.test');
+  const paths=[source,test,...extra];
+  const check=['node',runner,d.engine,root,key,...(visual?actors:[])];
+  const success=['AC1: '+criterion+' 정상·경계 사례를 실행 테스트로 검증한다.'];
+  const evidence={};
+  if(visual){
+   success.push('AC2: 실제 입력으로 시작부터 목표 달성 후 재시작까지 확인한다. '+d.goal,
+    'AC3: '+d.dimension+' 플레이 화면의 가림, 조작 피드백과 읽기 쉬운 상태 표시를 확인한다.');
+   evidence.AC2=['playtest'];evidence.AC3=['visual'];
+   if(d.experiences.length){
+    success.push('AC4: 사용자 플레이로 경험 가설을 검토한다. '+d.experiences.map(x=>x.measure).join(' '));
+    evidence.AC4=['human'];
+   }
+  }
+  const task={design_context,task_id:taskId(key),kind:'code',objective,scope:{paths},after:needs.map(taskId),
+   context_docs:[],change_profile:'FEATURE',success_criteria:success,acceptance_commands:[check],acceptance_map:{AC1:[check]},
+   execution:{version:1,mode:'HYBRID',evidence,...(visual?{risk:'release'}:{})}};
+  const p=plan(task,{repo,host:'codex',baselineWarning:false});
+  if(p.unclassified.length)throw Error('UNCLASSIFIED: '+key);
+  tasks.push(task);plans.push(p);known.add(key);
+  steps.push({id:key,task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
+ }
+ for(const m of d.mechanics){
+  const foundation=m.id==='state';
+  const method=godot?'Godot 4 GDScript, SceneTree 테스트':'브라우저 ES 모듈, node:test';
+  const setup=foundation?(godot?' 독립 project.godot과 입력·이벤트 계약을 만든다.':' DOM에 의존하지 않는 상태·명령·이벤트 계약을 정의한다.'):'';
+  const context=foundation?' 목표 루프: '+d.loop:' 선행 모듈: '+m.requires.map(file).join(', ');
+  primitive(m.id,m.requires,m.name+' — '+m.method+'. '+method+'.'+setup+context,m.check,
+   foundation&&godot?[root+'/project.godot']:[]);
+ }
+ const entry=godot?'main.tscn':'index.html';
+ primitive('main',actors,d.dimension+' '+d.engine+' 최종 통합. '+d.concept+' / '+d.loop+
+  ' / '+entry+'에서 모든 모듈을 연결한다. '+(godot?'경로로 장면을 실행한다.':'브라우저 입력과 화면을 연결하고 테스트 가능한 전이를 분리한다.')+
+  (d.forbidden.length?' 금지: '+d.forbidden.join(', '):''),'회귀 검사와 전체 루프에서 목표 달성 및 재시작을 검증한다.',[root+'/'+entry],true);
+ const levels=waves(plans.map(describePlan)).map(level=>level.map(t=>t.id));
+ const hierarchy={goal:d.goal,method:godot?'godot-scene':'web-page',children:[
+  ...d.systems.map(s=>({system:s.id,method:s.name,tasks:s.members.map(taskId)})),
+  {system:'integration',method:entry,tasks:[taskId('main')]}
+ ]};
+ const phases=tasks.map(task=>({task:'tasks/'+task.task_id+'.json'}));
+ const budget={calls:steps.reduce((n,s)=>n+s.route.calls,0)};
+ const serial={id:id+'-seq',budget,phases,completionPolicy:{maxReviewRounds:3,maxPhaseMinutes:120}};
+ const parallel={id:id+'-par',budget,phases,orchestration:{mode:'parallel',integration:'batch',local_commits:true,max_concurrent_jobs:3,max_write_workers:3}};
+ return {root,hierarchy,steps,tasks,levels,serial,parallel,design_sha256};
+}

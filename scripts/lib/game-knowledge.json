@@ -1,0 +1,793 @@
+{
+  "version": 1,
+  "genres": [
+    {
+      "id": "expedition",
+      "name": "원정·용병단",
+      "match": "용병|원정|expedition|mercenar",
+      "defaults": [
+        "party",
+        "mission",
+        "combat"
+      ],
+      "loop": "대원을 편성해 원정을 보내고 결과를 보고 다음 편성을 바꾼다",
+      "goal": "첫 원정을 마치고 생환자와 보상을 확인한다",
+      "experience": "attachment"
+    },
+    {
+      "id": "investigation",
+      "name": "조사·추리",
+      "match": "유품|추리|수사|탐정|미스터리|detective|mystery",
+      "defaults": [
+        "inspect",
+        "clue"
+      ],
+      "loop": "물건을 조사하고 단서를 연결해 사건을 해석한다",
+      "goal": "독립된 두 단서를 연결해 새로운 사실을 발견한다",
+      "experience": "curiosity"
+    },
+    {
+      "id": "management",
+      "name": "경영·거래",
+      "match": "상점|경영|무역|장사|management|tycoon|market",
+      "defaults": [
+        "trade",
+        "day"
+      ],
+      "loop": "재고를 확보하고 가격을 결정해 하루를 결산한다",
+      "goal": "적자를 피하며 첫 거래일을 마친다",
+      "experience": "mastery"
+    },
+    {
+      "id": "farm",
+      "name": "농장",
+      "match": "농장|농사|농작|farm",
+      "defaults": [
+        "grow",
+        "day"
+      ],
+      "loop": "씨앗을 심고 돌본 뒤 수확을 다음 재배에 투자한다",
+      "goal": "첫 수확 후 다시 심을 종자를 확보한다",
+      "experience": "calm"
+    },
+    {
+      "id": "deckbuilding",
+      "name": "덱빌딩",
+      "match": "덱빌|덱 빌|카드 게임|deckbuild|deck.build",
+      "defaults": [
+        "deck",
+        "encounter"
+      ],
+      "loop": "카드를 조합해 목표를 달성하고 덱을 개선한다",
+      "goal": "첫 도전을 해결하고 보상 카드로 덱을 바꾼다",
+      "experience": "mastery"
+    },
+    {
+      "id": "rogue",
+      "name": "로그라이크",
+      "match": "로그라이[크트]|로그라이트|rogue",
+      "defaults": [
+        "encounter",
+        "run"
+      ],
+      "loop": "경로를 고르고 위험을 감수하며 반복 도전한다",
+      "goal": "서로 다른 두 경로 중 하나를 마치고 다시 시작한다",
+      "experience": "tension"
+    },
+    {
+      "id": "action",
+      "name": "액션 RPG",
+      "match": "소울라이크|액션|action|soulslike|rpg",
+      "defaults": [
+        "move",
+        "combat"
+      ],
+      "loop": "적의 신호를 읽고 위치와 공격 시점을 조절한다",
+      "goal": "첫 적의 공격을 피하고 전투를 종료한다",
+      "experience": "mastery"
+    },
+    {
+      "id": "platform",
+      "name": "플랫포머",
+      "match": "플랫포머|플랫폼 게임|platformer",
+      "defaults": [
+        "move",
+        "jump"
+      ],
+      "loop": "이동과 점프 타이밍을 익혀 장애물을 넘는다",
+      "goal": "중간 지점에서 재도전해 출구에 도달한다",
+      "experience": "mastery"
+    },
+    {
+      "id": "puzzler",
+      "name": "퍼즐",
+      "match": "퍼즐|puzzle",
+      "defaults": [
+        "puzzle"
+      ],
+      "loop": "배치를 바꾸고 결과를 관찰하며 해법을 찾는다",
+      "goal": "첫 판을 해결하고 초기 상태로 복귀한다",
+      "experience": "curiosity"
+    },
+    {
+      "id": "story",
+      "name": "인터랙티브 서사",
+      "match": "비주얼 노벨|비주얼노벨|인터랙티브|스토리|서사|visual novel|story",
+      "defaults": [
+        "choice",
+        "dialogue"
+      ],
+      "loop": "대화를 읽고 선택의 결과를 다음 장면에서 확인한다",
+      "goal": "선택에 따라 두 결말 중 하나에 도달한다",
+      "experience": "attachment"
+    },
+    {
+      "id": "explore",
+      "name": "탐험",
+      "match": "탐험|탐색|explor",
+      "defaults": [
+        "move",
+        "inspect"
+      ],
+      "loop": "공간을 탐색하고 사물을 관찰해 다음 장소를 발견한다",
+      "goal": "첫 공간의 숨은 단서를 찾아 출구를 연다",
+      "experience": "curiosity"
+    },
+    {
+      "id": "survival",
+      "name": "생존",
+      "match": "생존|survival",
+      "defaults": [
+        "gather",
+        "craft",
+        "day"
+      ],
+      "loop": "자원을 모아 도구를 만들고 하루를 버틴다",
+      "goal": "첫날 밤에 필요한 도구를 완성한다",
+      "experience": "tension"
+    },
+    {
+      "id": "defense",
+      "name": "타워 디펜스",
+      "match": "디펜스|tower defense",
+      "defaults": [
+        "build",
+        "wave"
+      ],
+      "loop": "방어 시설을 배치하고 적의 경로를 관찰해 보강한다",
+      "goal": "첫 공세에서 거점을 지킨다",
+      "experience": "tension"
+    }
+  ],
+  "experiences": [
+    {
+      "id": "attachment",
+      "name": "애착",
+      "match": "애착|정이 들|정들|아쉬|유대|bond",
+      "behavior": "같은 대상과 반복해서 만나며 이전 선택의 흔적을 발견한다",
+      "measure": "두 번째 만남에서 대상의 이전 사건을 기억하는지 묻는다",
+      "suggest": "memory"
+    },
+    {
+      "id": "curiosity",
+      "name": "호기심",
+      "match": "호기심|궁금|발견|미스터리|curious",
+      "behavior": "부분 정보를 보고 스스로 다음 행동을 선택한다",
+      "measure": "안내 없이 다음 단서를 탐색하는지 관찰한다",
+      "suggest": "inspect"
+    },
+    {
+      "id": "tension",
+      "name": "긴장감",
+      "match": "불안|긴장|공포|위험|tense|tension",
+      "behavior": "불완전한 정보로 위험과 보상을 비교한다",
+      "measure": "선택 전에 손해와 이득을 설명할 수 있는지 확인한다",
+      "suggest": "encounter"
+    },
+    {
+      "id": "calm",
+      "name": "안정감",
+      "match": "힐링|차분|느긋|편안|cozy|peaceful",
+      "behavior": "충분한 여유를 가지고 실수를 되돌린다",
+      "measure": "조급함 없이 재시도할 수 있는지 묻는다",
+      "suggest": "undo"
+    },
+    {
+      "id": "mastery",
+      "name": "숙련감",
+      "match": "숙련|성취|도전|mastery",
+      "behavior": "실패의 원인을 읽고 다음 시도에 반영한다",
+      "measure": "두 번째 시도에서 전략을 바꾼 이유를 묻는다",
+      "suggest": "feedback"
+    },
+    {
+      "id": "anticipation",
+      "name": "기대감",
+      "match": "기대|설렘|anticipation",
+      "behavior": "이전 선택의 결과를 기다리며 다음 수를 예상한다",
+      "measure": "다음 날이 오기 전에 결과를 예상하는지 확인한다",
+      "suggest": "day"
+    }
+  ],
+  "conflicts": [
+    [
+      "permadeath",
+      "save",
+      "자유 복원으로 영구 사망을 취소할 수 있다. 저장 시점과 확정 시점을 분리할지 결정한다."
+    ],
+    [
+      "timer",
+      "undo",
+      "되돌리기 중 시간 복구 여부를 정한다."
+    ],
+    [
+      "auto",
+      "dodge",
+      "자동 전투 중 직접 회피가 가능한지 또는 AI가 판단할지 결정한다."
+    ]
+  ],
+  "conditional": [
+    [
+      "3d",
+      "inspect",
+      "camera"
+    ],
+    [
+      "3d",
+      "move",
+      "camera"
+    ],
+    [
+      "souls",
+      "combat",
+      "dodge"
+    ]
+  ],
+  "mechanics": [
+    {
+      "id": "state",
+      "name": "진행 상태",
+      "terms": [],
+      "requires": [],
+      "method": "시작·진행·종료 상태와 전이 규칙을 정의한다",
+      "check": "종료 후 입력은 무시하고 재시작 시 초기 상태를 복구한다"
+    },
+    {
+      "id": "input",
+      "name": "입력 처리",
+      "terms": [
+        "조작"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "입력 의도를 행동 명령으로 변환한다",
+      "check": "비활성 상태와 중복 입력을 차단한다"
+    },
+    {
+      "id": "feedback",
+      "name": "결과 피드백",
+      "terms": [
+        "피드백"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "행동 결과와 실패 사유를 이벤트로 발행한다",
+      "check": "거절된 행동도 사유를 하나만 반환한다"
+    },
+    {
+      "id": "party",
+      "name": "대원 편성",
+      "terms": [
+        "대원",
+        "파티",
+        "편성",
+        "party"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "대원 식별자와 배치 가능 상태를 관리한다",
+      "check": "동일 대원의 중복 배치를 거절한다"
+    },
+    {
+      "id": "mission",
+      "name": "임무 배정",
+      "terms": [
+        "의뢰",
+        "임무",
+        "mission"
+      ],
+      "requires": [
+        "party"
+      ],
+      "method": "출발 조건과 귀환 결과를 연결한다",
+      "check": "빈 팀의 파견을 막고 귀환 보상은 한 번만 지급한다"
+    },
+    {
+      "id": "combat",
+      "name": "전투",
+      "terms": [
+        "전투",
+        "싸움",
+        "combat",
+        "battle",
+        "fight"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "공격 예고와 피해·승패 계산을 분리한다",
+      "check": "처치 이후 추가 공격과 중복 처치를 막는다"
+    },
+    {
+      "id": "auto",
+      "name": "자동 전투",
+      "terms": [
+        "전투는 자동",
+        "자동 전투",
+        "자동전투",
+        "auto battle",
+        "autobattle"
+      ],
+      "requires": [
+        "combat"
+      ],
+      "method": "행동 우선순위와 무승부 종료 조건을 둔다",
+      "check": "고정 시드의 동률 상황이 무한 반복되지 않는다"
+    },
+    {
+      "id": "permadeath",
+      "name": "영구 사망",
+      "terms": [
+        "영구 사망",
+        "영구사망",
+        "영구 죽음",
+        "permadeath"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "사망 확정과 재사용 불가 상태를 기록한다",
+      "check": "확정한 대상을 다시 선택할 수 없다"
+    },
+    {
+      "id": "memory",
+      "name": "기억과 관계",
+      "terms": [
+        "기억",
+        "관계",
+        "유대",
+        "memory"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "대상별 사건 이력을 다음 상호작용에 반영한다",
+      "check": "서로 다른 대상의 이력이 섞이지 않는다"
+    },
+    {
+      "id": "inspect",
+      "name": "물건 조사",
+      "terms": [
+        "조사",
+        "관찰",
+        "inspect"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "대상 선택과 조사 모드 진입·해제를 구현한다",
+      "check": "빈 곳을 선택하거나 취소해도 이전 대상이 남지 않는다"
+    },
+    {
+      "id": "clue",
+      "name": "단서 연결",
+      "terms": [
+        "단서",
+        "추리",
+        "clue"
+      ],
+      "requires": [
+        "inspect"
+      ],
+      "method": "발견 기록으로 단서 쌍을 판정하고 정보를 연다",
+      "check": "같은 쌍의 순서를 바꿔도 해금은 한 번만 일어난다"
+    },
+    {
+      "id": "sort",
+      "name": "물건 분류",
+      "terms": [
+        "분류",
+        "정리",
+        "sorting"
+      ],
+      "requires": [
+        "inspect"
+      ],
+      "method": "대상을 분류 위치로 이동하고 원위치를 기록한다",
+      "check": "잘못된 배치를 취소하면 개수와 위치가 복원된다"
+    },
+    {
+      "id": "camera",
+      "name": "카메라",
+      "terms": [
+        "카메라",
+        "camera"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "시점과 대상 사이 가림 및 확대 한계를 처리한다",
+      "check": "가림이나 확대를 해제하면 시점이 유효 범위로 복귀한다"
+    },
+    {
+      "id": "inventory",
+      "name": "보유 자원",
+      "terms": [
+        "인벤토리",
+        "재고",
+        "inventory"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "획득과 소모를 단일 거래로 처리한다",
+      "check": "수량 부족 시 잔량이 변하지 않는다"
+    },
+    {
+      "id": "trade",
+      "name": "거래 경제",
+      "terms": [
+        "거래",
+        "가격",
+        "trade"
+      ],
+      "requires": [
+        "inventory"
+      ],
+      "method": "매입·매출·잔고를 함께 갱신한다",
+      "check": "잔고 부족 거래는 재고와 돈 모두 보존한다"
+    },
+    {
+      "id": "day",
+      "name": "하루 진행",
+      "terms": [
+        "매일",
+        "하루",
+        "다음 날",
+        "일일",
+        "daily"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "일자별 사건과 결산 순서를 정의한다",
+      "check": "하루 종료를 연속 요청해도 결산은 한 번만 적용된다"
+    },
+    {
+      "id": "grow",
+      "name": "재배",
+      "terms": [
+        "재배",
+        "수확",
+        "harvest"
+      ],
+      "requires": [
+        "inventory",
+        "day"
+      ],
+      "method": "날짜에 따라 작물의 성장 단계를 전환한다",
+      "check": "미성숙 작물 수확은 거절하고 성숙 시 한 번 수확한다"
+    },
+    {
+      "id": "deck",
+      "name": "덱 순환",
+      "terms": [
+        "카드",
+        "덱",
+        "deck"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "뽑기·사용·버림과 재순환을 처리한다",
+      "check": "재순환 전후 카드 총수가 보존된다"
+    },
+    {
+      "id": "encounter",
+      "name": "위험 선택",
+      "terms": [
+        "위험 보상",
+        "encounter"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "선택지별 예상 비용과 결과를 연결한다",
+      "check": "감당할 수 없는 선택 뒤에도 대안이 남는다"
+    },
+    {
+      "id": "run",
+      "name": "반복 도전",
+      "terms": [
+        "반복 도전",
+        "런 초기화"
+      ],
+      "requires": [
+        "encounter"
+      ],
+      "method": "회차 상태와 영속 상태를 구분한다",
+      "check": "새 회차에서 이전 회차의 소모품이 복제되지 않는다"
+    },
+    {
+      "id": "move",
+      "name": "캐릭터 이동",
+      "terms": [
+        "이동",
+        "movement"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "이동 방향·속도·충돌 경계를 계산한다",
+      "check": "대각선과 축 방향의 최고 속도가 같다"
+    },
+    {
+      "id": "jump",
+      "name": "점프",
+      "terms": [
+        "점프",
+        "jump"
+      ],
+      "requires": [
+        "move"
+      ],
+      "method": "접지·체공·착지와 재도전을 처리한다",
+      "check": "공중 중복 점프를 막고 착지하면 다시 허용한다"
+    },
+    {
+      "id": "dodge",
+      "name": "회피",
+      "terms": [
+        "회피",
+        "dodge"
+      ],
+      "requires": [
+        "move"
+      ],
+      "method": "회피 시작·보호 구간·복귀를 분리한다",
+      "check": "보호 구간 안팎의 피격 판정이 다르다"
+    },
+    {
+      "id": "puzzle",
+      "name": "퍼즐 판정",
+      "terms": [
+        "퍼즐",
+        "puzzle"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "합법 이동과 목표 배치 판정을 구현한다",
+      "check": "잘못된 조작은 보드를 바꾸지 않고 초기 판에 해법이 존재한다"
+    },
+    {
+      "id": "choice",
+      "name": "분기 선택",
+      "terms": [
+        "분기",
+        "선택지",
+        "branching"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "선택 조건과 다음 장면을 연결한다",
+      "check": "각 분기에 도달 가능한 종료 상태가 있다"
+    },
+    {
+      "id": "dialogue",
+      "name": "대화 진행",
+      "terms": [
+        "대화",
+        "대사",
+        "dialogue"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "화자와 문장 진행 상태를 분리한다",
+      "check": "마지막 문장 뒤 추가 입력은 다음 장면을 건너뛰지 않는다"
+    },
+    {
+      "id": "gather",
+      "name": "채집",
+      "terms": [
+        "채집",
+        "gather"
+      ],
+      "requires": [
+        "inventory"
+      ],
+      "method": "채집 원천과 획득량을 연결한다",
+      "check": "고갈된 원천을 반복 클릭해도 자원이 늘지 않는다"
+    },
+    {
+      "id": "craft",
+      "name": "제작",
+      "terms": [
+        "제작 시스템",
+        "조합법",
+        "craft"
+      ],
+      "requires": [
+        "inventory"
+      ],
+      "method": "재료를 확인한 후 결과물을 지급한다",
+      "check": "재료 하나가 부족해도 다른 재료를 잃지 않는다"
+    },
+    {
+      "id": "build",
+      "name": "시설 배치",
+      "terms": [
+        "건설",
+        "시설 배치"
+      ],
+      "requires": [
+        "input"
+      ],
+      "method": "유효한 위치에서만 시설을 확정한다",
+      "check": "중복 배치와 통로 봉쇄를 막는다"
+    },
+    {
+      "id": "wave",
+      "name": "방어 공세",
+      "terms": [
+        "웨이브",
+        "공세"
+      ],
+      "requires": [
+        "build",
+        "combat"
+      ],
+      "method": "적의 이동과 거점 피해를 계산한다",
+      "check": "마지막 적이 사라지면 공세가 끝난다"
+    },
+    {
+      "id": "save",
+      "name": "저장과 복원",
+      "terms": [
+        "저장",
+        "불러오기",
+        "save",
+        "load game"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "버전이 있는 스냅샷과 복구 경로를 구현한다",
+      "check": "저장 후 복원하면 상태가 같고 손상된 입력은 거절한다"
+    },
+    {
+      "id": "timer",
+      "name": "시간제한",
+      "terms": [
+        "시간 제한",
+        "시간제한",
+        "타이머",
+        "timer",
+        "time limit"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "카운트다운과 만료 전이를 분리한다",
+      "check": "일시정지 동안 시간이 감소하지 않는다"
+    },
+    {
+      "id": "undo",
+      "name": "되돌리기",
+      "terms": [
+        "되돌리기",
+        "실행 취소",
+        "undo"
+      ],
+      "requires": [
+        "state"
+      ],
+      "method": "행동 전 상태를 복원하고 이력을 갱신한다",
+      "check": "이력이 없는 상태에서 취소해도 오류가 없다"
+    }
+  ],
+  "systems": [
+    {
+      "id": "core",
+      "name": "상태와 입력",
+      "members": [
+        "state",
+        "input",
+        "feedback"
+      ]
+    },
+    {
+      "id": "squad",
+      "name": "대원과 원정",
+      "members": [
+        "party",
+        "mission",
+        "permadeath",
+        "memory"
+      ]
+    },
+    {
+      "id": "battle",
+      "name": "전투와 방어",
+      "members": [
+        "combat",
+        "auto",
+        "wave",
+        "build"
+      ]
+    },
+    {
+      "id": "discovery",
+      "name": "조사와 추론",
+      "members": [
+        "inspect",
+        "clue",
+        "sort",
+        "puzzle"
+      ]
+    },
+    {
+      "id": "economy",
+      "name": "자원과 경제",
+      "members": [
+        "inventory",
+        "trade",
+        "day",
+        "grow",
+        "gather",
+        "craft"
+      ]
+    },
+    {
+      "id": "strategy",
+      "name": "전략과 도전",
+      "members": [
+        "deck",
+        "encounter",
+        "run"
+      ]
+    },
+    {
+      "id": "movement",
+      "name": "공간과 이동",
+      "members": [
+        "camera",
+        "move",
+        "jump",
+        "dodge"
+      ]
+    },
+    {
+      "id": "narrative",
+      "name": "대화와 분기",
+      "members": [
+        "choice",
+        "dialogue"
+      ]
+    },
+    {
+      "id": "progress",
+      "name": "진행 관리",
+      "members": [
+        "timer",
+        "save",
+        "undo"
+      ]
+    }
+  ]
+}
