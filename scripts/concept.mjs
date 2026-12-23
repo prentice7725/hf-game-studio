@@ -3,13 +3,14 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {infer,knowledge,validateGraph} from './lib/concept-graph.mjs';
 import {graph,retrieve} from './lib/reference-graph.mjs';
-import {installed} from './lib/semantic-model.mjs';
+import {installed,encoder} from './lib/semantic-model.mjs';
 import {search} from './lib/semantic-search.mjs';
 import {decompose} from './lib/concept-plan.mjs';
 import {contractHash} from './lib/execution.mjs';
 
 const json=v=>JSON.stringify(v,null,2)+'\n';
 const safe=value=>String(value).replace(/[\r\n]+/g,' ').replace(/[<>\[\]|]/g,x=>'&#'+x.charCodeAt(0)+';');
+const clean=s=>safe(s).replace(/[!_*~\\`]/g,c=>'&#'+c.charCodeAt(0)+';');
 const list=a=>a.length?a.map(v=>'- '+safe(v)).join('\n'):'- 없음';
 export function render(d,project){
  const label=id=>d.mechanics.find(m=>m.id===id)?.name??knowledge.mechanics.find(m=>m.id===id)?.name??id;
@@ -26,7 +27,7 @@ export function render(d,project){
   '## 4. 메커닉과 시스템 계약',...d.systems.map(s=>'- '+s.name+' — '+s.members.map(label).join(', ')),
   ...d.mechanics.map(m=>'### '+m.name+' ('+m.id+')\n'+m.method+'.\n\n선행 요소 — '+
    (m.requires.map(label).join(', ')||'없음')+'\n\n검사 — '+m.check+'.'),
-  ...researchSection(d,label),
+  ...researchSection(d,label),...lessonSection(d,label),
   '## 5. 구현과 화면',d.engine==='web'?'브라우저 ES 모듈과 node:test. index.html에서 실행하고 터치 또는 키보드로 조작한다.':
   'Godot 4 독립 프로젝트. main.tscn을 실행한다. 각 테스트는 SceneTree 스크립트로 작성하고 성공 시 HFGS_PASS 한 줄을 출력한 뒤 종료한다.',
   d.dimension==='3d'?'카메라 가림, 대상 선택 거리, 충돌 경계를 플레이로 확인한다.':'상태 표시와 조작 영역이 겹치지 않도록 화면 크기별로 확인한다.',
@@ -40,9 +41,17 @@ export function render(d,project){
  return lines.join('\n\n')+'\n';
 }
 
+function lessonSection(d,label){
+ if(!d.lessons?.length)return [];
+ const outcome={supported:'지지',refuted:'기각',inconclusive:'판단 유보'};
+ return ['### 이전 프로젝트의 설계 검증','기록은 과거 조건에서의 결과다. 각 판정의 대표 사례와 이번에 다시 확인할 내용을 표시한다.',
+  ...d.lessons.map(r=>'- **'+label(r.mechanic)+' · '+outcome[r.outcome]+' '+r.count+'건** — '+r.project+' / '+r.genre+' / '+r.kind+
+   (r.match==='semantic'?' · 유사도 '+r.similarity:'')+' · '+r.id.slice(0,12)+'\n  - 가설 — '+clean(r.hypothesis)+
+   '\n  - 관찰 — '+clean(r.summary)+'\n  - 재검증 — '+clean(r.retest))];
+}
+
 function researchSection(d,label){
  if(!d.research?.length)return [];
- const clean=s=>safe(s).replace(/[!_*~\\`]/g,c=>'&#'+c.charCodeAt(0)+';');
  const match={semantic:'플레이 경험 유사',title:'작품 지정',genre:'장르 일치',mechanic:'타 장르 사례'};
  const status={context:'기존 설계 참고',suggested:'추가 제안',held:'보류',inferred:'추론',caution:'반례'};
  return ['### 레퍼런스와 검증할 가설','조사한 선택 구조만 참고한다. 우리 게임에서의 효과는 아직 검증하지 않았다.',
@@ -58,19 +67,26 @@ export async function draftSemantic(input,options={}){
  const {research=true,library,semantic='auto'}=options;
  if(!research||semantic==='off'||(semantic==='auto'&&!installed()))return draft(input,options);
  const spec=typeof input==='string'?{concept:input}:input;
- const index=graph(library);
+ const index=graph(library,[],options.lessons!==false);
  const base=infer(spec,knowledge,index);
  if(spec.references?.length||retrieve(index,spec,base.genres).direct)return draft(input,{...options,index});
  const text=[spec.concept,spec.loop,spec.goal,...(spec.experiences?base.experiences.map(x=>x.behavior):[])].filter(Boolean).join(' ');
- index.semantic=await search(index,text,{library,encode:options.encode,cacheRoot:options.cacheRoot});
+ const settings={library,encode:options.encode??await encoder(),cacheRoot:options.cacheRoot};
+ index.semantic=await search(index,text,settings);
+ if(index.lessons.length){
+  // Search hypotheses separately so failure records cannot masquerade as endorsements.
+  const relations=index.lessons.map(r=>({...r,statement:r.hypothesis,evidence:r.id,eligible:true}));
+  const ranked=await search({relations},text,settings);
+  if(ranked.reason==='candidate')index.lessonHit=ranked.results[0];
+ }
  const result=draft(input,{...options,index});
  result.semantic_status=result.design.semantic?'matched':index.semantic.reason==='candidate'?'excluded':index.semantic.reason;
  return result;
 }
 
-export function draft(input,{repo=process.cwd(),library,research=true,index}={}){
+export function draft(input,{repo=process.cwd(),library,research=true,index,lessons=true}={}){
  const spec=typeof input==='string'?{concept:input}:input;
- const d=infer(spec,knowledge,research?(index??graph(library)):null);
+ const d=infer(spec,knowledge,research?(index??graph(library,[],lessons)):null);
  const id=spec.id??'game-'+contractHash(spec).slice(0,12);
  if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id))throw Error('INVALID_PROJECT_ID');
  if(fs.existsSync(path.join(repo,'prototype',id)))d.issues.push('기존 prototype/'+id+' 경로를 보호하려면 새 id를 선택한다.');
@@ -95,28 +111,29 @@ export function emit(result,out,repo=process.cwd()){
 async function main(args){
  if(args.length===1&&args[0]==='--catalog'){validateGraph(knowledge);console.log(json(knowledge));return;}
  const options={};
- let research=true,semantic='auto';
+ let research=true,lessons=true,semantic='auto';
  let concept;
  for(let i=0;i<args.length;i++){
   const k=args[i];
   if((k==='--semantic'||k==='--no-semantic')&&semantic==='auto'){
    semantic=k==='--semantic'?'required':'off';continue;
   }
+  if(k==='--no-lessons'&&lessons){lessons=false;continue;}
   if(k==='--no-research'&&research){research=false;continue;}
   if(!k.startsWith('--')&&concept===undefined){concept=k;continue;}
   if(!['--input','--out','--repo','--library'].includes(k)||options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION '+k);
   options[k]=args[++i];
  }
- if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research] [--semantic | --no-semantic]');
+ if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research] [--no-lessons] [--semantic | --no-semantic]');
  const input=concept??JSON.parse(fs.readFileSync(options['--input'],'utf8'));
  const repo=fs.realpathSync(options['--repo']??process.cwd());
  if(!research&&options['--library'])throw Error('CONFLICTING_LIBRARY_OPTIONS');
  if(!research&&semantic==='required')throw Error('CONFLICTING_SEARCH_OPTIONS');
- const result=await draftSemantic(input,{repo,research,semantic,library:options['--library']});
+ const result=await draftSemantic(input,{repo,research,lessons,semantic,library:options['--library']});
  const out=path.resolve(options['--out']??path.join(repo,'..',result.id+'-plan'));
  emit(result,out,repo);
  console.log(json({out,status:result.status,id:result.id,issues:result.design.issues,warnings:result.design.warnings,
-  semantic:result.semantic_status??'unused',research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
+  lessons:result.design.lessons?.length??0,semantic:result.semantic_status??'unused',research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
  if(!result.project)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){

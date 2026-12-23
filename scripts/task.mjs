@@ -811,7 +811,7 @@ export function verificationIdentity(repo,state,git=gitOut){
  const current=verificationSnapshot(repo,state,git);
  return verificationDigest(state,current.head,hashFiles(repo,current.paths),hashFiles(repo,state.plan.criteria_files));
 }
-function executionState(input,{repo,env,root,host,git}){
+export function executionState(input,{repo,env,root,host,git}){
  if(!TASK_ID.test(input?.task_id??''))fail('잘못된 task_id');
  const state=readState(input.task_id,env);
  if(!state?.contract||state.repo!==path.resolve(repo))fail('EXECUTION_REQUIRED: 실행 계약이 있는 시작 기록 필요');

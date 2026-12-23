@@ -1,3 +1,4 @@
+import {lessons} from './lesson-store.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -52,7 +53,7 @@ export function edges(packet){
  });
 }
 
-export function graph(dir=libraryPath(),extra=[]){
+export function graph(dir=libraryPath(),extra=[],includeLessons=true){
  const rows=starter.flatMap(edges);
  if(fs.existsSync(dir)){
   for(const file of fs.readdirSync(dir).sort()){
@@ -81,14 +82,14 @@ export function graph(dir=libraryPath(),extra=[]){
   aliases.get(key).push(alias);
  }
  const games=[...aliases].map(([id,names])=>({id,names}));
- return {version:1,games,relations};
+ return {version:1,games,relations,lessons:includeLessons?lessons(dir):[]};
 }
 
 export function ingest(note,bindings,dir=libraryPath()){
  const packet={note,bindings};
  const hash=contractHash(packet);
  const file=path.join(dir,hash+'.json');
- const snapshot=graph(dir,[packet]);
+ const snapshot=graph(dir,[packet],false);
  if(fs.existsSync(file))return {hash,added:false};
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const tmp=file+'.'+randomUUID()+'.tmp';
@@ -124,7 +125,7 @@ export function retrieve(index,spec,genres){
 
 // Prefer independent corroboration. Repeated imports and multiple findings
 // from the same game do not count as extra games.
-export function applyResearch(query,selected,add,links,warnings,required){
+export function applyResearch(query,selected,add,links,warnings,required,slotUsed=false){
  // Cross-genre retrieval may explain an existing mechanic, never expand scope.
  const cross=new Set(query.cross.filter(r=>r!==query.hit?.row&&required.has(r.mechanic)&&selected.has(r.mechanic)));
  const groups=new Map();
@@ -137,7 +138,7 @@ export function applyResearch(query,selected,add,links,warnings,required){
  }
  const preferred=query.hit?.row.mechanic;
  const ranked=[...groups].sort(([a,x],[b,y])=>Number(b===preferred)-Number(a===preferred)||y.size-x.size||(a<b?-1:a>b?1:0));
- let remaining=query.direct?2:1;
+ let remaining=slotUsed?0:query.direct?2:1;
  const used=[];
  for(const [key,support] of ranked){
   const rows=rowsByKey.get(key);

@@ -85,6 +85,52 @@ node "$HFGS/scripts/concept.mjs" "서로 다른 마법을 엮었더니 예상치
 - 확실한 후보 하나만 장르 추천과 같은 작업 한도에서 우선 검토한다. 후보는 장르를 바꾸지 않는다. 새로 추가되는 메커닉에 한해 연결 행의 `transfer`가 deck의 synergy이면 능력 조합, inventory의 capacity이면 제한된 공간을 활용하는 선택으로 해석한다. 기존 메커닉은 보존한다. 다른 경우 기본 구현 방법이 컨셉과 맞는지 확인한다.
 - GDD와 카드에서 작품, 경험 가설, 근거와 유사도를 확인한다. design.json에는 모델과 기준이 기록된다. playtest 질문으로 실제 경험을 확인한다. 의미 검색만으로 승인을 대신하지 않는다.
 
+## M8 이전 플레이와 실험 결과
+
+기존 작업에 증거를 남기거나 실험 카드를 닫은 뒤, 다음 설계에 재사용할 결과를 별도로 등록한다. 기록은 현재 프로젝트의 승인이나 완료 판정을 변경하지 않는다. 이미 생성한 계획은 자동 수정하지 않는다.
+
+### 기록할 내용
+
+한 건은 한 가설과 한 메커닉에 연결한다. 원문에 맞게 다음 여섯 필드를 작성한다. project는 영문 소문자로 시작하는 프로젝트 식별자다. genre와 mechanic은 `concept.mjs --catalog`에서 고른다. 다음은 꽃시장 프로토타입에서 확인한 선택 차이의 예다.
+
+```json
+{
+  "project": "dawn-market",
+  "genre": "management",
+  "mechanic": "trade",
+  "hypothesis": "첫날 매입과 판매 중 무엇을 고르느냐에 따라 다음 날의 자금과 재고가 달라진다.",
+  "summary": "시드 42에서 매입 후 10코인·재고 7개, 판매 후 35코인·재고 0개였다.",
+  "retest": "같은 시작 상태에서 매입과 판매를 각각 실행해 다음 턴의 자금과 재고 차이를 비교한다."
+}
+```
+
+세 문장에는 각각 3~300자로 재사용할 가설, 실제 결과, 새 프로젝트에서의 검사 방법을 적는다. 이 문구는 이후 작업 카드에 들어갈 수 있다. 개인정보, 자유 입력, 경로, 명령어, 비공개 설정은 제거한다. 원문과 요약의 의미 일치는 리드가 검토한다. SHA-256은 내용 변경을 감지한다. 사람이 실제로 플레이했는지나 요약이 정확한지는 증명하지 않는다.
+
+### 근거별 등록 방법
+
+아래에서 해당하는 한 줄을 선택한다. 같은 실행을 서로 다른 경로로 중복 등록하지 않는다. 기본 위치는 HFGS_HOME 아래 references-v1/lessons-v1이다. 비공개 작업은 저장소 밖 전용 디렉터리를 정해 등록·조회·기획에 같은 `--library DIR`을 사용한다.
+
+```sh
+node "$HFGS/scripts/lessons.mjs" record report.json meta.json --check choice
+node "$HFGS/scripts/lessons.mjs" record TASK.json meta.json --repo . --ac AC2 --type playtest
+node "$HFGS/scripts/lessons.mjs" record TASK.json meta.json --repo . --ac AC4 --type human
+node "$HFGS/scripts/lessons.mjs" record design/experiments/EXP-001.json meta.json --repo .
+node "$HFGS/scripts/lessons.mjs" query --genre management --mechanic trade
+```
+
+- **단독 플레이 보고서**는 [gs-playtest](../../skills/gs-playtest/SKILL.md)의 checks 세 항목과 최상위 build가 필요하다. 선택한 항목의 evidence는 보고서 기준 상대 경로 또는 절대 경로, sha256은 해당 로그나 캡처의 소문자 SHA-256이다. 실제 근거가 있을 때만 등록한다. pass와 fail은 그 항목의 기대가 지지됐는지 기각됐는지를 나타낸다. unknown은 판단을 유보한다. 단순 동작 확인으로 재미를 판정하지 않는다.
+- **작업 카드**는 task.mjs evidence로 기록된 현재 검증본을 사용한다. 통합이나 커밋으로 작업 트리가 바뀌기 전에 등록한다. 보류된 작업, 변경된 검증본, 바뀐 플레이 로그는 거부한다. 같은 AC에 두 유형이 있으면 --type을 지정한다. 사용자 본인의 confirmed 또는 rejected만 사람 판정으로 등록한다.
+- **실험 카드**는 [gs-experiment](../../skills/gs-experiment/SKILL.md)에 따라 사용자가 확인한 verdict가 있고 기존 lint를 통과해야 한다. sim은 자동 검사에, 사람 측정이 포함된 실험은 사용자 재검토에 연결한다.
+
+라이브러리에는 요약과 출처·내용 해시를 저장한다. 원본은 해당 프로젝트에서 보관한다. 같은 프로젝트·근거·메커닉의 동일 기록은 한 번만 집계한다. 같은 식별자의 판정이나 요약을 바꾸면 충돌로 거부한다. 새로운 검증에는 실제 새 빌드·근거 또는 새 실험 ID를 사용한다.
+
+### 다음 기획에 적용
+
+- 기존 장르와 메커닉, 명시한 행동, 채택한 레퍼런스에서 관련 결과를 찾는다. M7이 켜져 있으면 과거 가설도 별도로 검색한다. 유사한 지지 기록과 웹 사례는 하나의 추가 제안 자리를 공유한다. 서로 다른 행동이 후보라면 지지 기록의 유사도가 웹 후보보다 0.005 이상 높을 때 지지 기록을 우선한다. 같은 장르·메커닉에 기각이나 판단 유보가 있거나 조사에서 반례가 발견되면 그 기록으로 새 행동을 제안하지 않는다. 금지 조건은 그대로 적용한다.
+- 판정과 측정 방식별로 대표 사례 한 건과 기록 수를 표시한다. 기각은 실패 조건의 회귀 검사로, 판단 유보는 재측정 대상으로 남긴다. 상반된 기록은 모두 표시하고 조건 차이를 검토한다. 기존 사용자 요구를 삭제하지 않는다.
+- design.json의 lessons와 links, plan.json의 단계별 lessons, 작업 카드의 prior_results에서 ID를 대조한다. 통합 카드의 AC2에는 재현 검사, AC4에는 새 사용자 평가를 요구한다. 과거의 평가를 이번 게임의 승인에 사용하지 않는다.
+- `--no-lessons`는 과거 프로젝트 기록만 제외한다. `--no-semantic`은 벡터 검색을 끄고 장르·메커닉 연결은 유지한다. `--no-research`는 세 검색을 모두 끈다.
+
 ## 생성 단계와 판정
 
 1. M1은 [용어 목록](../../scripts/lib/game-knowledge.json)의 장르, 시스템, 메커닉, 경험 ID를 사용한다. 한국어와 영어 키워드 중심이며 자유 문장의 모든 의미를 판독하지는 못한다.
