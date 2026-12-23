@@ -33,4 +33,5 @@ export function checkSession(state,home,env,{working=false}={}){
     job.binding.role!==binding.role||job.binding.calls!==binding.calls||
     board.members.find(m=>m.role===binding.role)?.thread!==thread)
   throw Error('SESSION_NOT_ASSIGNED');
+ return {board,job};
 }

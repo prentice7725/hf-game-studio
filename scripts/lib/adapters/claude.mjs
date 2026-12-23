@@ -36,17 +36,37 @@ export function command({prompt,schema,options={}}){
  return {args,session,stream:true,stdin:JSON.stringify(message)+'\n'};
 }
 
-// 한도에 걸린 Claude는 is_error 결과 하나를 내고 0이 아닌 코드로 끝난다. 그 문구만 꺼낸다.
-export function diagnose(stdout){
- let e;try{e=JSON.parse(String(stdout??'').trim());}catch{return null;}
- const text=e?.is_error===true&&typeof e.result==='string'?e.result.replace(/\s+/g,' ').trim():'';
- return text?`Claude가 보고함: ${text.slice(0,300)}`:null;
+// A truncated final event invalidates the stream. Never fall back to an earlier verdict.
+function resultEvent(stdout){
+ const raw=String(stdout??'').trim();
+ try{return JSON.parse(raw);}catch{
+  const lines=raw.split(/\r?\n/);
+  if(lines.length<2)return null;
+  try{
+   const last=JSON.parse(lines.pop());
+   for(const line of lines)if(line.trim()&&JSON.parse(line)?.type==='result')return null;
+   return last;
+  }catch{return null;}
+ }
 }
+function diagnosis(e){
+ if(e?.type!=='result'||!e.error&&e.is_error!==true&&e.subtype==='success')return null;
+ const text=typeof e.result==='string'?e.result:'';
+ if(/(?:usage|rate|session|weekly|claude|plan|spending)[ _-]*limit|hit your limit|quota[ _-](?:exceeded|exhausted)|insufficient_quota/i.test([e.error,e.error?.type,e.subtype,text].filter(v=>typeof v==='string').join(' '))){
+  const reset=text.match(/\bresets?(?:\s+at)?\s+((?:[01]?\d|2[0-3])(?::[0-5]\d)?(?:\s?[ap]m)?)\b(?:\s+\(?([A-Za-z_]+\/[A-Za-z_]+|UTC|GMT)\b)?/i);
+  const zone=reset?.[2];
+  const known=zone&&(['UTC','GMT'].includes(zone)||Intl.supportedValuesOf('timeZone').includes(zone));
+  return 'CLAUDE_USAGE_LIMIT (Usage limit reached) reset='+(reset?.[1]??'unknown')+' timezone='+(known?zone:'unknown');
+ }
+ return e.subtype==='error_max_turns'?'error_max_turns':'CLAUDE_RESULT_ERROR';
+}
+export function diagnose(stdout){return diagnosis(resultEvent(stdout));}
 
 export function parse(stdout,request){
- let e;
- try{e=JSON.parse(request?.stream?stdout.trimEnd().split(/\r?\n/).at(-1):stdout);}catch{throw Error('Claude가 JSON이 아닌 응답을 냄');}
- if(!e||e.type!=='result'||e.is_error===true||e.subtype!=='success')throw Error('Claude가 성공하지 못한 결과를 냄'+(e?.subtype?`: ${e.subtype}`:''));
+ const e=resultEvent(stdout);
+ if(!e)throw Error('Claude가 JSON이 아닌 응답을 냄');
+ const error=diagnosis(e);
+ if(error||e.type!=='result'||e.subtype!=='success'||e.is_error!==undefined&&e.is_error!==false)throw Error(error??'CLAUDE_INVALID_RESULT');
  if(request?.session&&e.session_id!==request.session)throw Error('Claude 세션이 요청과 다름');
  // 거부된 도구 호출이 있으면 읽으려던 것을 못 읽고 낸 답일 수 있다.
  if(e.permission_denials?.length)throw Error(`Claude가 허용되지 않은 도구를 쓰려 함(${e.permission_denials.map(d=>d.tool_name).filter(Boolean).join(', ')||'알 수 없음'}): 답을 받지 않음`);

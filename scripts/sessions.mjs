@@ -5,10 +5,11 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {campaign} from './persistent.mjs';
-import {homeDir,readState} from './task.mjs';
+import {homeDir,readState,verificationIdentity} from './task.mjs';
 import {gitOut} from './wave.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
-import {contractHash,fileHash,callDirectory} from './lib/execution.mjs';
+import {approvedEvidence} from './lib/review-evidence.mjs';
+import {contractHash,fileHash,callDirectory,reviewScope,approvedCalls,assertContract} from './lib/execution.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
 import {parallelRun} from './lib/parallel.mjs';
 import {locate} from './lib/session-access.mjs';
@@ -21,7 +22,13 @@ const now=()=>new Date().toISOString();
 const text=s=>typeof s==='string'&&s.trim()&&s.length<=2000;
 const seat=(state,thread)=>state.members.find(m=>m.thread===thread);
 const real=p=>fs.realpathSync.native(p);
-const location=(repo,env)=>locate(repo,homeDir(env),gitOut,contractHash);
+function location(repo,env){
+ try{return locate(repo,homeDir(env),gitOut,contractHash);}
+ catch(e){
+  if(/dubious ownership|unsafe repository/i.test(e.message))throw Error('PROJECT_OWNERSHIP: verify the project owner before starting Studio');
+  throw e;
+ }
+}
 
 function proposal(file,repo,env,origin,base){
  const spec=read(file);
@@ -73,17 +80,20 @@ function describe(state,thread,env){
   const p=state.summary.phases.find(x=>x.task_id===j.id);
   const ledger=callDirectory({task_id:j.id,campaign:j.binding},homeDir(env));
   const spent=fs.existsSync(ledger)?fs.readdirSync(ledger).filter(f=>/^\d+$/.test(f)).length:0;
-  return {spent,remaining:j.binding.calls-spent,task_id:j.id,role:j.binding.role,status:j.status,objective:p.objective,
+  return {spent,remaining:approvedCalls(j)-spent,task_id:j.id,role:j.binding.role,status:j.status,objective:p.objective,
    lanes:j.lanes,waits:j.waits.filter(w=>!state.completed.some(c=>c.task_id===w.on)),error:j.error,
    ...(j.binding.role===role||role==='director'?{task:p.task,repo:j.path,scope:p.scope,exceptions:p.exceptions,
     design_context:p.design_context,context_sections:p.context_sections,hybrid:p.hybrid,
-    criteria:p.criteria,calls:p.calls,work:j.work,manual:j.manual}:{} )};
+    criteria:p.criteria,calls:approvedCalls(j),original_calls:p.calls,grants:j.grants,
+    pending_budget:j.pending_budget&&{id:j.pending_budget.id,request:j.pending_budget.request},work:j.work,manual:j.manual}:{} )};
  });
  const projects=new Set(state.summary.phases.map(p=>p.learning?.project).filter(Boolean));
  let reviews={};
  if(projects.size)try{reviews.lesson_reviews=pending(state.library).filter(r=>projects.has(r.row.project));}
  catch(e){reviews.lesson_review_error=e.message;}
- return {studio:state.summary.id,repo:state.summary.repo,milestone:state.milestone,digest:state.digest,
+ const added=state.jobs.reduce((n,j)=>n+approvedCalls(j)-j.binding.calls,0);
+ return {budget:{calls:state.summary.budget.calls+added},original_budget:state.summary.budget,
+  studio:state.summary.id,repo:state.summary.repo,milestone:state.milestone,digest:state.digest,
   role,roles,context:state.context,head:state.head,completed:state.completed,progress:[state.completed.length,jobs.length],
   jobs,notes:state.notes.filter(n=>role==='director'||n.to==='all'||n.to===role||n.from===role),
   answers:state.questions.filter(q=>q.answer),...reviews};
@@ -127,7 +137,7 @@ async function operate(command,args,here,env){
   const board=info();
   return {...board,status:blocked?'BLOCKED':state.completed.length===state.jobs.length?'DONE':'ACTIVE',reason:blocked,
   questions:[...state.questions.filter(q=>!q.answer),...state.jobs.flatMap(j=>(j.manual??[]).map(m=>({task_id:j.id,...m})))],
-  budget:state.summary.budget,spent:board.jobs.reduce((sum,j)=>sum+j.spent,0)};
+  spent:board.jobs.reduce((sum,j)=>sum+j.spent,0)};
  };
  if(command==='archive'){
   if(member?.role!=='director'||args[0]!==state.digest||state.batch||state.jobs.some(j=>j.status==='RUNNING'||j.publish))
@@ -180,6 +190,38 @@ async function operate(command,args,here,env){
  }
  if(!member)throw Error('JOIN_REQUIRED');
  member.seen=now();
+ if(command==='budget-request'||command==='budget-approve'){
+  const approving=command==='budget-approve';
+  const [task_id,extraText,reviewer,model,manifest,sha]=args;
+  const job=state.jobs.find(j=>j.id===task_id);
+  if(!job||member.role!=='director'&&(approving||member.role!==job.binding.role))throw Error('SESSION_NOT_ASSIGNED');
+  if(approving&&job.grants?.some(g=>g.id===extraText))return status();
+  const pending=job.pending_budget;
+  if(approving&&(!pending||pending.id!==extraText))throw Error('APPROVAL_MISMATCH');
+  const spec=approving?pending.spec:{extra:Number(extraText),reviewer,model,manifest:manifest&&real(manifest),sha};
+  const previous=approvedCalls(job);
+  if(!Number.isSafeInteger(spec.extra)||spec.extra<1||!Number.isSafeInteger(previous+spec.extra)||
+     !Number.isSafeInteger(info().budget.calls+spec.extra)||!['claude','codex','agy','gemini-api'].includes(spec.reviewer)||
+     !text(spec.model)||!['RUNNING','NEEDS_USER','BLOCKED'].includes(job.status)||job.publish)throw Error('INVALID_REVIEW_EXTENSION');
+  const active=readState(task_id,env),phase=phases.find(p=>p.p.task_id===task_id);
+  if(!active?.verify?.ok||active.held||active.repo!==job.path||contractHash(active.campaign)!==contractHash(job.binding)||
+     active.plan.execution.review==='self'||verificationIdentity(job.path,active)!==active.verify.id)throw Error('VERIFICATION_CHANGED');
+  assertContract(active,phase.input,phase.p);
+  assertContract(active,phase.input,active.plan);
+  const evidence=approvedEvidence(spec.manifest,spec.sha,active,spec.reviewer,{payloadMode:'temp-dir'},env);
+  const scope=reviewScope(active,spec.reviewer,spec.model,evidence?.manifest_sha256);
+  const request={digest:state.digest,task_id,previous,extra:spec.extra,scope,
+   attachments:(evidence?.frames.length??0)+(evidence?.metrics.length??0)};
+  const id=contractHash(request);
+  if(!approving){
+   job.pending_budget={id,request,spec,at:now()};
+   save();return {status:'APPROVAL_REQUIRED',id,request};
+  }
+  if(id!==extraText)throw Error('APPROVAL_MISMATCH');
+  (job.grants??=[]).push({id,request,approved_at:now(),requested_at:pending.at});
+  delete job.pending_budget;
+  save();return status();
+ }
  if(command==='note'){
   const [to,message]=args;
   if(!text(message)||to!=='all'&&!info().roles.some(r=>r.role===to))throw Error('INVALID_NOTE');
@@ -191,13 +233,24 @@ async function operate(command,args,here,env){
  save();
  const board=info();
  const active=board.jobs.filter(j=>j.role===member.role&&j.status==='RUNNING');
- return {...result,...board,active,
-  status:result.status==='BLOCKED'&&state.jobs.some(j=>j.status==='QUEUED'||j.status==='READY')?'WAITING':result.status};
+ const blockers=board.jobs.filter(j=>j.status==='BLOCKED'&&(member.role==='director'||j.role===member.role))
+  .map(({task_id,error})=>({task_id,error}));
+ const affected=new Set(blockers.map(j=>j.task_id));
+ const dependents=[];
+ for(let count=-1;count!==affected.size;){
+  count=affected.size;
+  for(const j of board.jobs)if(!affected.has(j.task_id)&&j.status==='QUEUED'&&j.waits.some(w=>affected.has(w.on))){
+   affected.add(j.task_id);
+   dependents.push({task_id:j.task_id,waits:j.waits});
+  }
+ }
+ return {...result,...board,active,blockers,dependents,
+  status:blockers.length&&!active.length?'BLOCKED':result.status==='BLOCKED'&&state.jobs.some(j=>j.status==='QUEUED'||j.status==='READY')?'WAITING':result.status};
 }
 
 export async function sessions([command,...args],{repo=process.cwd(),env=process.env}={}){
  const counts={plan:[1],approve:[2],status:[0],join:[1],takeover:[2],leave:[0],note:[2],
-  next:[0,1],retry:[1],ask:[1],answer:[1],archive:[1]};
+  'budget-request':[4,6],'budget-approve':[2],next:[0,1],retry:[1],ask:[1],answer:[1],archive:[1]};
  if(!Object.hasOwn(counts,command)||!counts[command].includes(args.length))throw Error('INVALID_SESSION_ARGUMENTS');
  requireMode(env);
  const here=location(repo,env);

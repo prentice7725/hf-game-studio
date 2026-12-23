@@ -176,3 +176,111 @@ test('consent binds role assignments, project, task content and mode',async t=>{
  await assert.rejects(run(5,'next'),/REAPPROVAL_REQUIRED/);
  assert.equal((await run(5,'archive',board.digest)).status,'ARCHIVED');
 });
+
+test('blocked assignment stays visible alongside queued dependents and recovers',async t=>{
+ const {approve,repo,env,run}=fixture(t);
+ const {worktreePath}=await import('../scripts/wave.mjs');
+ await approve();await run(2,'join','아트');
+ const dir=worktreePath(repo,'art',env(2));
+ fs.mkdirSync(dir,{recursive:true});
+ const board=await run(2,'next');
+ assert.equal(board.status,'BLOCKED');
+ assert.equal(board.blockers[0].error,'WORKER_PATH_TAKEN');
+ assert.deepEqual(board.dependents.map(x=>x.task_id),['gallery']);
+ fs.rmdirSync(dir);
+ assert.equal((await run(2,'retry','art')).dispatch[0].repo,dir);
+});
+
+test('extra reviews bind one verification and recipient without resetting failed calls',async t=>{
+ const {approve,run,processRun,env,home,save,tasks,config}=fixture(t);
+ const {reviewAttempt,usage}=await import('../scripts/lib/review-cycle.mjs');
+ const {reviewScope}=await import('../scripts/lib/execution.mjs');
+ const campaign=JSON.parse(fs.readFileSync(config.run,'utf8'));
+ campaign.budget.calls=campaign.phases[0].calls=1;
+ save('run',campaign);
+ const input={...tasks.art,execution:{version:1,review:'independent',evidence:{}}};
+ save('art',input);
+ const {digest}=await approve();
+ await run(2,'join','아트');
+ const {repo}=(await run(2,'next')).dispatch[0];
+ const file=path.join(repo,'art.txt');
+ fs.writeFileSync(file,'done');
+ assert.ok(verify(input,{repo,env:env(2)}).ok);
+ const task=readState('art',env(2));
+ const scope=reviewScope(task,'claude','claude-opus-5-6');
+ const call=s=>reviewAttempt(task,home,env(2),dispatch=>{dispatch();throw Error('CLAUDE_USAGE_LIMIT');},s);
+ assert.throws(()=>call(scope),/budget_debited=true/);
+ assert.equal((await run(2,'next','art')).status,'BLOCKED');
+ const {fileHash}=await import('../scripts/lib/execution.mjs');
+ const metric=save('performance',{fps:60});
+ const manifest=save('manifest',{verification_id:task.verify.id,reviewer:scope.reviewer,sanitized:true,
+  files:[{path:'performance.json',sha256:fileHash(metric)}]});
+ const attached=await run(2,'budget-request','art','1',scope.reviewer,scope.model,manifest,fileHash(manifest));
+ assert.equal(attached.request.attachments,1);
+ save('performance',{fps:30});
+ await assert.rejects(run(1,'budget-approve','art',attached.id),/EVIDENCE_CHANGED/);
+ assert.equal((await run(1,'status')).budget.calls,1);
+ const {id,request}=await run(2,'budget-request','art','1',scope.reviewer,scope.model);
+ assert.equal(request.digest,digest);
+ await assert.rejects(run(2,'budget-approve','art',id),/NOT_ASSIGNED/);
+ await assert.rejects(run(1,'budget-approve','art','bad'),/MISMATCH/);
+ fs.writeFileSync(file,'edit');
+ await assert.rejects(run(1,'budget-approve','art',id),/VERIFICATION_CHANGED/);
+ fs.writeFileSync(file,'done');
+ const boards=await Promise.all([1,2].map(()=>processRun(1,'budget-approve','art',id)));
+ for(const b of boards)assert.equal(b.budget.calls,2);
+ assert.equal((await run(2,'retry','art')).dispatch[0].repo,repo);
+ assert.equal(readState('art',env(2)).verify.id,task.verify.id);
+ for(const change of [{reviewer:'codex'},{manifest_sha256:'different'},{verification_id:'other'},{criteria:[]}]){
+  assert.throws(()=>call({...scope,...change}),/REVIEW_SCOPE_REAPPROVAL_REQUIRED/);
+ }
+ assert.throws(()=>reserveStudioCall(task,home,env(2)),/BUDGET_EXHAUSTED/);
+ const child=`
+  import {review,reviewInputFromTask} from './scripts/consult.mjs';
+  const env=JSON.parse(process.argv[2]);
+  try{
+   review({...reviewInputFromTask('art',{env}),reviewer:'claude',model:'claude-opus-5-6'},
+    {env,invoke:()=>{throw Error('CLAUDE_USAGE_LIMIT');}});
+  }catch(e){console.log(e.message);}
+ `;
+ const attempts=await Promise.all([1,2].map(()=>promisify(execFile)(process.execPath,
+  ['--input-type=module','-e',child,'tests/sessions.test.mjs',JSON.stringify(env(2))],{cwd:fileURLToPath(new URL('../',import.meta.url))})));
+ assert.equal(attempts.filter(r=>r.stdout.includes('budget_debited=true')).length,1,JSON.stringify(attempts));
+ assert.throws(()=>call(scope),/BUDGET_EXHAUSTED/);
+ assert.equal(usage(task,home).review_failures,2);
+ assert.equal((await run(2,'next','art')).status,'BLOCKED');
+});
+
+test('Git ownership refusal suggests only matching linked paths and same assignment recovers',async t=>{
+ const {approve,run,repo,env,home}=fixture(t);
+ const {worktreePath,gitOut}=await import('../scripts/wave.mjs');
+ const {checkLinkedTree}=await import('../scripts/lib/git-state.mjs');
+ await approve();await run(2,'join','아트');
+ const tree=worktreePath(repo,'art',env(2));
+ const foreign=path.join(home,'foreign');
+ execFileSync('git',['init','-q',foreign]);
+ const keys=['GIT_TEST_ASSUME_DIFFERENT_OWNER','GIT_CONFIG_COUNT',...[0,1,2,3].flatMap(i=>['GIT_CONFIG_KEY_'+i,'GIT_CONFIG_VALUE_'+i])];
+ const old=keys.map(k=>process.env[k]);
+ t.after(()=>keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i];}));
+ process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER='1';
+ function trust(i,file){
+  process.env.GIT_CONFIG_COUNT=String(i+1);
+  process.env['GIT_CONFIG_KEY_'+i]='safe.directory';
+  process.env['GIT_CONFIG_VALUE_'+i]=file.split(path.sep).join('/');
+ }
+ // Reset inherited safe.directory entries for this test's child Git processes only.
+ trust(0,'');
+ await assert.rejects(run(2,'next'),/PROJECT_OWNERSHIP/);
+ trust(1,repo);
+ const first=await run(2,'next');
+ assert.equal(first.blockers[0]?.error,'WORKTREE_OWNERSHIP: process-only safe.directory='+tree.split(path.sep).join('/'),JSON.stringify(first.blockers));
+ assert.throws(()=>checkLinkedTree(repo,foreign,gitOut),/PROJECT_MISMATCH/);
+ trust(2,tree);
+ const second=await run(2,'retry','art');
+ const scratch=second.blockers[0]?.error.split('safe.directory=')[1];
+ assert.match(scratch,/integration-[a-f0-9]{64}$/);
+ trust(3,scratch);
+ const recovered=await run(2,'retry','art');
+ assert.equal(recovered.dispatch[0]?.repo,tree,JSON.stringify(recovered.blockers));
+ assert.throws(()=>gitOut(foreign,['status']),/dubious ownership/);
+});
