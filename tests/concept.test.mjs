@@ -16,7 +16,7 @@ function fixture(t){
  const repo=path.join(tmp,'game'),out=path.join(tmp,'plan');
  execFileSync('git',['init','-q',repo]);
  execFileSync('git',['-C',repo,'-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-qm','init']);
- return {repo,out,env:{HFGS_HOME:path.join(tmp,'home'),CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000',
+ return {repo,out,library:path.join(tmp,'library'),env:{HFGS_HOME:path.join(tmp,'home'),CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000',
   CODEX_TOOL_CALL_ID:'call1',HFGS_PERSISTENT_CALL:'call1',HFGS_HOST_MODEL:'gpt-6.1-astra',CODEX_HOME:path.join(tmp,'home')}};
 }
 test('catalog rejects broken edges and cycles',()=>{

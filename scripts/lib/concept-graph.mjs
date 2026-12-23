@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {retrieve,applyResearch} from './reference-graph.mjs';
 export const knowledge=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
 const unique=a=>[...new Set(a)];
 const fail=message=>{throw Error(message);};
@@ -55,7 +56,7 @@ function mentions(text,m){
  return hits;
 }
 
-export function infer(spec,k=knowledge){
+export function infer(spec,k=knowledge,index=null){
  const byId=validateGraph(k);
  if(!spec||typeof spec.concept!=='string'||!spec.concept.trim()||spec.concept.length>4000)fail('INVALID_CONCEPT');
  for(const key of Object.keys(spec))if(!['concept','title','id','engine','dimension','genres','experiences','required','forbidden','loop','goal','references'].includes(key))fail('UNKNOWN_FIELD: '+key);
@@ -67,6 +68,12 @@ export function infer(spec,k=knowledge){
  const pick=(list,key)=>spec[key]===undefined?list.filter(x=>new RegExp(x.match,'i').test(text))
   :unique(spec[key]).map(id=>list.find(x=>x.id===id)??fail('UNKNOWN_'+key+': '+id));
  const genres=pick(k.genres,'genres');
+ const query=index&&retrieve(index,spec,genres.map(g=>g.id));
+ for(const id of query?.inferred??[]){
+  const genre=k.genres.find(g=>g.id===id);
+  genres.push(genre);
+  assumptions.push('레퍼런스에서 '+genre.name+' 장르를 제안했다.');
+ }
  const experiences=pick(k.experiences,'experiences');
  if(!experiences.length&&spec.experiences===undefined){
   for(const id of unique(genres.map(g=>g.experience)))experiences.push(k.experiences.find(x=>x.id===id));
@@ -83,6 +90,7 @@ export function infer(spec,k=knowledge){
  const explicit=new Set([...required,...forbidden]);
  for(const m of k.mechanics){
   if(explicit.has(m.id))continue;
+  if(m.id==='craft'&&/제작\s*(?:은|을|이)?\s*(?:없|금지|제외|불가)/.test(text))forbidden.add(m.id);
   const hits=mentions(m.id==='combat'?text.replace(/자동\s*전투|전투는 자동|auto\s*battle/gi,' '):text,m);
   if(hits.some(h=>h.negative))forbidden.add(m.id);
   if(hits.some(h=>!h.negative))required.add(m.id);
@@ -116,6 +124,8 @@ export function infer(spec,k=knowledge){
  const hasAction=[...selected.keys()].some(id=>!['state','input','feedback'].includes(id));
  for(const g of genres)for(const id of g.defaults)add(id,g.id,false);
  for(const x of experiences)add(x.suggest,x.id,false);
+ const research=query?applyResearch(query,selected,add,links,warnings,required):[];
+ if(research.some(r=>r.status==='suggested'))assumptions.push('조사에서 제안한 행동은 첫 구간에서 검증할 가설이다.');
  for(const [a,b,note] of k.conflicts)if(selected.has(a)&&selected.has(b)){
   warnings.push(note);links.push({from:a,relation:'conflicts_with',to:b});
  }
@@ -125,10 +135,16 @@ export function infer(spec,k=knowledge){
  if(!viable.length&&actions.length)assumptions.push('선택된 행동을 연결한 임시 루프다. 성공 조건을 확인한다.');
  const loop=spec.loop??(viable.length?viable.map(g=>g.loop).join(' / '):actions.map(m=>m.name).join(' → '));
  const goal=spec.goal??(viable.length?viable.map(g=>g.goal).join(' / '):actions.length?'한 회차에서 '+actions.map(m=>m.name).join(', ')+' 행동을 완료하고 결과를 확인한다.':undefined);
+ const trials=research.filter(r=>r.status==='suggested'||
+  (r.status==='context'&&r.match==='title'&&!research.some(x=>x.mechanic===r.mechanic&&x.status==='caution')));
+ const probes=unique(trials.map(r=>r.mechanic)).map(id=>({
+  mechanic:id,question:byId.get(id).name+' 전후의 결과 차이와 다음 선택의 이유를 플레이어가 설명할 수 있는가?',
+  evidence:unique(trials.filter(r=>r.mechanic===id).map(r=>r.evidence))
+ }));
  const systems=k.systems.map(s=>({...s,members:s.members.filter(id=>selected.has(id))})).filter(s=>s.members.length);
  for(const s of systems)for(const id of s.members)links.push({from:s.id,relation:'contains',to:id});
  for(const g of genres)if(experiences.some(x=>x.id===g.experience))links.push({from:g.id,relation:'targets',to:g.experience});
- return {version:3,systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
+ return {version:3,...(research.length?{research,probes}:{}),systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
   genres:genres.map(g=>g.id),experiences,required:[...required],forbidden:[...forbidden],mechanics:[...selected.values()],
   links,loop,goal,issues,warnings,assumptions,omitted};
 }
