@@ -1,3 +1,4 @@
+import {advice} from './pattern-confidence.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {category} from './lesson-store.mjs';
@@ -27,6 +28,13 @@ export function decompose(d,id,repo,{learn=true,library}={}){
   const success=['AC1: '+criterion+' 정상·경계 사례를 실행 테스트로 검증한다.'];
   const evidence={};
   const lessons=(d.lessons??[]).filter(r=>visual||r.mechanic===key);
+  const patterns=(d.patterns??[]).filter(p=>visual||p.mechanic===key);
+  if(patterns.length&&!visual){
+   for(const action of new Set(patterns.filter(p=>!p.human).map(p=>p.action)))
+    success[0]+=' '+advice(action);
+   if(patterns.some(p=>['mixed','refuted'].includes(p.action)))objective+=' 반례를 먼저 재현하고 대안을 비교한다.';
+   else if(patterns.some(p=>p.action==='replicated'))objective+=' 반복 재현된 패턴을 기준안으로 검토한다.';
+  }
   if(lessons.length&&!visual){
    objective+=' 이전 검증 기록을 검토하고 이번 조건에 맞춘 재검사 방법을 기록한다.';
    const simulations=lessons.filter(r=>r.kind==='sim');
@@ -40,10 +48,14 @@ export function decompose(d,id,repo,{learn=true,library}={}){
    evidence.AC2=['playtest'];evidence.AC3=['visual'];
    const retests=lessons.filter(r=>category(r.kind)==='playtest');
    if(retests.length)success[1]+=' 이전 사례 재검증 — '+retests.map(r=>r.retest).join(' / ');
+   for(const action of new Set(patterns.filter(p=>p.playtest).map(p=>p.action)))
+    success[1]+=' '+advice(action);
    const human=lessons.filter(r=>category(r.kind)==='human');
    if(d.experiences.length||human.length){
     success.push('AC4: 사용자 플레이로 경험 가설을 검토한다. '+d.experiences.map(x=>x.measure).join(' '));
     if(human.length)success[3]+=' '+human.map(r=>r.retest).join(' / ');
+    for(const action of new Set(patterns.filter(p=>p.human).map(p=>p.action)))
+     success[3]+=' '+advice(action);
     evidence.AC4=['human'];
    }
   }
@@ -54,7 +66,11 @@ export function decompose(d,id,repo,{learn=true,library}={}){
   if(refs.length)objective+=' reference_evidence의 사례와 위험을 검토하고 우리 규칙에 맞게 적용하거나 제외한 이유를 기록한다.';
   const semantic=refs.filter(r=>r.match==='semantic');
   if(semantic.length)objective+=' 원작의 소재를 옮기지 않고 이 컨셉의 선택과 결과로 재해석한다.';
-  const task={design_context,...(lessons.length?{prior_results:lessons}:{}),...(refs.length?{reference_evidence:refs}:{}),task_id:taskId(key),kind:'code',objective,scope:{paths},after:needs.map(taskId),
+  const patternPlan=patterns.map(({id,genre,mechanic,level,score,action,hypothesis})=>({
+   id,genre,mechanic,level,score,action,hypothesis,check:advice(action)
+  }));
+  const context=patternPlan.length?{patterns:patternPlan}:{};
+  const task={design_context,...context,...(lessons.length?{prior_results:lessons}:{}),...(refs.length?{reference_evidence:refs}:{}),task_id:taskId(key),kind:'code',objective,scope:{paths},after:needs.map(taskId),
    context_docs:[],change_profile:'FEATURE',success_criteria:success,acceptance_commands:[check],acceptance_map:{AC1:[check]},
    execution:{version:1,mode:'HYBRID',evidence,...(visual?{risk:'release'}:{})}};
   if(visual&&learn){
@@ -67,7 +83,7 @@ export function decompose(d,id,repo,{learn=true,library}={}){
   const p=plan(task,{repo,host:'codex',baselineWarning:false});
   if(p.unclassified.length)throw Error('UNCLASSIFIED: '+key);
   tasks.push(task);plans.push(p);known.add(key);
-  steps.push({id:key,...(lessons.length?{lessons:lessons.map(r=>({id:r.id,outcome:r.outcome,retest:r.retest}))}:{}),...(refs.length?{research:refs.map(r=>r.id)}:{}),...(semantic.length?{semantic}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
+  steps.push({id:key,...context,...(lessons.length?{lessons:lessons.map(r=>({id:r.id,outcome:r.outcome,retest:r.retest}))}:{}),...(refs.length?{research:refs.map(r=>r.id)}:{}),...(semantic.length?{semantic}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
  }
  for(const m of d.mechanics){
   const foundation=m.id==='state';

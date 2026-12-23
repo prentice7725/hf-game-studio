@@ -8,6 +8,7 @@ import {closedData,readings,experimentSummary,observationData,pending,resolveBat
 import {executionState} from './task.mjs';
 import {lintExperiment} from './experiment.mjs';
 import {libraryPath} from './lib/reference-graph.mjs';
+import {patternConfidence} from './lib/pattern-confidence.mjs';
 import {checkMeta,lessons,saveLesson} from './lib/lesson-store.mjs';
 
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''));
@@ -109,9 +110,11 @@ export function runLessons([cmd,...args]){
  }
  if(opts.profile)throw Error('INVALID_PROFILE_OPTION');
  if(cmd==='record'&&files.length===2&&!opts.genre&&!opts.mechanic)return record(files[0],read(files[1]),opts);
- if(cmd==='query'&&!files.length&&!opts.ac&&!opts.type&&!opts.check&&!opts.repo)
-  return lessons(opts.library??libraryPath()).filter(r=>(!opts.genre||opts.genre===r.genre)&&(!opts.mechanic||opts.mechanic===r.mechanic));
- throw Error('lessons.mjs collect SOURCE.json ... [--profile FILE] | pending | resolve ANSWERS.json | record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | query [--genre ID] [--mechanic ID] [--library DIR]');
+ if(['query','patterns'].includes(cmd)&&!files.length&&only('genre','mechanic')){
+  const rows=lessons(library).filter(r=>(!opts.genre||opts.genre===r.genre)&&(!opts.mechanic||opts.mechanic===r.mechanic));
+  return cmd==='patterns'?patternConfidence(rows):rows;
+ }
+ throw Error('lessons.mjs collect SOURCE.json ... [--profile FILE] | pending | resolve ANSWERS.json | record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | query | patterns [--genre ID] [--mechanic ID] [--library DIR]');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{console.log(JSON.stringify(runLessons(process.argv.slice(2)),null,2));}

@@ -1,3 +1,4 @@
+import {patternConfidence,planPatterns} from './pattern-confidence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash} from './execution.mjs';
@@ -67,12 +68,13 @@ export function proposeLesson(index,query,selected,add){
 export function applyLessons(index,{genres,required,selected,links,warnings,research}){
  const rows=index?.lessons??[];
  const hit=index?.lessonHit;
- const used=[];
+ const used=[],matched=[];
  for(const mechanic of selected.keys()){
   const matches=rows.filter(r=>r.mechanic===mechanic&&(
    genres.includes(r.genre)||required.has(mechanic)||hit?.row.mechanic===mechanic&&r.genre===hit.row.genre||
    research.some(x=>x.mechanic===mechanic&&x.genre===r.genre)));
   if(!matches.length)continue;
+  matched.push(...matches);
   const positive=matches.some(r=>r.outcome==='supported');
   const negative=matches.some(r=>r.outcome==='refuted');
   if(negative)warnings.push(mechanic+(positive?' — 이전 결과가 엇갈린다. 조건을 나눠 재검증한다.':' — 과거에 기각된 가설이 있다. 실패 조건을 재검증한다.'));
@@ -88,5 +90,9 @@ export function applyLessons(index,{genres,required,selected,links,warnings,rese
     {from:'lesson:'+row.id,relation:'tested_mechanic',to:mechanic,outcome});
   }
  }
- return used;
+ // Matching uses whole genre/mechanic pairs, before M8 samples representatives.
+ const ids=new Set(matched.map(r=>r.id));
+ const patterns=planPatterns((index?.patterns??patternConfidence(matched)).filter(p=>ids.has(p.evidence[0])),genres);
+ for(const p of patterns)links.push({from:'pattern:'+p.id,relation:'tested_mechanic',to:p.mechanic,level:p.level});
+ return {lessons:used,patterns};
 }

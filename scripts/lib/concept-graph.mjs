@@ -127,7 +127,7 @@ export function infer(spec,k=knowledge,index=null){
  for(const x of experiences)add(x.suggest,x.id,false);
  const proposed=proposeLesson(index,query,selected,add);
  const research=query?applyResearch(query,selected,add,links,warnings,required,proposed):[];
- const lessons=applyLessons(index,{genres:genres.map(g=>g.id),required,selected,links,warnings,research});
+ const {lessons,patterns}=applyLessons(index,{genres:genres.map(g=>g.id),required,selected,links,warnings,research});
  const lessonMatch=lessons.some(r=>r.match==='semantic');
  if(lessonMatch)assumptions.push('과거 실험의 유사한 가설을 찾았다. 이번 게임에서 별도로 재검증한다.');
  if(research.some(r=>r.status==='suggested'))assumptions.push('조사에서 제안한 행동은 첫 구간에서 검증할 가설이다.');
@@ -155,7 +155,7 @@ export function infer(spec,k=knowledge,index=null){
  const systems=k.systems.map(s=>({...s,members:s.members.filter(id=>selected.has(id))})).filter(s=>s.members.length);
  for(const s of systems)for(const id of s.members)links.push({from:s.id,relation:'contains',to:id});
  for(const g of genres)if(experiences.some(x=>x.id===g.experience))links.push({from:g.id,relation:'targets',to:g.experience});
- return {version:3,...(lessons.length?{lessons}:{}),...(semanticMatch||lessonMatch?{semantic:{model:index.semantic.model,revision:index.semantic.revision,
+ return {version:3,...(lessons.length?{lessons,patterns}:{}),...(semanticMatch||lessonMatch?{semantic:{model:index.semantic.model,revision:index.semantic.revision,
    threshold:index.semantic.threshold,margin:index.semantic.margin}}:{}),...(research.length?{research,probes}:{}),systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
   genres:genres.map(g=>g.id),experiences,required:[...required],forbidden:[...forbidden],mechanics:[...selected.values()],
   links,loop,goal,issues,warnings,assumptions,omitted};

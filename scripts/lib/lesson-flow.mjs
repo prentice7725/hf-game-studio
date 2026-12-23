@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash} from './execution.mjs';
+import {patternId} from './pattern-confidence.mjs';
 import {checkMeta,lessons,saveLesson} from './lesson-store.mjs';
 
 const catalog=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
@@ -74,7 +75,7 @@ export function submit(library,{row,review}){
  if(row.outcome==='inconclusive')reasons.push('INCONCLUSIVE');
  if(row.kind==='human-experiment')reasons.push('HUMAN_INTERPRETATION');
  if(row.outcome!=='inconclusive'&&existing.some(r=>r.genre===row.genre&&r.mechanic===row.mechanic&&
-  r.hypothesis===row.hypothesis&&r.outcome!=='inconclusive'&&r.outcome!==row.outcome))reasons.push('CONFLICT');
+  patternId(r)===patternId(row)&&r.outcome!=='inconclusive'&&r.outcome!==row.outcome))reasons.push('CONFLICT');
  if(!reasons.length){
   const saved=saveLesson(library,row);
   return {status:saved.added?'SAVED':'EXISTS',id:saved.id};

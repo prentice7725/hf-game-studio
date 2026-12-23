@@ -1,3 +1,4 @@
+import {advice} from './lib/pattern-confidence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -27,7 +28,7 @@ export function render(d,project){
   '## 4. 메커닉과 시스템 계약',...d.systems.map(s=>'- '+s.name+' — '+s.members.map(label).join(', ')),
   ...d.mechanics.map(m=>'### '+m.name+' ('+m.id+')\n'+m.method+'.\n\n선행 요소 — '+
    (m.requires.map(label).join(', ')||'없음')+'\n\n검사 — '+m.check+'.'),
-  ...researchSection(d,label),...lessonSection(d,label),
+  ...researchSection(d,label),...lessonSection(d,label),...patternSection(d,label),
   '## 5. 구현과 화면',d.engine==='web'?'브라우저 ES 모듈과 node:test. index.html에서 실행하고 터치 또는 키보드로 조작한다.':
   'Godot 4 독립 프로젝트. main.tscn을 실행한다. 각 테스트는 SceneTree 스크립트로 작성하고 성공 시 HFGS_PASS 한 줄을 출력한 뒤 종료한다.',
   d.dimension==='3d'?'카메라 가림, 대상 선택 거리, 충돌 경계를 플레이로 확인한다.':'상태 표시와 조작 영역이 겹치지 않도록 화면 크기별로 확인한다.',
@@ -40,6 +41,19 @@ export function render(d,project){
   '순차 또는 병렬 계획 하나만 승인한다. 병렬 계획에는 로컬 커밋이 포함된다. 핵심 동작 테스트와 실제 입력·화면 증거를 확인하고 경험 가설은 사용자가 판정한다.');
  else lines.push('차단 조건을 해결하고 계획을 다시 생성한다.');
  return lines.join('\n\n')+'\n';
+}
+
+function patternSection(d,label){
+ if(!d.patterns?.length)return [];
+ const levels={replicated:'반복 재현',tentative:'잠정 지지',mixed:'결과 상충',refuted:'반례 있음',unknown:'판단 유보'};
+ return ['### 설계 패턴 신뢰도','지지 점수는 프로젝트와 중복 증거를 묶어 계산한다. 새 게임의 성공 확률을 뜻하지 않는다.',
+  ...d.patterns.map(p=>{
+   const v=p.votes;
+   return '- **'+label(p.mechanic)+' · '+p.genre+' · '+levels[p.level]+'** — '+clean(p.hypothesis)+
+    '\n  - 지지 점수 '+(p.score===null?'미정':p.score+'/100')+' · 기록 '+p.records+'건 · 묶음별 지지 '+v.supported+' / 반례 '+v.refuted+' / 상충 '+v.mixed+' / 유보 '+v.inconclusive+
+    (p.limits?'\n  - 잠정 사유 — '+p.limits.join(', '):'')+
+    '\n  - '+(p.transfer?'장르 일치 미확인. ':'')+advice(p.action);
+  })];
 }
 
 function lessonSection(d,label){
