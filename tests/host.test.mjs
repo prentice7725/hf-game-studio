@@ -65,7 +65,7 @@ test('claude 어댑터: 읽기 도구만, 프롬프트는 stdin, 편집·셸·MC
  const r=claude.command({prompt:'P',schema});
  const arg=flag=>r.args[r.args.indexOf(flag)+1];
  assert.equal(r.stdin,'P');
- assert.equal(arg('--model'),'claude-opus-5-5');
+ assert.equal(arg('--model'),'claude-opus-5-6');
  assert.equal(arg('--tools'),'Read,Glob,Grep');
  assert.equal(arg('--allowedTools'),'Read,Glob,Grep');
  assert.equal(arg('--permission-mode'),'dontAsk');
@@ -145,6 +145,8 @@ test('리뷰: 작성자는 리드 호스트, 리뷰어는 다른 계열. Codex �
  assert.throws(()=>review({...base,host:'codex',reviewer:'codex'},{invoke,dir:tmp(),env:{}}),/같은 계열/);
  assert.equal(review({...base,host:'codex',author:'claude'},{invoke,dir:tmp(),env:{}}).report.adapter,'codex');
  assert.deepEqual(seen,['codex','claude','codex','codex','codex','codex']);
+ assert.equal(by('codex',{HFGS_CLAUDE_MODEL:'claude-opus-5-5'}).model,'claude-opus-5-5');
+ assert.throws(()=>by('codex',{HFGS_CLAUDE_MODEL:'gpt-6-astra'}),/INVALID_CLAUDE_REVIEW_MODEL/);
 });
 
 test('글쓰기: 기본 작가는 agy지만 Google 계열 리드에서는 부르지 않고, 작가를 정하면 부른다',()=>{

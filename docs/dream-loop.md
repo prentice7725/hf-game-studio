@@ -8,6 +8,8 @@
 
 새 루프에서 plan.json에 `"evaluator":{"backend":"gemini-api","model":"<실제 API 모델 ID>","rubric":1,"allow_external":true}`를 추가하면 평가자와 외부 전송 동의가 목표 해시에 포함된다. `preview`와 `approve`의 `--vision-backend`는 환경변수 `HFGS_VISION_BACKEND`에 우선한다. 기존 승인된 목표에는 기존 평가자 규칙이 그대로 적용된다. 새 평가자에서는 목표·직전·현재 순서로 입력하고, 일부 뷰가 동일하면 이전 결과를 재사용한다. 중대 회귀가 있으면 높은 합계에도 해당 뷰를 통과시키지 않는다. agy 이미지 경로는 설치 버전 검증이 필요하다.
 
+Claude Code는 `"evaluator":{"backend":"claude","model":"claude-opus-5-6","rubric":1,"allow_external":true}`로 선택한다. 실제 사용할 모델과 외부 이미지 전송을 사용자가 확인한 뒤 목표 해시를 승인받는다. 도구를 끈 별도 세션에 검증한 PNG 바이트를 표준 입력으로 전달한다. 한 장당 최대 5,000,000바이트다. 평가자를 바꾸거나 이미지 크기를 조정하면 목표와 캡처를 다시 확인한다.
+
 ## 검토 진행
 
 작업 파일과 기록은 게임 저장소 밖에 둔다. 경로는 각 JSON 파일의 위치 기준이다. 아래는 화면 하나의 예이며 물건을 들거나 치운 장면은 각각 고유한 id로 추가한다.
