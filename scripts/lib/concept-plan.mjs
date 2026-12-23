@@ -36,16 +36,19 @@ export function decompose(d,id,repo){
    }
   }
   const refs=(d.research??[]).filter(r=>r.mechanic===key).map(r=>({
-   id:r.evidence,game:r.game,status:r.status,observation:r.statement,match:r.match,genre:r.genre
+   id:r.evidence,game:r.game,status:r.status,observation:r.statement,match:r.match,genre:r.genre,
+   ...(r.match==='semantic'?{similarity:r.similarity,experience:r.experience??r.statement}:{})
   }));
   if(refs.length)objective+=' reference_evidence의 사례와 위험을 검토하고 우리 규칙에 맞게 적용하거나 제외한 이유를 기록한다.';
+  const semantic=refs.filter(r=>r.match==='semantic');
+  if(semantic.length)objective+=' 원작의 소재를 옮기지 않고 이 컨셉의 선택과 결과로 재해석한다.';
   const task={design_context,...(refs.length?{reference_evidence:refs}:{}),task_id:taskId(key),kind:'code',objective,scope:{paths},after:needs.map(taskId),
    context_docs:[],change_profile:'FEATURE',success_criteria:success,acceptance_commands:[check],acceptance_map:{AC1:[check]},
    execution:{version:1,mode:'HYBRID',evidence,...(visual?{risk:'release'}:{})}};
   const p=plan(task,{repo,host:'codex',baselineWarning:false});
   if(p.unclassified.length)throw Error('UNCLASSIFIED: '+key);
   tasks.push(task);plans.push(p);known.add(key);
-  steps.push({id:key,...(refs.length?{research:refs.map(r=>r.id)}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
+  steps.push({id:key,...(refs.length?{research:refs.map(r=>r.id)}:{}),...(semantic.length?{semantic}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
  }
  for(const m of d.mechanics){
   const foundation=m.id==='state';

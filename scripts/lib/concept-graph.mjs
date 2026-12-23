@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import {retrieve,applyResearch} from './reference-graph.mjs';
+import {retrieve,applyResearch,transfers} from './reference-graph.mjs';
 export const knowledge=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
 const unique=a=>[...new Set(a)];
 const fail=message=>{throw Error(message);};
@@ -129,22 +129,29 @@ export function infer(spec,k=knowledge,index=null){
  for(const [a,b,note] of k.conflicts)if(selected.has(a)&&selected.has(b)){
   warnings.push(note);links.push({from:a,relation:'conflicts_with',to:b});
  }
- if(selected.size<=3||(!genres.length&&!hasAction))issues.push('플레이어의 핵심 행동이 불분명하다. required에 메커닉을 지정한다.');
+ const semanticMatch=research.find(r=>r.match==='semantic'&&['context','suggested'].includes(r.status));
+ if(semanticMatch?.status==='suggested'&&semanticMatch.transfer){
+  const {mechanic,...method}=transfers[semanticMatch.transfer];
+  selected.set(mechanic,{...selected.get(mechanic),...method});
+ }
+ if(semanticMatch)assumptions.push('플레이 경험 유사도로 찾은 사례다. 소재와 표현은 이 게임에 맞게 설계한다.');
+ if(selected.size<=3||(!genres.length&&!hasAction&&!semanticMatch))issues.push('플레이어의 핵심 행동이 불분명하다. required에 메커닉을 지정한다.');
  const viable=genres.filter(g=>g.defaults.every(id=>selected.has(id)));
  const actions=[...selected.values()].filter(m=>!['state','input','feedback'].includes(m.id));
  if(!viable.length&&actions.length)assumptions.push('선택된 행동을 연결한 임시 루프다. 성공 조건을 확인한다.');
  const loop=spec.loop??(viable.length?viable.map(g=>g.loop).join(' / '):actions.map(m=>m.name).join(' → '));
  const goal=spec.goal??(viable.length?viable.map(g=>g.goal).join(' / '):actions.length?'한 회차에서 '+actions.map(m=>m.name).join(', ')+' 행동을 완료하고 결과를 확인한다.':undefined);
  const trials=research.filter(r=>r.status==='suggested'||
-  (r.status==='context'&&r.match==='title'&&!research.some(x=>x.mechanic===r.mechanic&&x.status==='caution')));
+  (r.status==='context'&&['title','semantic'].includes(r.match)&&!research.some(x=>x.mechanic===r.mechanic&&x.status==='caution')));
  const probes=unique(trials.map(r=>r.mechanic)).map(id=>({
-  mechanic:id,question:byId.get(id).name+' 전후의 결과 차이와 다음 선택의 이유를 플레이어가 설명할 수 있는가?',
+  mechanic:id,question:selected.get(id).name+' 전후의 결과 차이와 다음 선택의 이유를 플레이어가 설명할 수 있는가?',
   evidence:unique(trials.filter(r=>r.mechanic===id).map(r=>r.evidence))
  }));
  const systems=k.systems.map(s=>({...s,members:s.members.filter(id=>selected.has(id))})).filter(s=>s.members.length);
  for(const s of systems)for(const id of s.members)links.push({from:s.id,relation:'contains',to:id});
  for(const g of genres)if(experiences.some(x=>x.id===g.experience))links.push({from:g.id,relation:'targets',to:g.experience});
- return {version:3,...(research.length?{research,probes}:{}),systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
+ return {version:3,...(semanticMatch?{semantic:{model:index.semantic.model,revision:index.semantic.revision,
+   threshold:index.semantic.threshold,margin:index.semantic.margin}}:{}),...(research.length?{research,probes}:{}),systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
   genres:genres.map(g=>g.id),experiences,required:[...required],forbidden:[...forbidden],mechanics:[...selected.values()],
   links,loop,goal,issues,warnings,assumptions,omitted};
 }

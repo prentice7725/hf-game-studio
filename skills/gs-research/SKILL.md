@@ -60,7 +60,7 @@ description: 게임플레이 질문 하나를 웹에서 조사해 조사 노트(
 
 ## Studio v3 지식 그래프
 
-레퍼런스 조사 요청은 먼저 `node $HFGS/scripts/references.mjs query --game "작품명"`으로 검색한다. 기존 기록이 답하지 못한 결정만 조사한다. 노트를 검사한 뒤 각 발견을 게임과 장르·메커닉 ID에 연결해 `node $HFGS/scripts/references.mjs import NOTE.json BINDINGS.json`으로 등록한다. 연결 파일과 공유 범위는 설치 경로의 `docs/lead/concept.md`를 따른다. 근거가 다른 게임에 걸치면 발견을 분리한다. 조사 결과를 실제 플레이 검증으로 표시하지 않는다.
+레퍼런스 조사 요청은 먼저 `node $HFGS/scripts/references.mjs query --game "작품명"`으로 검색한다. 기존 기록이 답하지 못한 결정만 조사한다. 노트를 검사한 뒤 각 발견을 게임과 장르·메커닉 ID에 연결해 `node $HFGS/scripts/references.mjs import NOTE.json BINDINGS.json`으로 등록한다. 연결 파일과 공유 범위는 설치 경로의 `docs/lead/concept.md`를 따른다. 근거가 다른 게임에 걸치면 발견을 분리한다. 각 연결의 experience에는 장르명 대신 선택 대상, 포기하는 대안, 의도한 감정을 리드의 가설로 적는다. 의미 검색이 설치된 경우 `node $HFGS/scripts/references.mjs search "플레이어의 선택과 감정"`으로 다른 장르 사례도 찾는다. 유사도는 출처의 신뢰도나 검증 결과가 아니다. 조사 결과를 실제 플레이 검증으로 표시하지 않는다.
 
 ## 끝내기
 
