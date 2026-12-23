@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {infer,knowledge,validateGraph} from './lib/concept-graph.mjs';
-import {graph} from './lib/reference-graph.mjs';
+import {graph,retrieve} from './lib/reference-graph.mjs';
+import {installed} from './lib/semantic-model.mjs';
+import {search} from './lib/semantic-search.mjs';
 import {decompose} from './lib/concept-plan.mjs';
 import {contractHash} from './lib/execution.mjs';
 
@@ -10,7 +12,7 @@ const json=v=>JSON.stringify(v,null,2)+'\n';
 const safe=value=>String(value).replace(/[\r\n]+/g,' ').replace(/[<>\[\]|]/g,x=>'&#'+x.charCodeAt(0)+';');
 const list=a=>a.length?a.map(v=>'- '+safe(v)).join('\n'):'- 없음';
 export function render(d,project){
- const label=id=>knowledge.mechanics.find(m=>m.id===id)?.name??id;
+ const label=id=>d.mechanics.find(m=>m.id===id)?.name??knowledge.mechanics.find(m=>m.id===id)?.name??id;
  const groups=d.genres.map(id=>knowledge.genres.find(g=>g.id===id).name);
  const groupsText=groups.join(' + ')||'장르 미지정';
  const lines=['# '+safe(d.title),'','> '+safe(d.concept),'',
@@ -41,18 +43,34 @@ export function render(d,project){
 function researchSection(d,label){
  if(!d.research?.length)return [];
  const clean=s=>safe(s).replace(/[!_*~\\`]/g,c=>'&#'+c.charCodeAt(0)+';');
- const match={title:'작품 지정',genre:'장르 일치',mechanic:'타 장르 사례'};
+ const match={semantic:'플레이 경험 유사',title:'작품 지정',genre:'장르 일치',mechanic:'타 장르 사례'};
  const status={context:'기존 설계 참고',suggested:'추가 제안',held:'보류',inferred:'추론',caution:'반례'};
  return ['### 레퍼런스와 검증할 가설','조사한 선택 구조만 참고한다. 우리 게임에서의 효과는 아직 검증하지 않았다.',
   ...d.research.map(r=>{
    const sources=r.sources.map(s=>'['+s.source_type+' · '+s.evidence_kind+' · '+s.retrieved_at+'](<'+s.url+'>)').join(' ');
-   return '- **'+label(r.mechanic)+'** ('+match[r.match]+' · '+status[r.status]+') — '+clean(r.game)+' / '+r.genre+' · '+clean(r.statement)+' '+sources;
+   const detail=r.match==='semantic'?' · 코사인 유사도 '+r.similarity+' · 경험 가설 — '+clean(r.experience??r.statement):'';
+   return '- **'+label(r.mechanic)+'** ('+match[r.match]+' · '+status[r.status]+') — '+clean(r.game)+' / '+r.genre+' · '+clean(r.statement)+detail+' '+sources;
   }),...(d.probes.length?['### 첫 구간 플레이테스트 질문',list(d.probes.map(p=>p.question))]:[])];
 }
 
-export function draft(input,{repo=process.cwd(),library,research=true}={}){
+// Keep the synchronous M6 API available for callers that never load a model.
+export async function draftSemantic(input,options={}){
+ const {research=true,library,semantic='auto'}=options;
+ if(!research||semantic==='off'||(semantic==='auto'&&!installed()))return draft(input,options);
  const spec=typeof input==='string'?{concept:input}:input;
- const d=infer(spec,knowledge,research?graph(library):null);
+ const index=graph(library);
+ const base=infer(spec,knowledge,index);
+ if(spec.references?.length||retrieve(index,spec,base.genres).direct)return draft(input,{...options,index});
+ const text=[spec.concept,spec.loop,spec.goal,...(spec.experiences?base.experiences.map(x=>x.behavior):[])].filter(Boolean).join(' ');
+ index.semantic=await search(index,text,{library,encode:options.encode,cacheRoot:options.cacheRoot});
+ const result=draft(input,{...options,index});
+ result.semantic_status=result.design.semantic?'matched':index.semantic.reason==='candidate'?'excluded':index.semantic.reason;
+ return result;
+}
+
+export function draft(input,{repo=process.cwd(),library,research=true,index}={}){
+ const spec=typeof input==='string'?{concept:input}:input;
+ const d=infer(spec,knowledge,research?(index??graph(library)):null);
  const id=spec.id??'game-'+contractHash(spec).slice(0,12);
  if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id))throw Error('INVALID_PROJECT_ID');
  if(fs.existsSync(path.join(repo,'prototype',id)))d.issues.push('기존 prototype/'+id+' 경로를 보호하려면 새 id를 선택한다.');
@@ -74,29 +92,33 @@ export function emit(result,out,repo=process.cwd()){
  put('plan.json',{id:result.id,status:result.status,root:p.root,hierarchy:p.hierarchy,design_sha256:p.design_sha256,steps:p.steps,levels:p.levels,budget:p.serial.budget});
  put('run.json',p.serial);put('parallel.json',p.parallel);
 }
-function main(args){
+async function main(args){
  if(args.length===1&&args[0]==='--catalog'){validateGraph(knowledge);console.log(json(knowledge));return;}
  const options={};
- let research=true;
+ let research=true,semantic='auto';
  let concept;
  for(let i=0;i<args.length;i++){
   const k=args[i];
+  if((k==='--semantic'||k==='--no-semantic')&&semantic==='auto'){
+   semantic=k==='--semantic'?'required':'off';continue;
+  }
   if(k==='--no-research'&&research){research=false;continue;}
   if(!k.startsWith('--')&&concept===undefined){concept=k;continue;}
   if(!['--input','--out','--repo','--library'].includes(k)||options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION '+k);
   options[k]=args[++i];
  }
- if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research]');
+ if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research] [--semantic | --no-semantic]');
  const input=concept??JSON.parse(fs.readFileSync(options['--input'],'utf8'));
  const repo=fs.realpathSync(options['--repo']??process.cwd());
  if(!research&&options['--library'])throw Error('CONFLICTING_LIBRARY_OPTIONS');
- const result=draft(input,{repo,research,library:options['--library']});
+ if(!research&&semantic==='required')throw Error('CONFLICTING_SEARCH_OPTIONS');
+ const result=await draftSemantic(input,{repo,research,semantic,library:options['--library']});
  const out=path.resolve(options['--out']??path.join(repo,'..',result.id+'-plan'));
  emit(result,out,repo);
  console.log(json({out,status:result.status,id:result.id,issues:result.design.issues,warnings:result.design.warnings,
-  research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
+  semantic:result.semantic_status??'unused',research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
  if(!result.project)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
- try{main(process.argv.slice(2));}catch(e){console.error(e.message);process.exitCode=2;}
+ try{await main(process.argv.slice(2));}catch(e){console.error(e.message);if(e.message.includes('SEMANTIC_MODEL'))console.error('node scripts/setup-semantic.mjs | --no-semantic');process.exitCode=2;}
 }

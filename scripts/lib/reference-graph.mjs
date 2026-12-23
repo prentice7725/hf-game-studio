@@ -7,6 +7,13 @@ import {contractHash} from './execution.mjs';
 
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 const catalog=read(new URL('./game-knowledge.json',import.meta.url));
+// Transfer an analogous decision without importing a source game's theme.
+export const transfers={
+ synergy:{mechanic:'deck',name:'능력 조합',method:'단독 효과와 둘을 함께 썼을 때의 추가 효과를 비교해 보여 준다',
+  check:'조건을 만족할 때만 조합 효과가 한 번 발생하고 한 요소를 빼면 원래 효과로 돌아간다'},
+ capacity:{mechanic:'inventory',name:'한정된 적재 공간',method:'남은 공간과 물건의 가치를 비교하고 보유하거나 내려놓을 것을 고르게 한다',
+  check:'용량을 넘는 적재는 기존 물건을 잃지 않고 거절되며 내려놓은 뒤 다시 시도할 수 있다'}
+};
 const starter=read(new URL('./reference-seed.json',import.meta.url));
 const fail=reason=>{throw Error(reason);};
 const norm=s=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
@@ -31,15 +38,16 @@ export function edges(packet){
  }));
  return bindings.map(b=>{
   const {game,aliases=[],genre,mechanic,finding}=b;
-  if(!label(game)||!Array.isArray(aliases)||!aliases.every(label)||
-    Object.keys(b).some(k=>!['game','aliases','genre','mechanic','finding'].includes(k)))fail('INVALID_GAME_BINDING');
+  if((b.experience!==undefined&&!label(b.experience))||!label(game)||!Array.isArray(aliases)||!aliases.every(label)||
+    Object.keys(b).some(k=>!['game','aliases','genre','mechanic','finding','experience','transfer'].includes(k)))fail('INVALID_GAME_BINDING');
+  if(b.transfer!==undefined&&(typeof b.transfer!=='string'||!Object.hasOwn(transfers,b.transfer)||transfers[b.transfer].mechanic!==mechanic))fail('INVALID_TRANSFER');
   if(!catalog.genres.some(g=>g.id===genre))fail('UNKNOWN_GENRE: '+genre);
   if(!catalog.mechanics.some(m=>m.id===mechanic))fail('UNKNOWN_MECHANIC: '+mechanic);
   const f=note.findings.find(x=>x.id===finding);
   if(!f||f.kind==='open'||!f.refs.length)fail('UNSUPPORTED_FINDING: '+finding);
   const sources=unique(f.refs).map(id=>refs.get(id));
   const supported=sources.some(r=>r.evidence_kind!=='inferred');
-  return {game,aliases,genre,mechanic,kind:f.kind,statement:f.statement,sources,
+  return {game,aliases,genre,mechanic,...(b.experience?{experience:b.experience}:{}),...(b.transfer?{transfer:b.transfer}:{}),kind:f.kind,statement:f.statement,sources,
    evidence:digest+'#'+note.id+'/'+finding,eligible:supported&&f.kind==='pattern'};
  });
 }
@@ -108,7 +116,9 @@ export function retrieve(index,spec,genres){
  const inferred=!genres.length&&spec.genres===undefined?unique(matches.filter(r=>r.eligible).map(r=>r.genre)).slice(0,1):[];
  const ids=[...genres,...inferred];
  const rows=named.length?matches:titles.length?[]:index.relations.filter(r=>ids.includes(r.genre));
- return {inferred,unknown,rows,direct:named.length>0,
+ const hit=!titles.length&&!named.length&&index.semantic?.reason==='candidate'?index.semantic.results[0]:null;
+ if(hit&&!rows.includes(hit.row))rows.unshift(hit.row);
+ return {inferred,unknown,rows,hit,direct:named.length>0,
   cross:named.length||titles.length?[]:index.relations.filter(r=>!ids.includes(r.genre))};
 }
 
@@ -116,7 +126,7 @@ export function retrieve(index,spec,genres){
 // from the same game do not count as extra games.
 export function applyResearch(query,selected,add,links,warnings,required){
  // Cross-genre retrieval may explain an existing mechanic, never expand scope.
- const cross=new Set(query.cross.filter(r=>required.has(r.mechanic)&&selected.has(r.mechanic)));
+ const cross=new Set(query.cross.filter(r=>r!==query.hit?.row&&required.has(r.mechanic)&&selected.has(r.mechanic)));
  const groups=new Map();
  const rowsByKey=new Map();
  for(const r of [...query.rows,...cross]){
@@ -125,11 +135,13 @@ export function applyResearch(query,selected,add,links,warnings,required){
   if(!groups.has(r.mechanic))groups.set(r.mechanic,new Set());
   if(r.eligible)groups.get(r.mechanic).add(norm(r.game));
  }
- const ranked=[...groups].sort(([a,x],[b,y])=>y.size-x.size||(a<b?-1:a>b?1:0));
+ const preferred=query.hit?.row.mechanic;
+ const ranked=[...groups].sort(([a,x],[b,y])=>Number(b===preferred)-Number(a===preferred)||y.size-x.size||(a<b?-1:a>b?1:0));
  let remaining=query.direct?2:1;
  const used=[];
  for(const [key,support] of ranked){
   const rows=rowsByKey.get(key);
+  if(key===preferred)rows.sort((a,b)=>Number(b===query.hit.row)-Number(a===query.hit.row));
   const caution=rows.some(r=>r.kind==='anti-pattern');
   const existing=selected.has(key);
   if(!existing&&support.size&&!caution&&remaining){
@@ -141,7 +153,8 @@ export function applyResearch(query,selected,add,links,warnings,required){
   for(const r of shortlist){
    if(!selected.has(key)&&!caution)continue;
    const status=r.kind==='anti-pattern'?'caution':!r.eligible?'inferred':!selected.has(key)?'held':existing?'context':'suggested';
-   used.push({...r,status,match:query.direct?'title':cross.has(r)?'mechanic':'genre'});
+   const semantic=r===query.hit?.row;
+   used.push({...r,status,...(semantic?{similarity:query.hit.score}:{}),match:semantic?'semantic':query.direct?'title':cross.has(r)?'mechanic':'genre'});
    const node='game:'+norm(r.game);
    links.push({from:node,relation:'classified_as',to:r.genre,evidence:r.evidence},
     {from:node,relation:status==='caution'?'cautions':r.eligible?'uses':'hypothesis',to:key,evidence:r.evidence});

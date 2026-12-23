@@ -74,14 +74,16 @@
         ],
         "genre": "farm",
         "mechanic": "craft",
-        "finding": "F1"
+        "finding": "F1",
+        "experience": "모은 재료를 지금 소모할지 장비를 개선해 미래에 투자할지 고민한다."
       },
       {
         "game": "Stardew Valley",
         "aliases": [],
         "genre": "farm",
         "mechanic": "gather",
-        "finding": "F1"
+        "finding": "F1",
+        "experience": "여기저기 돌아다니며 필요한 재료를 하나씩 찾아 모으는 즐거움을 느낀다."
       },
       {
         "game": "Slay the Spire",
@@ -91,21 +93,25 @@
         ],
         "genre": "deckbuilding",
         "mechanic": "deck",
-        "finding": "F2"
+        "transfer": "synergy",
+        "finding": "F2",
+        "experience": "이미 가진 능력과 새 능력이 맞물려 더 강한 조합을 발견하는 재미를 느낀다."
       },
       {
         "game": "Slay the Spire",
         "aliases": [],
         "genre": "rogue",
         "mechanic": "encounter",
-        "finding": "F3"
+        "finding": "F3",
+        "experience": "무사히 돌아올 안전한 길과 큰 대가를 얻을 수 있는 위험한 지름길 사이에서 갈등한다."
       },
       {
         "game": "Slay the Spire",
         "aliases": [],
         "genre": "rogue",
         "mechanic": "run",
-        "finding": "F3"
+        "finding": "F3",
+        "experience": "매번 다른 길이 열려 지난번의 실패를 바탕으로 새 전략을 시도한다."
       },
       {
         "game": "Moonlighter",
@@ -114,14 +120,17 @@
         ],
         "genre": "management",
         "mechanic": "trade",
-        "finding": "F4"
+        "finding": "F4",
+        "experience": "비싸게 팔아 이익을 늘릴지 저렴하게 팔아 손님을 끌지 고민한다."
       },
       {
         "game": "Moonlighter",
         "aliases": [],
         "genre": "explore",
         "mechanic": "inventory",
-        "finding": "F4"
+        "transfer": "capacity",
+        "finding": "F4",
+        "experience": "가방에 자리가 부족해서 귀한 물건을 챙기려고 다른 물건을 버릴지 고민한다."
       }
     ]
   }
