@@ -28,7 +28,7 @@ function fixture(t){
   checks:['loop','choice','retry'].map((id,i)=>({id,status:status[i],expected:'private-hypothesis',observed:'do-not-share 24코인',next:'secret',
    evidence:'play.json',sha256:fileHash(log)}))});
  const profile={project:'market-sample',genre:'management',mechanic:'trade'};
- const env={...process.env,HFGS_HOME:path.join(dir,'home'),HFGS_LESSON_LIBRARY:library,HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5'};
+ const env={...process.env,CLAUDE_CODE_SESSION_ID:'',HFGS_HOME:path.join(dir,'home'),HFGS_LESSON_LIBRARY:library,HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5'};
  return {repo,dir,library,profile,env,write,report,log,runGit:git};
 }
 test('collect: independent checks publish only verified outcomes, keep unknown and conflicting results for one batch',t=>{

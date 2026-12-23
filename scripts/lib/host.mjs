@@ -102,15 +102,19 @@ function latestModel(file,id,host){
 function assistantModel(event,id){
  const model=event.message?.model;
  if(event.sessionId!==id||event.isSidechain||event.message?.role!=='assistant'||typeof model!=='string'||
-    !/^[a-z0-9._:@-]{1,160}(?:\[1m\])?$/i.test(model))return null;
+    (!/^[a-z0-9._:@-]{1,160}(?:\[1m\])?$/i.test(model)&&!bedrockArn.test(model)))return null;
  return model;
 }
 
 // Strip only recognized transport wrappers. Keep the raw model for audit
 // records, explicit allowlists and provider calls.
+// Opaque deployments and application profile IDs do not attest a model tier.
+const bedrockArn=/^arn:aws(?:-us-gov|-cn)?:bedrock:[a-z0-9-]{1,20}:(?::foundation-model\/|[0-9]{12}:inference-profile\/)((?:(?:us|eu|apac|au|jp|global)\.)?anthropic\.claude-[a-z0-9.-]+(?::\d+)?)$/i;
 function modelBase(value){
  const raw=typeof value==='string'?value.trim().toLowerCase():'';
- const match=/^(?:(?:(?:us|eu|apac|au|jp|global)\.)?anthropic\.)?(claude-(?:opus|fable|sonnet|haiku)(?:-\d+(?:[.-]\d+)*)?)(?:@\d{8}|-v\d+(?::\d+)?)?(?:\[1m\])?$/.exec(raw);
+ if(raw==='opus[1m]')return 'opus';
+ const id=bedrockArn.exec(raw)?.[1]??raw;
+ const match=/^(?:(?:(?:us|eu|apac|au|jp|global)\.)?anthropic\.)?(claude-(?:opus|fable|sonnet|haiku)(?:-\d+(?:[.-]\d+)*)?)(?:@\d{8}|-v\d+(?::\d+)?)?(?:\[1m\])?$/.exec(id);
  return match?.[1]??raw;
 }
 

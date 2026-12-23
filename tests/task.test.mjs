@@ -36,7 +36,7 @@ function gameRepo(t){
  fs.cpSync(path.join(STUDIO_ROOT,'templates','design'),path.join(dir,'design'),{recursive:true});
  fs.cpSync(path.join(STUDIO_ROOT,'tools'),path.join(dir,'tools','hfgs'),{recursive:true});
  git('add','.');git('commit','-q','-m','init');
- const env={...process.env,HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5',HFGS_HOME:fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-'))};
+ const env={...process.env,CLAUDE_CODE_SESSION_ID:'',HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-5',HFGS_HOME:fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-home-'))};
  t?.after(()=>{fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(env.HFGS_HOME,{recursive:true,force:true});});
  return {dir,git,env};
 }
