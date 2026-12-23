@@ -111,6 +111,26 @@ test('codex: 설정의 서버는 enabled=false, 플러그인 서버는 꺼진 �
  assert.deepEqual(codex.mcpOffArgs(cli,{spawn:()=>{throw Error('불리면 안 됨');},env:{[codex.ALLOW_MCP_ENV]:'1'}}),[]);
 });
 
+test('codex: MCP 목록 조회가 시간 초과면 제한 시간을 알리고 실행을 막는다',()=>{
+ const timedOut={status:null,signal:'SIGTERM',stdout:'',stderr:'',error:Object.assign(Error('spawnSync codex ETIMEDOUT'),{code:'ETIMEDOUT'})};
+ const expected=/CLI_UNAVAILABLE: codex mcp list --json 실패\(시간 초과: 제한 90초\)\. MCP 서버를 끌 수 없어 실행하지 않음/;
+ const timeouts=[];
+ assert.throws(()=>codex.mcpOffArgs(cli,{spawn:(exe,args,opts)=>{timeouts.push(opts.timeout);return timedOut;},env:{},readConfig:()=>''}),expected);
+ assert.deepEqual(timeouts,[90000]);
+ const configured=[];
+ assert.throws(()=>codex.mcpOffArgs(cli,{env:{HFGS_PROBE_TIMEOUT_SECONDS:'45'},readConfig:()=>'',
+  spawn:(exe,args,opts)=>{
+   configured.push(opts.timeout);
+   return configured.length===1?{status:0,stdout:'[{"name":"plugin","enabled":true}]'}:timedOut;
+  }}),/시간 초과: 제한 45초/);
+ assert.deepEqual(configured,[45000,45000]);
+ assert.throws(()=>codex.mcpOffArgs(cli,{env:{HFGS_PROBE_TIMEOUT_SECONDS:'61'}}),/INVALID_PROBE_TIMEOUT/);
+ // 목록이 다 찍힌 뒤 시간 초과로 죽었어도, 끈 뒤 재확인에서 시간 초과가 나도 막는다.
+ assert.throws(()=>codex.mcpOffArgs(cli,{spawn:()=>({...timedOut,stdout:'[]'}),env:{},readConfig:()=>''}),expected);
+ const on=JSON.stringify([{name:'cua_repl',enabled:true}]);
+ assert.throws(()=>codex.mcpOffArgs(cli,{spawn:(exe,args)=>args.includes('-c')?timedOut:{status:0,stdout:on},env:{},readConfig:()=>''}),expected);
+});
+
 test('codex: 성공한 명령의 출력에 샌드박스 오류 문구가 있어도 실패로 보지 않는다',()=>{
  const ev=exit=>[{type:'item.completed',item:{type:'command_execution',exit_code:exit,aggregated_output:'// (CreateProcessAsUserW failed: 5 등) 주석'}},{type:'item.completed',item:{type:'agent_message',text:'{"summary":"s"}'}},{type:'turn.completed'}].map(JSON.stringify).join('\n');
  assert.deepEqual(codex.parse(ev(0)).result,{summary:'s'});
