@@ -1060,3 +1060,47 @@ test('Parallel Studio: batch fallback rechecks each job against the last clean r
  assert.equal(fs.existsSync(path.join(dir,'right.txt')),false);
  assert.deepEqual(dirtyPaths(dir),[]);
 });
+
+test('HYBRID campaign binds delegation, automatic cross-family review and hard retry budget',t=>{
+ const {dir,env:base}=gameRepo(t);
+ const env={...persistentEnv,HFGS_HOME:base.HFGS_HOME,CODEX_HOME:base.HFGS_HOME};
+ const opts={repo:dir,env};
+ const input=codeTask({task_id:'hybrid-a',objective:'저장 슬롯 호환성',acceptance_map:{AC1:[RED]},execution:{version:1,mode:'HYBRID'}});
+ const task=path.join(env.HFGS_HOME,'hybrid.json'),run=path.join(env.HFGS_HOME,'run.json');
+ fs.mkdirSync(env.HFGS_HOME,{recursive:true});
+ fs.writeFileSync(task,JSON.stringify(input));
+ const step=(cmd,arg)=>runPersistent(cmd,run,arg,opts);
+ const spec={id:'hybrid',budget:{calls:1},phases:[{task}]};
+ fs.writeFileSync(run,JSON.stringify(spec));
+ assert.throws(()=>step('plan'),/CAMPAIGN_BUDGET_EXCEEDED/);
+ spec.phases[0].calls=1;
+ fs.writeFileSync(run,JSON.stringify(spec));
+ const {digest,summary}=step('plan');
+ assert.equal(summary.phases[0].hybrid.tier,'STUDIO');
+ assert.equal(summary.allocated,1);
+ assert.throws(()=>start(input,opts),/REVIEW_AUTHOR_UNVERIFIED/);
+ assert.throws(()=>step('approve',digest),/REVIEW_AUTHOR_UNVERIFIED/);
+ env.HFGS_HOST_MODEL='gpt-6.1-astra';
+ assert.throws(()=>start(input,opts),/HYBRID_BUDGET_APPROVAL_REQUIRED/);
+ const first=step('approve',digest);
+ assert.equal(first.delegate.action,'spawn_agent');
+ assert.deepEqual(first.delegate.paths,['out.txt']);
+ fs.writeFileSync(path.join(dir,'out.txt'),'done');
+ const v=verify(input,opts);
+ assert.ok(v.ok);
+ assert.match(v.review_command,/--reviewer auto/);
+ assert.ok(finish(input,opts).missing.some(m=>m.reason==='DELEGATION_MISSING'));
+ recordEvidence(input,{...opts,record:{type:'delegation',agent_id:'worker-1',by:'lead',observation:'out.txt',integration:'confirmed output'}});
+ assert.equal(step('next').review_command,v.review_command);
+ const req={...reviewInputFromTask(input.task_id,{env}),reviewer:'auto'};
+ const isolated={...env,HFGS_CODEX_BIN:path.join(dir,'missing-codex'),HFGS_CLAUDE_BIN:path.join(dir,'missing-claude'),HFGS_GEMINI_MODEL:'gemini-test',GEMINI_API_KEY:'fake'};
+ const result=review(req,{env:isolated,invoke:adapter=>{
+  assert.equal(adapter.name,'gemini-api');
+  return {result:{summary:'ok',verdict:'pass',blocking_criteria:[],findings:[],confidence:'high'}};
+ }});
+ assert.equal(result.report.verification_id,v.verification_id);
+ assert.throws(()=>review(req,{env:isolated,invoke:assert.fail}),/BUDGET_EXHAUSTED/);
+ const done=step('next');
+ assert.equal(done.status,'DONE');
+ assert.equal(done.progress.calls_used,1);
+});

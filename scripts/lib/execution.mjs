@@ -1,3 +1,4 @@
+import {hybridRoute} from './hybrid.mjs';
 import {requireMode} from './persistent-host.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,16 +33,26 @@ export function contractHash(value){
 export function executionPlan(input,repo){
  if(input.execution===undefined)return undefined;
  const e=input.execution;
- if(!object(e)||Object.keys(e).some(k=>!['version','mode','review','evidence','sources','experiment','budget','parallel_write'].includes(k))||e.version!==1)
+ if(!object(e)||Object.keys(e).some(k=>!['version','mode','review','evidence','sources','experiment','budget','parallel_write',...(e.mode==='HYBRID'?['risk']:[])].includes(k))||e.version!==1)
   throw Error('INVALID_EXECUTION: execution.version=1과 지원 필드 필요');
- const mode=e.mode??'STANDARD',review=e.review??'self',evidence=e.evidence??{};
+ const file=path.join(repo,policyFile);
+ let minimum='self';
+ if(fs.existsSync(file)){
+  const policy=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(!object(policy)||Object.keys(policy).some(k=>k!=='minimum_review')||!reviews.includes(policy.minimum_review))
+   throw Error('INVALID_EXECUTION_POLICY');
+  minimum=policy.minimum_review;
+ }
+ if(e.review!==undefined&&!reviews.includes(e.review))throw Error('INVALID_EXECUTION: review');
+ const hybrid=e.mode==='HYBRID'?hybridRoute(input,minimum):null;
+ const mode=hybrid?.mode??e.mode??'STANDARD',review=hybrid?.review??e.review??'self',evidence=e.evidence??{};
  if(!['DIRECT','STANDARD','EXPERIMENT','STUDIO'].includes(mode))throw Error('UNSUPPORTED_EXECUTION_MODE: '+mode);
  if(mode!=='STUDIO'&&input.team!==undefined)throw Error('EXECUTION_TEAM_CONFLICT');
  if(mode==='STUDIO'&&(!object(input.team)||!Array.isArray(input.team.specialists)||!input.team.specialists.length||!Array.isArray(input.team.pool)))throw Error('STUDIO_EXPLICIT_TEAM_REQUIRED');
  if(mode==='STUDIO'&&input.team.pool.includes('gemini')&&!input.team.gemini_backend)throw Error('STUDIO_GEMINI_ROUTE_REQUIRED');
  if(mode==='EXPERIMENT'&&!text(e.experiment)||mode!=='EXPERIMENT'&&e.experiment!==undefined)throw Error('EXPERIMENT_CARD_REQUIRED');
  if(mode==='STUDIO'&&(!object(e.budget)||Object.keys(e.budget).some(k=>k!=='calls')||!Number.isSafeInteger(e.budget.calls)||e.budget.calls<1||e.budget.calls>100)||
-    mode!=='STUDIO'&&e.budget!==undefined)throw Error('INVALID_STUDIO_BUDGET');
+    mode!=='STUDIO'&&!hybrid&&e.budget!==undefined)throw Error('INVALID_STUDIO_BUDGET');
  if(e.parallel_write!==undefined&&(!object(e.parallel_write)||Object.keys(e.parallel_write).some(k=>k!=='interface_files')||
     !Array.isArray(e.parallel_write.interface_files)||!e.parallel_write.interface_files.length||
     new Set(e.parallel_write.interface_files).size!==e.parallel_write.interface_files.length))
@@ -52,14 +63,9 @@ export function executionPlan(input,repo){
  for(const [ac,needed] of Object.entries(evidence))
   if(!ids.includes(ac)||!Array.isArray(needed)||!needed.length||new Set(needed).size!==needed.length||
      !needed.every(t=>types.includes(t)))throw Error('INVALID_EXECUTION: evidence '+ac);
- const file=path.join(repo,policyFile);
- if(fs.existsSync(file)){
-  const policy=JSON.parse(fs.readFileSync(file,'utf8'));
-  if(!object(policy)||Object.keys(policy).some(k=>k!=='minimum_review')||!reviews.includes(policy.minimum_review))
-   throw Error('INVALID_EXECUTION_POLICY');
-  if(reviews.indexOf(review)<reviews.indexOf(policy.minimum_review))throw Error('REVIEW_POLICY_REQUIRED: '+policy.minimum_review);
- }
- return {version:1,mode,review,evidence,additional_model_calls:e.budget?.calls??0,
+ if(reviews.indexOf(review)<reviews.indexOf(minimum))throw Error('REVIEW_POLICY_REQUIRED: '+minimum);
+ return {version:1,mode,review,evidence,additional_model_calls:hybrid?.calls??e.budget?.calls??0,
+  ...(hybrid?{hybrid,budget:{calls:hybrid.calls}}:{}),
   ...(e.sources!==undefined?{sources:normalizeSources(repo,e.sources)}:{}),
   ...(mode==='EXPERIMENT'?{experiment:protectedFile(repo,e.experiment)}:{}),
   ...(mode==='STUDIO'?{budget:{calls:e.budget.calls}}:{}),
@@ -124,6 +130,11 @@ export function normalizeEvidence(record,plan,repo){
   if(by!=='lead'||!text(record.boundaries)||!['confirmed','rejected'].includes(record.decision))throw Error('구조 변경 수동 검토 근거 필요');
   return {type,by,observation:record.observation,boundaries:record.boundaries,decision:record.decision};
  }
+ if(type==='delegation'){
+  if(plan.execution.hybrid?.implementation!=='subagent'||by!=='lead'||!text(record.agent_id)||!text(record.integration))
+   throw Error('INVALID_DELEGATION_EVIDENCE');
+  return {type,by,agent_id:record.agent_id,observation:record.observation,integration:record.integration};
+ }
  if(type==='self_review'){
   if(plan.execution.review!=='self'||by!=='lead'||!text(record.boundaries)||!text(record.risks))
    throw Error('자체 검토의 diff, 경계값, 잔여 위험 기록 필요');
@@ -171,7 +182,9 @@ export function decision(state,{current,review,records=[],studioError}={}){
  if(state.held){blocked=true;add('verification','TASK_HELD');}
  if(!v){blocked=true;add('verification','VERIFY_REQUIRED');}
  else if(!current){blocked=true;add('verification','VERIFICATION_CHANGED');}
- if(v&&current&&!v.ok){
+ if(v&&current&&!v.ok&&v.errors?.some(e=>e.startsWith('HYBRID_RISK_CHANGED:'))){
+  blocked=true;add('contract','HYBRID_RISK_CHANGED');
+ }else if(v&&current&&!v.ok){
   failed=(v.check_results??[]).some(r=>r.exit_code===1)||Boolean(v.errors?.length);
   blocked||=(v.check_results??[]).some(r=>![0,1].includes(r.exit_code));
   if(!failed&&!blocked)failed=true;
@@ -201,6 +214,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
     }
    }
   }
+  if(plan.execution.hybrid?.implementation==='subagent'&&!notes.some(r=>r.type==='delegation'))add('delegation','DELEGATION_MISSING');
   if(plan.execution.mode==='EXPERIMENT'&&!notes.some(r=>r.type==='experiment_result'))add('experiment','EXPERIMENT_RESULT_MISSING');
   if(plan.execution.review==='self'){
    if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');

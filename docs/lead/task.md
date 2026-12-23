@@ -12,6 +12,36 @@
 
 `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 작업 파일을 검증하고, 읽을 문서·규칙·검사 명령을 보여 주고, 먼저 **정적 검사**를 돌린다: 손대기 전 트리에서 모두 통과해야 하고, exit 1이면 `STATIC_BASELINE_FAILING`, 0·1이 아니면 `STATIC_BROKEN`, 검사가 파일을 바꾸면(`--fix` 등) `STATIC_DIRTY`로 거절한다. 원래 있던 위반은 먼저 고치는 작업을 따로 하거나 검사 대상을 좁힌다. 정적 검사는 작업 종류에 따라 자동으로도 생긴다: `design/structure.json`이 있으면 web-prototype·code·godot-code·godot-scene에 구조 검사(`check-structure.mjs`), `prototype/package.json`에 `typecheck` 스크립트가 있으면 web-prototype에 타입 검사. 끄려면 `"static_commands": []`와 `static_off`에 이유. 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, 작업 파일의 `static_config`)은 검사 기준 파일이다. 그다음 **red-first**를 한다: 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다. 모두 통과하면 `ACCEPTANCE_ALREADY_GREEN`으로 거절한다(그 검사는 맞는 결과와 엉터리 결과를 가르지 못한다). 검사가 exit 0·1이 아니게 끝나면(2: 인자·경로 오류나 Godot·에디터를 못 찾음, 시간 초과, 실행 파일 없음) 실패로 치지 않고 `ACCEPTANCE_BROKEN`으로 거절한다. 검사를 고치거나 필요한 것(GODOT_BIN, 플레이테스트면 godot-ai와 함께 띄운 에디터)을 준비하고 다시 start한다. 이미 있는 데이터를 고치는 작업은 `expect`에 바뀔 값을 적고, Godot에서 새 테스트를 만드는 작업은 그 파일을 `godot_tests`에 적고([godot.md](godot.md)), 처음부터 통과하는 게 맞으면(리팩터) `baseline_green`에 이유를 적는다. 작업 전 트리 상태와 검사 기준 파일의 해시가 `~/.hf-game-studio/tasks/`에 기록된다.
 
+## 위험도 기반 하이브리드 실행
+
+새 Codex 게임 작업에는 기존 작업 카드의 `execution`에 `{"version":1,"mode":"HYBRID"}`를 넣는다. 모든 AC를 `acceptance_map` 또는 `execution.evidence`에 연결한다. 사용자가 다른 모드나 외부 호출 제한을 정했으면 그 조건을 우선한다. 기존 승인 작업은 그대로 유지한다.
+
+`task.mjs plan TASK.json --json`의 `execution.hybrid`에서 등급, 구현 담당, 리뷰 방식, 외부 호출 상한과 근거를 확인한다. 등급은 기존 실행 계약과 별개다. HYBRID의 STUDIO 등급은 별도 유료 전문가 팀을 생성하지 않는다. 명시한 팀이 필요하면 기존 STUDIO 모드를 쓴다.
+
+| 등급 | 기본 판단 기준 | 구현 담당 | 기본 검토와 외부 호출 상한 |
+|---|---|---|---|
+| FAST | 한 경로, 단일 기준의 작은 수정 | 총괄 | 자체 검토, 0회 |
+| STANDARD | FEATURE, 중간 난도, 여러 경로나 기준 | 호스트 서브에이전트 1명 | 자체 검토, 0회 |
+| STUDIO | ARCHITECTURE, 저장·결제·경제 등 핵심 시스템, 높은 난도, 4개 이상 경로, 기준 5개 이상 또는 재귀 범위 | 호스트 서브에이전트 1명 | 다른 모델 계열, 최대 2회 |
+| RELEASE | 출시·배포·최종 통합 검증 | 호스트 서브에이전트 1명 | 다른 모델 계열, 최대 3회 |
+| EXPERIMENT | 명시한 실험 카드 | 총괄 | 자체 검토, 0회 |
+
+- 작업 목표와 기준, 변경 경로, 종류, 난도, 변경 프로필로 결정한다. 한글·영문 키워드는 맥락을 놓칠 수 있다. 민감한 변경은 `execution.risk`에 `high` 또는 `release`를 지정해 상향한다. 실험도 핵심 시스템·출시 위험이 있으면 외부 검토를 적용한다. 이미지·효과음 파이프라인은 총괄이 처리하고 기존 사용자 승인을 지킨다.
+- 프로젝트 `minimum_review`와 명시한 `execution.review`는 하한이다. 일반 작업에도 독립 검토가 필요하면 `independent` 또는 `cross_family`로 올린다. 이런 경우 기본 외부 호출 한도는 1회다. 검토가 필요한데 예산이 없으면 승인 전 중단한다. 최초 PASS로 종료할 수 있으면 남은 횟수를 쓰지 않는다.
+- 단독 작업은 외부 검토가 필요할 때만 사용자 승인 후 `execution.budget.calls`를 1부터 등급 상한까지 지정한다. 예시는 `{"version":1,"mode":"HYBRID","risk":"high","budget":{"calls":1}}`이다. 퍼시스턴스에서는 단계별 calls 생략 시 이 작업의 한도를 배정하며, 명시한 단계별 한도로 줄일 수 있다. 전체 승인 예산을 넘으면 시작하지 않는다. 교차 검토는 실제 작성 모델 계열을 확인할 수 있어야 한다.
+
+### 호스트 실행 절차
+
+1. 계획은 미리보기다. 승인된 start 또는 퍼시스턴스의 새 작업 배정에서만 실행한다. `implementation: lead`면 직접 구현한다. `delegate.action: spawn_agent`면 호스트의 네이티브 서브에이전트 도구로 같은 모델 계열의 구현 담당 한 명을 시작한다. 작업 ID, 저장소, 목표, 경로, 규칙, 수용 기준, 검사 명령을 전달한다. 외부 호출·커밋·재위임은 금지한다. 총괄은 같은 파일을 동시에 편집하지 않는다.
+2. Parallel Studio에서 이미 배정된 구현 워커가 있으면 그 워커가 해당 역할을 맡는다. 재개 시 같은 ID의 기존 워커와 결과를 먼저 확인하고 중복 생성하지 않는다. 위임 도구가 없거나 허용되지 않으면 배정이 필요한 작업을 보류하고 이유를 알린다.
+3. 총괄이 결과를 확인하고 통합한 뒤 verify한다. 위임 작업이면 `task.mjs evidence TASK.json --record RECORD.json`으로 아래 형식의 실제 통합 기록을 남긴다. 검증본 변경 시 다시 확인한다. 직접 수행한 작업을 위임으로 기록하지 않는다.
+
+```json
+{"type":"delegation","by":"lead","agent_id":"<실제 워커 ID>","observation":"<결과와 검사>","integration":"<검토하고 반영한 내용>"}
+```
+
+4. 자체 검토이면 self_review를 남긴다. 외부 검토이면 승인된 범위에서 verify의 `review_command`를 즉시 실행한다. `--reviewer auto`가 독립성 조건에 맞는 설치·설정된 리뷰어를 선택한다. 전송 승인이 필요한 자료는 별도로 확인한다. 리뷰어가 없거나 예산 소진 시 자체 검토로 낮추지 않는다. `HYBRID_RISK_CHANGED`는 실제 변경 경로에 고위험 파일이 추가된 경우다. 새 고위험 작업으로 재계획한다. finish의 기존 승인·증거·구조 검사도 모두 충족해야 한다.
+
 ## 실행 계약 v1
 
 기존 작업 JSON에 `execution: {"version":1,"mode":"DIRECT","review":"self","evidence":{"AC2":["visual"]}}`을 추가하면 단독 실행을 선택한다. STANDARD도 지원한다. 작업별 팀 계획과 별도 writer 생성은 생략된다. 프로젝트의 선택 파일 `design/execution.json`에 `{"minimum_review":"independent"}`처럼 최소 검토 수준을 정할 수 있다. 명시적인 모델 허용 목록은 운영 환경의 `HFGS_DIRECTOR_ALLOWLIST`에 실제 모델 ID를 쉼표로 지정한다.

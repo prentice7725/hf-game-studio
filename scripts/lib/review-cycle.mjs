@@ -86,7 +86,8 @@ export function limitReason(state,counts,now=Date.now()){
 // A local probe or request construction error occurs before dispatch. Once launched,
 // a CLI may have submitted remotely even if it exits with a timeout.
 export function reviewAttempt(state,home,env,run){
- if(!state?.campaign&&state?.plan.execution.mode!=='STUDIO')return run(()=>{});
+ if(state?.plan.execution.hybrid?.review==='self')throw Error('SELF_REVIEW_REQUIRED');
+ if(!state?.campaign&&!state?.plan.execution.hybrid&&state?.plan.execution.mode!=='STUDIO')return run(()=>{});
  const dir=callDirectory(state,home);
  let file,entry;
  const dispatch=()=>{

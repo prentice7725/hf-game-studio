@@ -25,6 +25,7 @@ import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,v
 import {checksDuration,formatTaskUsage} from './lib/usage.mjs';
 import {unsupportedModel,resolveHost,hostFamily,hostWarning,HOSTS,hostModel,assertDirector,assertLocalDirector} from './lib/host.mjs';
 import {planTeam} from './lib/team.mjs';
+import {criticalPaths,hybridDispatch} from './lib/hybrid.mjs';
 import {checkContext,receipt} from './lib/review-cycle.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
@@ -593,11 +594,13 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
  if(p.execution){
-  assertLocalDirector(model,host,env);
+  const lead=assertLocalDirector(model,host,env);
+  if(p.execution.hybrid&&p.execution.review==='cross_family'&&!lead.family)fail('REVIEW_AUTHOR_UNVERIFIED: HFGS_HOST_MODEL에 실제 작성 모델 필요');
   if(p.unclassified.length)fail('UNCLASSIFIED_CRITERIA: '+p.unclassified.join(', '));
  }else assertDirector(model,host);
  const old=readState(p.task_id,env);
  if(old?.contract)assertContract(old,input,p);
+ if(p.execution?.hybrid?.calls&&!campaign&&!old?.campaign&&!input.execution.budget)fail('HYBRID_BUDGET_APPROVAL_REQUIRED: execution.budget.calls 또는 승인된 캠페인 필요');
  if(old?.contract&&!p.execution)fail('PLAN_CHANGED: 실행 계약 제거 불가');
  if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
  if(old&&!old.verify?.ok&&!restart)fail(`이미 시작한 작업: ${stateFile(p.task_id,env)}. 이어서 하려면 check·verify를, 처음부터 다시 하려면 --restart`);
@@ -654,7 +657,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
-  ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.mode==='STUDIO'?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
+  ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.budget?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
  return {plan:p,state,file:writeState(state,env)};
 }
 
@@ -751,6 +754,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const now=snapshot?.paths??dirtyPaths(repo,{git}),nowHash=hashFiles(repo,now);
  const changed=now.filter(f=>!(f in state.dirty_before)||state.dirty_before[f]!==nowHash[f]);
  const allowed=[...p.scope,...p.allow_out_of_scope];
+ if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
  const outOfScope=changed.filter(f=>!inScope(f,allowed));
  if(outOfScope.length)errors.push(`범위 밖 변경: ${outOfScope.join(', ')} (scope.paths에 넣을 것이면 작업 파일을 고치고, 아니면 되돌릴 것)`);
  const ac=acTable(p,results);
@@ -771,7 +775,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   structure.enforcement={status:uncertain?'UNKNOWN':'CHECKED',blocked:(structure.judgement?.blocked??[]).filter(c=>['new_dependency','new_table','new_procedure'].includes(c.type))};
  }
  const evidence=ok?visualEvidence(results,{repo}):[];
- const review=state.contract&&p.execution.review==='self'?null:reviewCommand(p.task_id);
+ const review=state.contract&&p.execution.review==='self'?null:reviewCommand(p.task_id)+(p.execution?.hybrid?' --reviewer auto':'');
  // 리뷰는 이 plan(지금 작업 파일 기준)과 base를 읽는다. start 뒤에 작업 파일의 기준·검사를 고쳤어도 리뷰가 verify와 같은 것을 본다.
  // base는 기본으로 start 때의 HEAD다. 작업 도중 준비 변경(도구 갱신 등)을 따로 커밋했으면 verify --base로 그 커밋을 준다.
  if(!state.contract)state.plan=p;
@@ -845,6 +849,7 @@ function printPlan(p){
  console.log(`작업 ${p.task_id} (${p.kind}, 담당: ${p.owner}${p.writer?`, 글: ${p.writer}`:p.lead_writes?', 글: 리드가 직접':''}, 리드 호스트: ${HOSTS[p.host]?.label??p.host})`);
  console.log(`목표: ${p.objective}`);
  if(p.execution)console.log('실행 모드: '+p.execution.mode+' · 검토: '+p.execution.review+' · 허용 추가 호출: '+p.execution.additional_model_calls);
+ if(p.execution?.hybrid)console.log('하이브리드 실행 '+JSON.stringify(hybridDispatch(p)));
  if(p.team)console.log('총괄 아래 배정 계획: '+[...p.team.specialists,...p.team.deputies].map(j=>j.id+' '+j.role+' ('+j.candidates.join(' → ')+')').join(', '));
  console.log(`범위: ${p.scope.join(', ')}`);
  if(p.criteria_files.length)console.log(`검사 기준(바꾸지 않을 것): ${p.criteria_files.join(', ')}`);
@@ -894,13 +899,14 @@ function main(){
  }
  if(cmd==='start'){
   const {plan:p,state,file:f}=start(input,{repo,warn,restart:a.restart,host});
-  if(a.json){console.log(JSON.stringify({plan:p,state},null,2));return 0;}
+  if(a.json){console.log(JSON.stringify({plan:p,state,...hybridDispatch(p)},null,2));return 0;}
   printPlan(p);
   const sb=state.static_baseline??[];
   if(sb.length)console.log(`\n정적 검사 기준선: ${sb.length}/${sb.length} 통과`);
   console.log(`${sb.length?'':'\n'}red-first: 손대기 전 트리에서 ${state.baseline.red.length}개 실패, ${state.baseline.green.length}개 통과 (기록: ${f})`);
   if(p.team)console.log(`전문가 위임: node "${path.join(STUDIO_ROOT,'scripts','studio.mjs')}" run ${p.task_id} — 결과를 검토하고 총괄이 통합한다.`);
-  console.log(p.write_brief?'다음: 위 작가 brief로 consult.mjs write를 돌린 뒤 결과를 검수해 범위 안 파일로 쓸 것. 끝나면 task.mjs verify.'
+  if(hybridDispatch(p).delegate)console.log('다음: 호스트가 delegate 지시로 서브에이전트를 실행하고, 총괄이 통합·검증 뒤 delegation 증거를 기록한다.');
+  else console.log(p.write_brief?'다음: 위 작가 brief로 consult.mjs write를 돌린 뒤 결과를 검수해 범위 안 파일로 쓸 것. 끝나면 task.mjs verify.'
    :p.owner==='lead'?'다음: 총괄이 결과를 통합하고 task.mjs verify로 확인할 것.':`다음: 담당(${p.owner})의 절차대로 만들 것. 끝나면 task.mjs verify.`);
   return 0;
  }
