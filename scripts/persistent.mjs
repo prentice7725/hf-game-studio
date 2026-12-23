@@ -2,10 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {hybridDispatch} from './lib/hybrid.mjs';
 import {completionPolicy,usage,limitReason} from './lib/review-cycle.mjs';
 import {contractHash,planContract} from './lib/execution.mjs';
 import {plan,start,finish,readState,homeDir} from './task.mjs';
 import {parallelPlan,parallelRun} from './lib/parallel.mjs';
+import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id);
@@ -21,22 +23,25 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
  let allocated=0;
  const seen=new Set();
  const phases=spec.phases.map(row=>{
-  if(!exact(row,['task','calls'])||typeof row.task!=='string'||!count(row.calls))throw Error('INVALID_PHASE');
+  if(!exact(row,['task','calls'])||typeof row.task!=='string'||row.calls!==undefined&&!count(row.calls))throw Error('INVALID_PHASE');
   const task=path.resolve(path.dirname(file),row.task),input=read(task);
   const p=plan(input,{repo,host:'codex',baselineWarning:false});
   const e=p.execution;
   if(!e||p.unclassified.length||seen.has(p.task_id.toLowerCase())||
      (spec.orchestration===undefined&&(input.after??[]).some(id=>!seen.has(id.toLowerCase()))))throw Error('INVALID_PHASE_ORDER_OR_CONTRACT');
   seen.add(p.task_id.toLowerCase());
-  if(e.mode==='STUDIO'?row.calls!==e.budget.calls:e.review==='self'?row.calls!==0:row.calls<1)
-   throw Error('INVALID_PHASE_BUDGET');
-  allocated+=row.calls;
+  const calls=row.calls??e.hybrid?.calls;
+  const min=e.review==='self'?0:1;
+  const valid=e.hybrid?calls>=min&&calls<=e.hybrid.calls:
+   e.mode==='STUDIO'?calls===e.budget.calls:min?calls>=1:calls===0;
+  if(!count(calls)||!valid)throw Error('INVALID_PHASE_BUDGET');
+  allocated+=calls;
   if(allocated>spec.budget.calls)throw Error('CAMPAIGN_BUDGET_EXCEEDED');
-  return {task,input,p,calls:row.calls};
+  return {task,input,p,calls};
  });
  const summary={id:spec.id,repo,budget:spec.budget,allocated,phases:phases.map(({task,input,p,calls})=>({
   task,task_id:p.task_id,objective:p.objective,scope:p.scope,exceptions:p.allow_out_of_scope,
-  mode:p.execution.mode,review:p.execution.review,team:p.team,calls,criteria:p.success_criteria,
+  ...(p.execution.hybrid?{hybrid:p.execution.hybrid}:{}),mode:p.execution.mode,review:p.execution.review,team:p.team,calls,criteria:p.success_criteria,
   input_sha256:contractHash(input),plan_sha256:planContract(p)
  }))};
  if(spec.completionPolicy!==undefined){
@@ -78,6 +83,8 @@ function execute(command,file,arg,options={},concurrent){
   let state;
   if(command==='approve'){
    if(arg!==digest||fs.existsSync(stateFile))throw Error('APPROVAL_MISMATCH_OR_EXISTS');
+   if(phases.some(({p})=>p.execution.hybrid&&p.execution.review==='cross_family')&&
+      !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
    if(phases.some(({p})=>readState(p.task_id,env)))throw Error('TASK_ALREADY_EXISTS');
    state={digest,thread,summary,approved_at:new Date().toISOString(),completed:[],questions:[]};
    save();
@@ -130,7 +137,7 @@ function execute(command,file,arg,options={},concurrent){
    state.detail=detail;save();
   }
   const counts=usage({task_id,campaign:{digest}},homeDir(env)),spent=counts.spent;
-  const info={task_id,task,progress:progress(),phase:index+1,total:phases.length,questions:pending(),calls,spent};
+  const info={task_id,task,...(p.execution.hybrid?{hybrid:p.execution.hybrid}:{}),progress:progress(),phase:index+1,total:phases.length,questions:pending(),calls,spent};
   if(command==='status'||command==='progress'||command==='ask'||command==='answer')return {...info,status:waiting()?'NEEDS_USER':state.checkpoint?'CHECKPOINT':'ACTIVE',checkpoint:state.checkpoint,history:state.questions,completed:state.completed};
   const active=readState(task_id,env);
   const binding=bind(calls);
@@ -148,7 +155,7 @@ function execute(command,file,arg,options={},concurrent){
     }
     const exhausted=spent>=calls&&work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE');
     const blocked=exhausted||work.some(m=>m.type==='contract'||m.reason==='TASK_HELD'||m.reason.startsWith('STRUCTURE_BLOCKED:'));
-    return {...info,status:blocked?'BLOCKED':'CONTINUE',...(exhausted?{reason:'REVIEW_BUDGET_EXHAUSTED'}:{}),result,work,questions:[...pending(),...manual]};
+    return {...info,status:blocked?'BLOCKED':'CONTINUE',...(exhausted?{reason:'REVIEW_BUDGET_EXHAUSTED'}:{}),result,work,...(p.execution.hybrid&&work.length===1&&work[0].reason==='INDEPENDENT_REVIEW_UNAVAILABLE'&&!blocked?{review_command:active.verify.review_command}:{}),questions:[...pending(),...manual]};
    }
    if(!result.done||waiting())return {...info,status:'NEEDS_USER',questions:[...pending(),...manual],result};
    delete state.checkpoint;
@@ -159,7 +166,7 @@ function execute(command,file,arg,options={},concurrent){
   const next=phases[state.completed.length];
   if(readState(next.p.task_id,env))throw Error('TASK_ALREADY_EXISTS');
   start(next.input,{repo,env,campaign:bind(next.calls),approvedPlan:planContract(next.p)});
-  return {status:'CONTINUE',progress:progress(),phase:state.completed.length+1,total:phases.length,task:next.task,
+  return {status:'CONTINUE',...hybridDispatch(next.p),progress:progress(),phase:state.completed.length+1,total:phases.length,task:next.task,
    task_id:next.p.task_id,calls:next.calls,work:'IMPLEMENT',questions:pending()};
  }
 }

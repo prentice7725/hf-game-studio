@@ -2,6 +2,7 @@
 // changes this queue, under the same approval lock as the serial runner.
 import fs from 'node:fs';
 import path from 'node:path';
+import {hybridDispatch} from './hybrid.mjs';
 import {Worker} from 'node:worker_threads';
 import {describePlan,waves,open,land,gitOut,worktreePath} from '../wave.mjs';
 import {readState,writeState,homeDir,dirtyPaths,hashFiles,start,finish} from '../task.mjs';
@@ -278,7 +279,7 @@ function schedule(ctx,byId,dispatch){
   }else{
    const phase=byId.get(job.id);
    job.status='RUNNING';
-   dispatch.push({task_id:job.id,task:phase.task,repo:job.path,owner:phase.p.owner,lanes:job.lanes,
+   dispatch.push({...hybridDispatch(phase.p),task_id:job.id,task:phase.task,repo:job.path,owner:phase.p.owner,lanes:job.lanes,
     remaining:phase.calls-job.spent,work:job.work,answers:state.questions.filter(q=>q.task_id===job.id&&q.answer)});
   }
   save();

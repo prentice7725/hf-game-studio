@@ -33,6 +33,8 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 작업마다
 
+새 Codex 게임 구현 작업은 사용자가 다른 실행 방식을 지정하지 않으면 [위험도 기반 하이브리드 실행](docs/lead/task.md#위험도-기반-하이브리드-실행)을 읽고 `execution.version=1, mode=HYBRID`로 계획한다. 기존 승인 계획은 변경하지 않는다. 실행 전 구현 담당과 외부 호출 상한을 제시한다. 승인 후 `delegate.action=spawn_agent`이면 호스트 서브에이전트를 실제로 띄우고, lead면 직접 구현한다. 총괄이 통합한 뒤 위임 근거를 기록하고 검증 결과의 `review_command`가 있으면 승인 범위에서 실행한다.
+
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 읽을 문서·규칙·검사 명령을 보여 주고, 정적 검사가 손대기 전 트리에서 통과하는지와 수용 검사가 적어도 하나 실패하는지(red-first)를 확인한다. 거절하면 메시지의 코드와 안내대로 작업 파일이나 환경을 고친다.
 3. **위임·통합.** `execution.version=1`이면 [실행 계약](docs/lead/task.md#실행-계약-v1)에 따라 finish까지 직접 진행한다(STUDIO만 팀 가동). 팀은 `node $HFGS/scripts/studio.mjs run TASK_ID`로 팀을 가동한다. 보고서를 읽고 실패한 배정은 필요시 `retry`로 복구한다. 통합 후 `studio.mjs resolve`로 역할별 결정과 근거를 기록해야 검증할 수 있다. 별도 글이 필요하면 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
