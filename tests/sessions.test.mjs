@@ -259,7 +259,7 @@ test('Git ownership refusal suggests only matching linked paths and same assignm
  const tree=worktreePath(repo,'art',env(2));
  const foreign=path.join(home,'foreign');
  execFileSync('git',['init','-q',foreign]);
- const keys=['GIT_TEST_ASSUME_DIFFERENT_OWNER','GIT_CONFIG_COUNT',...[0,1,2].flatMap(i=>['GIT_CONFIG_KEY_'+i,'GIT_CONFIG_VALUE_'+i])];
+ const keys=['GIT_TEST_ASSUME_DIFFERENT_OWNER','GIT_CONFIG_COUNT',...[0,1,2,3].flatMap(i=>['GIT_CONFIG_KEY_'+i,'GIT_CONFIG_VALUE_'+i])];
  const old=keys.map(k=>process.env[k]);
  t.after(()=>keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i];}));
  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER='1';
@@ -268,17 +268,18 @@ test('Git ownership refusal suggests only matching linked paths and same assignm
   process.env['GIT_CONFIG_KEY_'+i]='safe.directory';
   process.env['GIT_CONFIG_VALUE_'+i]=file.split(path.sep).join('/');
  }
- process.env.GIT_CONFIG_COUNT='0';
+ // Reset inherited safe.directory entries for this test's child Git processes only.
+ trust(0,'');
  await assert.rejects(run(2,'next'),/PROJECT_OWNERSHIP/);
- trust(0,repo);
+ trust(1,repo);
  const first=await run(2,'next');
  assert.equal(first.blockers[0]?.error,'WORKTREE_OWNERSHIP: process-only safe.directory='+tree.split(path.sep).join('/'),JSON.stringify(first.blockers));
  assert.throws(()=>checkLinkedTree(repo,foreign,gitOut),/PROJECT_MISMATCH/);
- trust(1,tree);
+ trust(2,tree);
  const second=await run(2,'retry','art');
  const scratch=second.blockers[0]?.error.split('safe.directory=')[1];
  assert.match(scratch,/integration-[a-f0-9]{64}$/);
- trust(2,scratch);
+ trust(3,scratch);
  const recovered=await run(2,'retry','art');
  assert.equal(recovered.dispatch[0]?.repo,tree,JSON.stringify(recovered.blockers));
  assert.throws(()=>gitOut(foreign,['status']),/dubious ownership/);
