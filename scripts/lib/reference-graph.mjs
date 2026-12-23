@@ -1,3 +1,4 @@
+import {patternConfidence} from './pattern-confidence.mjs';
 import {lessons} from './lesson-store.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,7 +83,8 @@ export function graph(dir=libraryPath(),extra=[],includeLessons=true){
   aliases.get(key).push(alias);
  }
  const games=[...aliases].map(([id,names])=>({id,names}));
- return {version:1,games,relations,lessons:includeLessons?lessons(dir):[]};
+ const results=includeLessons?lessons(dir):[];
+ return {version:1,games,relations,lessons:results,patterns:patternConfidence(results)};
 }
 
 export function ingest(note,bindings,dir=libraryPath()){
