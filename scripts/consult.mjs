@@ -73,9 +73,10 @@ const REVIEW_ORDERS=[
  'You are an independent reviewer from a different model family than the author. Find what is wrong or missing in this change against the success criteria.',
  'You get no summary, test claims or risk notes from the author on purpose. Judge only from the diff, the files you read yourself and the check results the controller ran.',
  'Open every changed file before you judge it. Untracked new files are listed by path and are not in the diff: read them directly.',
- 'verdict: pass only if every success criterion is met by code you read and nothing in scope regresses; redo when the change must be fixed; decision only when requirements are ambiguous and a human must choose.',
+ 'verdict: pass only if every success criterion is met by code you read and nothing in scope regresses; redo when the change must be fixed; decision only when a human must choose or confirm a criterion.',
  'For anything but pass, blocking_criteria lists each unmet criterion id (e.g. AC2) or a short concrete defect. Every finding needs a repository-relative file and a 1-based line (0 only when not tied to a line).',
- 'severity: blocker breaks a success criterion, major is a real bug or risk, minor is worth fixing, nit is style. A redo counts only with at least one blocker or major finding at a real line.',
+ 'For decision, when the only missing evidence for a criterion is user confirmation, use exactly "AC3: HUMAN_CONFIRMATION_REQUIRED" (substitute the actual criterion ID). List technical defects separately and use redo for required fixes.',
+ 'severity: blocker breaks a success criterion, major is a real bug or risk, minor is worth fixing, nit is style. Ground a redo in a specific blocker or major finding at a real line.',
  // hyperfusion 0.31.0·0.33.0에서 옮김: 리뷰어가 구현만 보고 테스트가 기준을 실제로 검사하는지는 보지 않았고, {text:null}과 키 없음의 차이도 놓쳤다.
  'Check the tests and checks this change adds or relies on against every success criterion: report a criterion no test exercises, an assertion that is always true, and a test that would still pass with a wrong implementation. A passing controller check proves only what that check asserts.',
  'Check the boundaries the change handles: null and undefined (a missing key versus null), empty strings, arrays and objects, zero, negative and limit numbers, every enum value and both booleans, repeated runs, and non-ASCII text. Skip kinds the change does not touch. Report an unhandled boundary that a success criterion depends on.',

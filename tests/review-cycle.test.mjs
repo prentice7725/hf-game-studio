@@ -221,3 +221,55 @@ test('preflight separates local decisions from approved images and blocks incomp
  fs.appendFileSync(image,'changed');
  assert.throws(()=>run(approved),/EVIDENCE_CHANGED/);
 });
+
+test('DECISION resolves only explicit human gates on the current verification',t=>{
+ const {state}=fixture(t);
+ const id=state.verify.id;
+ state.plan.execution.evidence={AC3:['human']};
+ const criteria=['AC1: tests','AC3: user signs off','AC4: user approves audio'];
+ const legacy='AC3: 사용자가 720p·1080p 실제 게임 HUD 검증본을 확인했다는 증거가 없음. 사용자의 직접 확인이 필요함';
+ const report={kind:'review',verification_id:id,criteria,verdict:'decision',blocking_criteria:[legacy],
+  findings:[{id:'F1',severity:'minor'},{id:'F2',severity:'nit'}]};
+ const finish=(changes={},records=[])=>decision(state,{current:true,records,review:{...report,...changes}});
+ const record={verification_id:id,ac:'AC3',by:'user',type:'human',decision:'confirmed',observation:'approved HUD'};
+ dispose(report,['F1=noted','F2=noted']);
+ assert.equal(finish().status,'PENDING');
+ assert.equal(finish({},[record]).status,'DONE');
+ dispose(report,['AC3=confirmed:approved HUD']);
+ const original=structuredClone(report);
+ assert.equal(finish().status,'DONE');
+ assert.equal(finish({findings:[]}).status,'DONE');
+ assert.deepEqual(report,original);
+ assert.equal(finish({confirmations:{},findings:[]}).status,'PENDING');
+ assert.equal(finish({confirmations:{}},[{...record,verification_id:'old'}]).status,'PENDING');
+ assert.equal(finish({verification_id:'old'}).done,false);
+ for(const bad of [{by:'lead'},{note:' '},{verification_id:'old'}]){
+  assert.equal(finish({confirmations:{AC3:{...report.confirmations.AC3,...bad}}}).done,false);
+ }
+ for(const bad of [{by:'lead'},{observation:' '},{decision:'pending'}]){
+  assert.equal(finish({confirmations:{}},[{...record,...bad}]).done,false);
+ }
+ assert.equal(finish({},[{...record,decision:'rejected'}]).status,'FAILED');
+ assert.equal(finish({confirmations:{AC3:{status:'rejected',by:'user',note:'no'}}},[record]).status,'FAILED');
+ for(const blocking_criteria of [[legacy,'AC1'],['AC1: HUMAN_CONFIRMATION_REQUIRED'],['AC3: HUD crashes; user confirmation required'],
+  [legacy+' HUD가 깨짐'],[legacy.replace('HUD','HUD 충돌 및')],['AC30'],['AC3: 사용자 승인 필요. 저장 실패'],[],['unknown']]){
+  assert.equal(finish({blocking_criteria}).status,'FAILED',JSON.stringify(blocking_criteria));
+ }
+ assert.equal(finish({verdict:'redo'}).status,'FAILED');
+ assert.equal(finish({verdict:'redo',blocking_criteria:[]}).status,'FAILED');
+ assert.equal(finish({verdict:'pass',blocking_criteria:[]}).status,'DONE');
+ assert.equal(finish({verdict:'pass'}).status,'FAILED');
+ assert.equal(finish({findings:[{id:'F3',severity:'major'}]}).status,'FAILED');
+ assert.equal(finish({blocking_criteria:['AC3']}).status,'DONE');
+ state.plan.acceptance_map={AC3:['check']};
+ assert.equal(finish({blocking_criteria:['AC3']}).status,'FAILED');
+ state.plan.execution.evidence.AC3=['human','visual'];
+ assert.equal(finish().done,false);
+ state.plan.execution.evidence.AC3=['human'];
+ state.plan.execution.evidence.AC4=['human'];
+ const both={blocking_criteria:['AC3: HUMAN_CONFIRMATION_REQUIRED','AC4: HUMAN_CONFIRMATION_REQUIRED']};
+ assert.deepEqual(finish(both).missing,[{type:'human',ac:'AC4',reason:'OBSERVATION_MISSING'}]);
+ assert.equal(finish(both).status,'PENDING');
+ dispose(report,['AC4=confirmed:approved audio']);
+ assert.equal(finish(both).status,'DONE');
+});
