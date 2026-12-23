@@ -33,11 +33,11 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 작업마다
 
-새 Codex 게임 구현 작업은 사용자가 다른 실행 방식을 지정하지 않으면 [위험도 기반 하이브리드 실행](docs/lead/task.md#위험도-기반-하이브리드-실행)을 읽고 `execution.version=1, mode=HYBRID`로 계획한다. 기존 승인 계획은 변경하지 않는다. 실행 전 구현 담당과 외부 호출 상한을 제시한다. 승인 후 `delegate.action=spawn_agent`이면 호스트 서브에이전트를 실제로 띄우고, lead면 직접 구현한다. 총괄이 통합한 뒤 위임 근거를 기록하고 검증 결과의 `review_command`가 있으면 승인 범위에서 실행한다.
+새 Codex 구현은 별도 지정이 없으면 [HYBRID 절차](docs/lead/task.md#위험도-기반-하이브리드-실행)를 따른다. 담당·호출 상한 승인 후 delegate 지시로 서브에이전트를 띄우거나 직접 구현한다. 위임 근거를 기록한다.
 
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
-2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`. 읽을 문서·규칙·검사 명령을 보여 주고, 정적 검사가 손대기 전 트리에서 통과하는지와 수용 검사가 적어도 하나 실패하는지(red-first)를 확인한다. 거절하면 메시지의 코드와 안내대로 작업 파일이나 환경을 고친다.
-3. **위임·통합.** `execution.version=1`이면 [실행 계약](docs/lead/task.md#실행-계약-v1)에 따라 finish까지 직접 진행한다(STUDIO만 팀 가동). 팀은 `node $HFGS/scripts/studio.mjs run TASK_ID`로 팀을 가동한다. 보고서를 읽고 실패한 배정은 필요시 `retry`로 복구한다. 통합 후 `studio.mjs resolve`로 역할별 결정과 근거를 기록해야 검증할 수 있다. 별도 글이 필요하면 `node $HFGS/scripts/consult.mjs write BRIEF.json --repo $REPO`로 작가에게 맡기고 검수해서 쓴다(리드가 Google 계열이면 직접 쓴다). 이미지·효과음은 `node $HFGS/scripts/assets.mjs generate TASK.json --repo $REPO`로 후보를 만들고 사용자가 고른다. 도중 확인은 `task.mjs check`, 막혔으면 `task.mjs hold TASK.json --reason "이유"`.
+2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다. 거절 시 안내에 따라 작업 파일이나 환경을 고친다.
+3. **위임·통합.** [실행 계약 v1](docs/lead/task.md#실행-계약-v1)은 finish까지 진행한다. STUDIO는 `studio.mjs run TASK_ID`로 팀을 가동하고 필요시 retry 후 통합 근거를 `studio.mjs resolve`로 남긴다. 글은 `consult.mjs write` 후 검수한다(Google 리드는 직접 작성). `assets.mjs generate` 후보는 사용자가 고른다. 중간 점검은 `task.mjs check`, 보류는 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 검사 통과, 범위 안 변경, 검사 기준 파일 불변을 확인한다. "직접 확인"으로 나온 수용 기준은 리드가 눈으로 본다.
 5. **리뷰.** v1은 계약에 따른다. 별도 검토 시 verify가 출력한 `consult.mjs review --task <task_id>`를 돌린다. 리뷰어는 작성자의 주장 없이 diff와 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
 6. **사람 확인.** 소리와 보이는 모양은 사용자가 확인하고, 결과를 dispose에 `"AC5=confirmed:확인 내용"`(아니면 `"AC5=rejected:이유"`)으로 남긴다.
