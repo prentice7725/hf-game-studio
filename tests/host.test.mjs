@@ -232,3 +232,17 @@ test('Google host detection, precedence and review independence',()=>{
  assert.equal(pickReviewer('anthropic',['claude','gemini-api','agy']),'gemini-api');
  assert.equal(pickReviewer('google',['gemini-api','agy']),null);
 });
+
+test('Claude quota events never return a verdict or reveal raw data',()=>{
+ const error={type:'result',subtype:'success',is_error:true,error:'rate_limit',result:'secret C:/Users/private resets 12am',structured_output:{verdict:'pass'}};
+ for(const raw of [JSON.stringify(error),JSON.stringify({type:'system'})+'\n'+JSON.stringify(error)+'\r\n\n']){
+  assert.throws(()=>claude.parse(raw,{stream:true}),/CLAUDE_USAGE_LIMIT/);
+  assert.match(claude.diagnose(raw),/12am.*unknown/);
+  assert.doesNotMatch(claude.diagnose(raw),/private|secret/);
+ }
+ assert.match(claude.diagnose(JSON.stringify({...error,result:'resets 1:30pm (Asia/Seoul)'})),/Asia\/Seoul/);
+ assert.throws(()=>claude.parse(JSON.stringify({...error,is_error:undefined})),/CLAUDE_USAGE_LIMIT/);
+ const ok=JSON.stringify({...error,is_error:false,error:null,result:'ok'});
+ assert.equal(claude.parse('{}\n'+ok+'\n',{stream:true}).result.verdict,'pass');
+ assert.throws(()=>claude.parse(ok+'\n{broken',{stream:true}),/JSON/);
+});

@@ -85,7 +85,7 @@ export function limitReason(state,counts,now=Date.now()){
 
 // A local probe or request construction error occurs before dispatch. Once launched,
 // a CLI may have submitted remotely even if it exits with a timeout.
-export function reviewAttempt(state,home,env,run){
+export function reviewAttempt(state,home,env,run,scope){
  if(state?.plan.execution.hybrid?.review==='self')throw Error('SELF_REVIEW_REQUIRED');
  if(!state?.campaign&&!state?.plan.execution.hybrid&&state?.plan.execution.mode!=='STUDIO')return run(()=>{});
  const dir=callDirectory(state,home);
@@ -98,7 +98,7 @@ export function reviewAttempt(state,home,env,run){
   try{
    const reason=limitReason(state,usage(state,home));
    if(reason)throw Error(reason);
-   const index=reserveStudioCall(state,home,env,'review');
+   const index=reserveStudioCall(state,home,env,'review',scope);
    file=path.join(dir,String(index));
    entry=JSON.parse(fs.readFileSync(file,'utf8'));
   }finally{fs.unlinkSync(lock);}
@@ -110,6 +110,7 @@ export function reviewAttempt(state,home,env,run){
   return result;
  }catch(e){
   if(file)fs.writeFileSync(file,JSON.stringify({...entry,status:'failed'}));
+  if(/^CLAUDE_/.test(e.message))e.message+=' budget_debited='+Boolean(file);
   throw e;
  }
 }

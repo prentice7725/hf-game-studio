@@ -195,10 +195,15 @@ export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_T
    if(actual!==hash)throw Error('CLI_BUNDLE_CHANGED: 임시 자료 변경 감지');
   }
   const why=()=>adapter.diagnose?.(r.stdout,r.stderr);
+  if(adapter.name==='claude'&&(r.error||r.status!==0)){
+   const code=why()??(r.error?.code==='ETIMEDOUT'?'CLAUDE_TIMEOUT':'CLAUDE_EXECUTION_FAILED');
+   throw Object.assign(Error(code),{retryable:false});
+  }
   if(r.error)throw Error(`${adapter.name} 실행 실패: ${r.error.code==='ETIMEDOUT'?`${Math.round(timeoutMs/1000)}초 시간 초과`:r.error.message}${why()?'. '+why():''}`);
   let parsed;
   try{parsed=adapter.parse(r.stdout??'',request);}
   catch(e){
+   if(adapter.name==='claude')throw Object.assign(Error(why()??'CLAUDE_INVALID_RESULT'),{retryable:false});
    if(e.code)throw Object.assign(Error(adapter.name+': '+e.message),{code:e.code,usage:e.usage??null,model_version:e.model_version??null,finish_reason:e.finish_reason??null,retryable:e.retryable===true,duration_ms});
    throw Error(`${adapter.name}: ${redactText(e.message)}${why()?'. '+why():''} (종료 코드 ${r.status}, stderr 끝: ${redactText(String(r.stderr??'')).trim().slice(-300)})`);
   }

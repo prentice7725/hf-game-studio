@@ -92,21 +92,49 @@ export function callDirectory(state,home){
  const epoch=state.campaign?.digest??state.budget_epoch??state.started_at;
  return path.join(home,'calls',state.task_id+'-'+contractHash(epoch).slice(0,16));
 }
+export function reviewScope(state,reviewer,model,manifest_sha256=null){
+ return {verification_id:state.verify.id,plan_sha256:planContract(state.plan),
+  changed:state.verify.changed_hashes,criteria:state.plan.success_criteria,
+  sources:(state.plan.execution.sources??[]).filter(s=>s.allow_review&&s.status==='verified'),
+  reviewer,model,manifest_sha256};
+}
+export function approvedCalls(job){
+ let limit=job.binding.calls;
+ for(const {request,id} of job.grants??[]){
+  if(request.previous!==limit||request.task_id!==job.id||request.digest!==job.binding.digest||
+     contractHash(request)!==id||!Number.isSafeInteger(request.extra)||request.extra<1||
+     !Number.isSafeInteger(limit+request.extra))throw Error('INVALID_BUDGET_GRANT');
+  limit+=request.extra;
+ }
+ return limit;
+}
 // O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
-export function reserveStudioCall(state,home,env=process.env,kind="studio"){
- if(state.campaign?.session)checkSession(state,home,env,{working:true});
+export function reserveStudioCall(state,home,env=process.env,kind="studio",scope){
+ let session;
+ if(state.campaign?.session)session=checkSession(state,home,env,{working:true});
  else if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
  const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
  if(state.campaign&&(!Number.isSafeInteger(limit)||limit<1))throw Error('STUDIO_BUDGET_EXHAUSTED');
  if(!limit)return null;
  const directory=callDirectory(state,home);
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
- for(let index=1;index<=limit;index++){
+ const max=session&&kind==='review'&&scope?approvedCalls(session.job):limit;
+ let unmatched=false;
+ for(let index=1;index<=max;index++){
+  let grant;
+  if(index>limit){
+   grant=session.job.grants.find(({request:r})=>index>r.previous&&index<=r.previous+r.extra);
+   if(fs.existsSync(path.join(directory,String(index))))continue;
+   if(contractHash(grant.request.scope)!==contractHash(scope)){unmatched=true;continue;}
+   const phase=session.board.summary.phases.find(p=>p.task_id===state.task_id);
+   assertContract(state,JSON.parse(fs.readFileSync(phase.task,'utf8').replace(/^\uFEFF/,'')),state.plan);
+  }
   try{
-   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,kind,status:"dispatched",at:new Date().toISOString()}),{flag:'wx',mode:0o600});
+   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,kind,grant:grant?.id,status:"dispatched",at:new Date().toISOString()}),{flag:'wx',mode:0o600});
    return index;
   }catch(e){if(e.code!=='EEXIST')throw e;}
  }
+ if(unmatched)throw Object.assign(Error('STUDIO_BUDGET_EXHAUSTED: REVIEW_SCOPE_REAPPROVAL_REQUIRED'),{retryable:false});
  throw Object.assign(Error('STUDIO_BUDGET_EXHAUSTED'),{code:'STUDIO_BUDGET_EXHAUSTED',retryable:false});
 }
 export function fileHash(file){

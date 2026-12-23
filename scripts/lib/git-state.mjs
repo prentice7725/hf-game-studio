@@ -1,3 +1,33 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Called only for a path allocated by the scheduler. Check both directions
+// before suggesting an exact process-local exception, even when Git refuses it.
+export function checkLinkedTree(repo,tree,git){
+ const real=fs.realpathSync.native;
+ const common=real(git(repo,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd());
+ const root=real(tree),dot=path.join(root,'.git');
+ const invalid=()=>{throw Error('WORKTREE_PROJECT_MISMATCH');};
+ const read=file=>{
+  if(!fs.lstatSync(file).isFile())invalid();
+  return fs.readFileSync(file,'utf8').trimEnd();
+ };
+ if(path.relative(root,path.resolve(tree))||/[\r\n*]/.test(root))invalid();
+ const link=read(dot);
+ if(!link.startsWith('gitdir: '))invalid();
+ const admin=real(path.resolve(root,link.slice(8)));
+ if(path.dirname(admin)!==path.join(common,'worktrees')||
+    real(path.resolve(admin,read(path.join(admin,'commondir'))))!==common||
+    real(path.resolve(admin,read(path.join(admin,'gitdir'))))!==dot)invalid();
+ try{
+  const [top,shared]=git(root,['rev-parse','--path-format=absolute','--show-toplevel','--git-common-dir']).trimEnd().split(/\r?\n/);
+  if(real(top)!==root||real(shared)!==common)invalid();
+ }catch(e){
+  if(!/dubious ownership|unsafe repository/i.test(e.message))throw e;
+  throw Error('WORKTREE_OWNERSHIP: process-only safe.directory='+root.split(path.sep).join('/'));
+ }
+}
+
 // A snapshot is valid only at the call site. Re-read it across checks, hooks,
 // publication, and any other operation that may change HEAD or the checkout.
 const validHead=oid=>/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid??'');

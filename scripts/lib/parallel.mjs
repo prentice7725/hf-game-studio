@@ -6,8 +6,8 @@ import {hybridDispatch} from './hybrid.mjs';
 import {Worker} from 'node:worker_threads';
 import {describePlan,waves,open,land,gitOut,worktreePath} from '../wave.mjs';
 import {readState,writeState,homeDir,dirtyPaths,hashFiles,start,finish} from '../task.mjs';
-import {contractHash,planContract,callDirectory} from './execution.mjs';
-import {worktreeStatus} from './git-state.mjs';
+import {contractHash,planContract,callDirectory,approvedCalls} from './execution.mjs';
+import {worktreeStatus,checkLinkedTree} from './git-state.mjs';
 import {requireMode} from './persistent-host.mjs';
 
 export function parallelPlan(config,phases,repo){
@@ -38,15 +38,33 @@ function clean(repo,expectedBranch){
  return snapshot.head;
 }
 
+// One deterministic, exclusively created location per locked board. A retry
+// can use the exact directory the user inspected during assignment.
+function scratchPath(ctx){
+ if(!ctx.state.session)return fs.mkdtempSync(path.join(ctx.dir,'integration-'));
+ const tree=path.join(ctx.dir,'integration-'+ctx.state.digest);
+ fs.mkdirSync(tree,{mode:0o700});
+ return tree;
+}
+function probeIntegration(ctx){
+ if(!ctx.state.session||ctx.probed)return;
+ const tree=scratchPath(ctx);
+ gitOut(ctx.repo,['worktree','add','--detach','--no-checkout',tree,ctx.state.head]);
+ try{checkLinkedTree(ctx.repo,tree,gitOut);}
+ finally{gitOut(ctx.repo,['worktree','remove','--force',tree]);}
+ ctx.probed=true;
+}
+
 // Check a private copy of the proposed integration. Never reset the user's tree
 // when a check fails. Publish only the reviewed paths on the approved branch.
 function integrate(ctx,items){
- const {repo,env,dir,state,save}=ctx;
+ const {repo,env,state,save}=ctx;
  const base=clean(repo,state.branch);
  if(base!==state.head)throw Error('PARALLEL_BASE_CHANGED');
- const scratch=fs.mkdtempSync(path.join(dir,'integration-'));
+ const scratch=scratchPath(ctx);
  gitOut(repo,['worktree','add','--detach',scratch,base]);
  try{
+  if(state.session)checkLinkedTree(repo,scratch,gitOut);
   const result=land(items.map(i=>i.phase.task),{repo,env,previewRoot:scratch,
    approvedTaskHashes:items.map(i=>i.active.contract.input_sha256)});
   if(!result.ok)throw Error('INTEGRATION_FAILED: '+JSON.stringify(result.integration.filter(r=>!r.ok)).slice(0,1200));
@@ -203,6 +221,7 @@ function activeTask(ctx,phase,job){
 function collect(ctx,phase,job){
  const active=activeTask(ctx,phase,job);
  if(!active)throw Error('MISSING_WORKER_STATE');
+ if(ctx.state.session)checkLinkedTree(ctx.repo,job.path,gitOut);
  const result=finish(phase.input,{env:ctx.env,repo:job.path});
  if(job.publish){
   if(!result.done||active.verify.id!==job.publish.verification_id||
@@ -215,7 +234,7 @@ function collect(ctx,phase,job){
  job.work=result.missing.filter(m=>!job.manual.includes(m));
  if(result.done)return {phase,active,job};
  if(job.manual.length&&!job.work.length){job.status='NEEDS_USER';return;}
- if(job.work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')&&job.spent>=phase.calls)
+ if(job.work.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')&&job.spent>=approvedCalls(job))
   throw Error('REVIEW_BUDGET_EXHAUSTED');
  if(result.status==='FAILED'||job.work.some(m=>m.type==='contract'||m.reason==='TASK_HELD'))
   throw Error(result.next??'WORKER_FAILED');
@@ -233,6 +252,11 @@ function prepare(ctx,phase,job){
   job.base=opened.head;
   job.missing=opened.missing;
   ctx.save();
+ }
+ if(state.session){
+  if(job.path!==worktreePath(repo,job.id,env))throw Error('WORKTREE_PATH_CHANGED');
+  checkLinkedTree(repo,job.path,gitOut);
+  probeIntegration(ctx);
  }
  if(activeTask(ctx,phase,job))return;
  return {input:phase.input,options:{repo:job.path,campaign:job.binding,workerBase:job.base??state.head,
@@ -281,7 +305,7 @@ function schedule(ctx,byId,dispatch){
    const phase=byId.get(job.id);
    job.status='RUNNING';
    dispatch.push({...hybridDispatch(phase.p),task_id:job.id,task:phase.task,repo:job.path,owner:phase.p.owner,lanes:job.lanes,
-    remaining:phase.calls-job.spent,work:job.work,answers:state.questions.filter(q=>q.task_id===job.id&&q.answer)});
+    remaining:approvedCalls(job)-job.spent,work:job.work,answers:state.questions.filter(q=>q.task_id===job.id&&q.answer)});
   }
   save();
  }

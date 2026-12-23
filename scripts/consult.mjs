@@ -36,7 +36,7 @@ import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
 import {approvedEvidence} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt} from './lib/review-cycle.mjs';
-import {followUps} from './lib/execution.mjs';
+import {reviewScope,followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
 import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -263,7 +263,14 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
  const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks,notes:[...notes,...sourceNotes],reviewer});
  const prompt=evidence?JSON.stringify({...JSON.parse(basePrompt),review_evidence:evidence}):basePrompt;
- const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,beforeDispatch=>guarded(repo,()=>{
+ const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,reserve=>guarded(repo,()=>{
+  const beforeDispatch=()=>{
+   if(taskState?.campaign?.session){
+    if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
+    approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env);
+   }
+   return reserve();
+  };
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
   if(invoke!==invokeCli)beforeDispatch();
   const response=invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
@@ -271,7 +278,7 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
   if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
   if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
   return response;
- },{git})));
+ },{git}),taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
  const report={kind:'review',...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,

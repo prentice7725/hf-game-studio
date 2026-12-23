@@ -118,3 +118,16 @@ test('consult temporary files stay outside the game and expired owned folders al
  assert.equal(fs.existsSync(path.join(repo,'nested-home')),false);
  assert.equal(fs.existsSync(folder),false);
 });
+
+test('Claude failures do not echo stream data or stderr and nonzero exit cannot pass',async()=>{
+ const claude=await import('../scripts/lib/adapters/claude.mjs');
+ const result={type:'result',subtype:'success',is_error:true,result:'Usage limit reached resets 12am secret',structured_output:{verdict:'pass'}};
+ for(const row of [JSON.stringify(result),'{broken',JSON.stringify({...result,is_error:false})]){
+  assert.throws(()=>invoke(claude,{repo:'.',prompt:'x',schema:{},probed:{executable:'fake',prefix_args:[]},
+   spawn:()=>({status:1,stdout:'{}\n'+row,stderr:'C:/Users/private base64'})}),e=>{
+    assert.match(e.message,/CLAUDE_/);
+    assert.doesNotMatch(e.message,/secret|private|base64/);
+    return true;
+   });
+ }
+});
