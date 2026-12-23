@@ -1,4 +1,5 @@
 import {hybridRoute} from './hybrid.mjs';
+import {checkSession} from './session-access.mjs';
 import {requireMode} from './persistent-host.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -93,7 +94,8 @@ export function callDirectory(state,home){
 }
 // O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
 export function reserveStudioCall(state,home,env=process.env,kind="studio"){
- if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
+ if(state.campaign?.session)checkSession(state,home,env,{working:true});
+ else if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
  const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
  if(state.campaign&&(!Number.isSafeInteger(limit)||limit<1))throw Error('STUDIO_BUDGET_EXHAUSTED');
  if(!limit)return null;

@@ -253,7 +253,7 @@ function startWorker(workerData){
 
 // Reserve lanes before starting any checks. A failed start frees its slot for
 // the next independent job. This cap limits setup threads, not dispatch size.
-export function selectBatch(state,concurrent){
+export function selectBatch(state,concurrent,role){
  const {max_concurrent_jobs,max_write_workers}=state.summary.orchestration;
  const running=state.jobs.filter(j=>j.status==='RUNNING');
  const free=Math.min(max_concurrent_jobs,max_write_workers)-running.length;
@@ -263,6 +263,7 @@ export function selectBatch(state,concurrent){
  const batch=[];
  for(const job of state.jobs){
   if(batch.length>=limit)break;
+  if(role&&job.binding.role!==role)continue;
   if(!['QUEUED','READY'].includes(job.status)||job.waits.some(w=>!done.has(w.on))||job.lanes.some(l=>busy.has(l)))continue;
   batch.push(job);
   for(const lane of job.lanes)busy.add(lane);
@@ -285,7 +286,7 @@ function schedule(ctx,byId,dispatch){
   save();
  }
  for(;;){
-  const batch=selectBatch(state,ctx.concurrent);
+  const batch=selectBatch(state,ctx.concurrent,ctx.role);
   if(!batch.length)return;
   const starts=[];
   for(const job of batch){
@@ -309,14 +310,18 @@ function schedule(ctx,byId,dispatch){
 
 export function parallelRun(ctx){
  const {command,arg,repo,env,phases,state,save}=ctx;
- if(requireMode(env)!==state.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
+ const thread=requireMode(env);
+ if(state.session){
+  if(!ctx.role||!state.members.some(m=>m.role===ctx.role&&m.thread===thread))throw Error('SESSION_NOT_ASSIGNED');
+ }else if(thread!==state.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
  const config=state.summary.orchestration;
  const byId=new Map(phases.map(phase=>[phase.p.task_id,phase]));
  if(!state.jobs){
   state.branch=config.branch;
   state.head=clean(repo,state.branch);
   state.jobs=config.graph.map(node=>({...node,status:'QUEUED',
-   binding:{digest:state.digest,thread:state.thread,calls:byId.get(node.id).calls}}));
+   binding:{digest:state.digest,calls:byId.get(node.id).calls,...(state.session?
+    {session:state.session,role:state.assignments[node.id]}:{thread:state.thread})}}));
   save();
  }
  const jobs=state.jobs;
@@ -327,6 +332,7 @@ export function parallelRun(ctx){
  }
  if(state.batch&&command!=='status'){
   if(command!=='next'||arg)throw Error('BATCH_RECOVERY_REQUIRES_EMPTY_NEXT');
+  if(ctx.role&&state.batch.records.some(r=>jobFor(r.id).binding.role!==ctx.role))throw Error('SESSION_NOT_ASSIGNED');
   if(clean(repo,state.branch)===state.batch.base){
    // No merge occurred. The next explicit submission must re-run checks.
    delete state.batch;
@@ -340,7 +346,10 @@ export function parallelRun(ctx){
   }
  }
  if(command==='ask'||command==='answer'){
-  questions(state,JSON.parse(fs.readFileSync(arg,'utf8')),command==='answer');
+  const items=JSON.parse(fs.readFileSync(arg,'utf8'));
+  if(ctx.role&&(command==='answer'?ctx.role!=='director':!Array.isArray(items)||items.some(i=>jobFor(i?.task_id)?.binding.role!==ctx.role)))
+   throw Error('SESSION_NOT_ASSIGNED');
+  questions(state,items,command==='answer');
   save();
  }
  // A returned worker must have stopped editing before the lead submits its ID.
@@ -352,12 +361,13 @@ export function parallelRun(ctx){
   if(new Set(ids).size!==ids.length||ids.some(id=>!jobFor(id)))throw Error('INVALID_JOB_LIST');
   for(const id of ids){
    const job=jobFor(id);
+   if(ctx.role&&job.binding.role!==ctx.role)throw Error('SESSION_NOT_ASSIGNED');
    if(command==='retry'?job.status!=='BLOCKED':!['RUNNING','NEEDS_USER'].includes(job.status))
     throw Error('INVALID_JOB_STATUS: '+id);
   }
   integration=submit(ctx,byId,ids.map(jobFor));
  }
- const scheduled=command!=='status'&&schedule(ctx,byId,dispatch);
+ const scheduled=command!=='status'&&(!ctx.role||['next','retry'].includes(command))&&schedule(ctx,byId,dispatch);
  if(scheduled)return scheduled.then(()=>report(state,dispatch,integration));
  return report(state,dispatch,integration);
 }

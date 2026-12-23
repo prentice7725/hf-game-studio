@@ -8,6 +8,8 @@ import {hybridDispatch} from './lib/hybrid.mjs';
 import {completionPolicy,usage,limitReason} from './lib/review-cycle.mjs';
 import {contractHash,planContract} from './lib/execution.mjs';
 import {plan,start,finish,readState,homeDir} from './task.mjs';
+import {guardIndependent} from './lib/session-access.mjs';
+import {gitOut} from './wave.mjs';
 import {parallelPlan,parallelRun} from './lib/parallel.mjs';
 import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
@@ -71,6 +73,7 @@ function execute(command,file,arg,options={},concurrent){
  if(command==='plan')return {summary,digest};
  if(!['approve','next','ask','answer','status',...(summary.orchestration?['retry']:['progress'])].includes(command))throw Error('INVALID_COMMAND');
  const repo=summary.repo;
+ if(command!=='status')guardIndependent(repo,homeDir(env),gitOut,contractHash);
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
  fs.writeFileSync(lock,String(process.pid),{flag:'wx'});

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -583,6 +584,7 @@ export function readState(taskId,env=process.env){
  return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 }
 export function writeState(state,env=process.env){
+ checkSession(state,homeDir(env),env);
  const file=stateFile(state.task_id,env);
  fs.mkdirSync(path.dirname(file),{recursive:true});
  fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n');
@@ -592,6 +594,7 @@ export function writeState(state,env=process.env){
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
 export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,workerBase,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
+ if(!campaign?.session)guardIndependent(repo,homeDir(env),git,contractHash);
  const model=hostModel(host,env);
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
@@ -601,6 +604,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   if(p.unclassified.length)fail('UNCLASSIFIED_CRITERIA: '+p.unclassified.join(', '));
  }else assertDirector(model,host);
  const old=readState(p.task_id,env);
+ if(old?.campaign?.session)throw Error('SESSION_RESTART_FORBIDDEN');
  if(old?.contract)assertContract(old,input,p);
  if(p.execution?.hybrid?.calls&&!campaign&&!old?.campaign&&!input.execution.budget)fail('HYBRID_BUDGET_APPROVAL_REQUIRED: execution.budget.calls 또는 승인된 캠페인 필요');
  if(old?.contract&&!p.execution)fail('PLAN_CHANGED: 실행 계약 제거 불가');
@@ -674,8 +678,10 @@ export function hold(input,{reason,env=process.env}={}){
  return {state,file:writeState(state,env)};
 }
 
-export function check(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},checks=runChecks,env=process.env,host=resolveHost({env}).host}={}){
+export function check(input,{repo=process.cwd(),integrationPreview=false,root=STUDIO_ROOT,warn=()=>{},checks=runChecks,env=process.env,host=resolveHost({env}).host}={}){
  const state=TASK_ID.test(input?.task_id??'')?readState(input.task_id,env):null;
+ checkSession(state,homeDir(env),env,{working:true});
+ if(state?.campaign?.session&&!integrationPreview&&state.repo!==path.resolve(repo))fail('SESSION_WORKTREE_REQUIRED');
  // Legacy callers can still use check before start.
  if(state?.contract)assertContract(state,input);
  const p=plan(input,{repo,root,warn,baselineWarning:false,host:state?.contract?state.host:host});
@@ -717,6 +723,7 @@ export function reviewCommand(taskId,{studio=STUDIO_ROOT}={}){
 export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},env=process.env,checks=runChecks,git=gitOut,base,host=resolveHost({env}).host}={}){
  // 작업을 시작한 호스트가 기록돼 있으면 그것을 쓴다. 검증을 다른 셸에서 돌려도 계획(작가를 따로 부르는지)이 달라지지 않는다.
  let started=null;try{started=readState(input?.task_id,env);}catch{/* task_id 형식 오류는 아래 plan이 알린다 */}
+ checkSession(started,homeDir(env),env,{working:true});
  assertContract(started,input);
  const p=plan(input,{repo,root,warn,baselineWarning:false,host:started?.host??host});
  assertContract(started,input,p);
@@ -823,6 +830,7 @@ export function executionState(input,{repo,env,root,host,git}){
 export function recordEvidence(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut,record}={}){
  const {state,current}=executionState(input,{repo,env,root,host,git});
  if(!current||!state.verify.ok||state.held)fail('VERIFICATION_CHANGED: 현재 검증본이 필요함');
+ checkSession(state,homeDir(env),env,{working:true});
  const normalized=normalizeEvidence(record,state.plan,repo);
  const item={...normalized,verification_id:state.verify.id,at:new Date().toISOString()};
  state.observations=[...(state.observations??[]).filter(r=>r.verification_id!==item.verification_id||r.ac!==item.ac||r.type!==item.type),item];
