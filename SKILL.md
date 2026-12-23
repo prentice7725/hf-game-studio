@@ -24,7 +24,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 - **요청이 설계 문서와 어긋나면 사용자가 정한다.** GDD의 "범위 밖"에 있는 기능을 요청받는 등 요청과 `design/` 문서가 맞지 않으면 어느 쪽을 따를지 사용자에게 묻는다. 요청을 따르기로 하면 리드가 설계 문서를 먼저 고쳐 마일스톤 준비 변경에 넣는다(작업의 `scope.paths`에는 넣지 않는다).
 - **새 용어와 넓어지는 구조는 사용자가 정한다.** 작가가 낸 새 고유명사는 사용자에게 물어 용어집에 넣을지 정한다. verify가 구조 변경을 "차단"이나 "승인 필요"로 알리면 그 구조가 요청에 정말 필요한지 사용자에게 묻는다.
 - **설계 문서는 통째로 읽지 않는다.** 작업 파일의 `context_sections`에 적은 섹션만 읽는다.
-- **Codex는 현재 세션에서 총괄을 감지한다.** 자동 감지가 안 되면 `HFGS_HOST=codex|agy|gemini`와 실제 `HFGS_HOST_MODEL`을 지정한다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.
+- **Claude·Codex는 세션 모델을 감지한다.** 모델 미감지 시 실제 `HFGS_HOST_MODEL`을 지정한다. 호스트 충돌 시 Claude는 `HFGS_HOST=claude`, 그 외는 `HFGS_HOST=codex|agy|gemini`를 쓴다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.
 
 ## 처음 한 번
 
@@ -35,7 +35,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 작업마다
 
-새 Codex 구현은 별도 지정이 없으면 [HYBRID 절차](docs/lead/task.md#위험도-기반-하이브리드-실행)를 따른다. 담당·호출 상한 승인 후 delegate 지시로 서브에이전트를 띄우거나 직접 구현한다. 위임 근거를 기록한다.
+Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#위험도-기반-하이브리드-실행)를 따른다. 담당·호출 상한 승인 후 delegate 지시로 서브에이전트를 띄우거나 직접 구현한다. 위임 근거를 기록한다.
 
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다. 거절 시 안내에 따라 작업 파일이나 환경을 고친다.
@@ -48,7 +48,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 여러 작업을 동시에(웨이브, 시험 중)
 
-독립 작업은 사용자 동의 후 같은 모델 워커가 별도 워크트리에서 병행한다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
+독립 작업은 동의 후 같은 모델로 워크트리를 나눈다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
 
 ## 작업 종류(kind)
 
@@ -101,7 +101,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 | 엔진 선택·웹 본편·성능 변경 전 필독 | [docs/lead/web.md](docs/lead/web.md) |
 | `web-prototype` 작업을 한다 | [docs/lead/prototype.md](docs/lead/prototype.md) |
 | `godot-code`·`godot-scene` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |
-| Claude Code가 아닌 호스트가 리드다, 리뷰가 작성자 계열을 못 정해 멈췄다 | [docs/lead/hosts.md](docs/lead/hosts.md) |
+| Claude 호출·모델·장시간 작업, 리뷰 계열 | [docs/lead/hosts.md](docs/lead/hosts.md) |
 | verify가 구조 변경을 알렸다, `change_profile`을 정한다 | [docs/lead/change-profile.md](docs/lead/change-profile.md) |
 | 무엇을 만들지 정해지지 않아 실험으로 정한다 | [docs/lead/experiments.md](docs/lead/experiments.md) |
 | 독립인 작업 여럿을 동시에 돌린다, `wave.mjs`가 거절했다 | [docs/lead/waves.md](docs/lead/waves.md) |

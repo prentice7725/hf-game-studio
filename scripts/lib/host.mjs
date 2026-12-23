@@ -28,22 +28,52 @@ function sessionModel(env){
   }catch(e){if(e.code!=='ENOENT')return null;}
  }
  if(matches.length!==1)return null;
+ return latestModel(matches[0],id,'codex');
+}
+
+// Only inspect the UUID-named main transcript, never subagent logs, prompts
+// or model preferences. A missing transcript needs a manually declared ID.
+function claudeModel(env){
+ const id=env.CLAUDE_CODE_SESSION_ID;
+ if(env.CLAUDECODE!=='1'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id??''))return null;
+ const root=env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude');
+ if(!path.isAbsolute(root))return null;
+ const projects=path.join(root,'projects'),matches=[];
+ try{
+  for(const entry of fs.readdirSync(projects,{withFileTypes:true})){
+   if(!entry.isDirectory())continue;
+   const file=path.join(projects,entry.name,id+'.jsonl');
+   if(fs.lstatSync(file,{throwIfNoEntry:false})?.isFile())matches.push(file);
+  }
+ }catch{return null;}
+ if(matches.length>1)throw Error('AMBIGUOUS_CLAUDE_SESSION');
+ return matches.length?latestModel(matches[0],id,'claude'):null;
+}
+
+function latestModel(file,id,host){
  let fd;
  try{
-  fd=fs.openSync(matches[0],'r');
+  fd=fs.openSync(file,'r');
   const size=fs.fstatSync(fd).size;
   const read=(pos,len)=>{
    const bytes=Buffer.alloc(len);
    if(fs.readSync(fd,bytes,0,len,pos)!==len)throw Error('short read');
    return bytes.toString('utf8');
   };
-  const meta=JSON.parse(read(0,Math.min(size,256*1024)).split('\n',1)[0]);
-  if(meta.type!=='session_meta'||meta.payload?.id!==id)return null;
+  if(host==='codex'){
+   const meta=JSON.parse(read(0,Math.min(size,256*1024)).split('\n',1)[0]);
+   if(meta.type!=='session_meta'||meta.payload?.id!==id)return null;
+  }
   // 대화 본문에서 모델명을 추측하지 않는다. 잘리거나 불완전한 최신 기록이면 중단한다.
   // 여러 PNG가 한 턴에 포함되면 첫 블록에 모델 정보가 없다. 줄 경계에서 역순으로 읽는다.
   const limit=Math.max(0,size-64*1024*1024);
   let end=size,lineEnd=size;
-  while(end>limit){
+  // Include a first (or only) Claude record without a preceding newline.
+  while(end>limit||host==='claude'&&end===0){
+   if(!end){
+    const first=JSON.parse(read(0,lineEnd));
+    return first.type==='assistant'?assistantModel(first,id):null;
+   }
    const start=Math.max(limit,end-256*1024);
    const block=Buffer.alloc(end-start);
    if(fs.readSync(fd,block,0,block.length,start)!==block.length)return null;
@@ -53,6 +83,10 @@ function sessionModel(env){
     lineEnd=pos-1;
     if(!line.trim())continue;
     const event=JSON.parse(line);
+    if(host==='claude'){
+     if(event.type==='assistant'&&!event.isSidechain)return assistantModel(event,id);
+     continue;
+    }
     if(event.type==='turn_context'){
      const model=event.payload?.model;
      return typeof model==='string'&&/^[a-z0-9.-]{1,96}$/i.test(model)?model:null;
@@ -63,6 +97,21 @@ function sessionModel(env){
  }catch{return null;}
  finally{if(fd!==undefined)fs.closeSync(fd);}
  return null;
+}
+
+function assistantModel(event,id){
+ const model=event.message?.model;
+ if(event.sessionId!==id||event.isSidechain||event.message?.role!=='assistant'||typeof model!=='string'||
+    !/^[a-z0-9._:@-]{1,160}(?:\[1m\])?$/i.test(model))return null;
+ return model;
+}
+
+// Strip only recognized transport wrappers. Keep the raw model for audit
+// records, explicit allowlists and provider calls.
+function modelBase(value){
+ const raw=typeof value==='string'?value.trim().toLowerCase():'';
+ const match=/^(?:(?:(?:us|eu|apac|au|jp|global)\.)?anthropic\.)?(claude-(?:opus|fable|sonnet|haiku)(?:-\d+(?:[.-]\d+)*)?)(?:@\d{8}|-v\d+(?::\d+)?)?(?:\[1m\])?$/.exec(raw);
+ return match?.[1]??raw;
 }
 
 export const HOSTS={
@@ -99,6 +148,7 @@ export const hostWarning=({source})=>source==='default'?`호스트를 알 수 �
 const FAMILY={claude:'anthropic',codex:'openai',agy:'google',gemini:'google','gemini-api':'google'};
 export const unsupportedModel=id=>/(?:^|[-_./:\s])(?:grok|xai)(?:$|[-_./:\s])/i.test(id);
 export function familyOf(who,model){
+ model=modelBase(model);
  if(unsupportedModel(who)||unsupportedModel(model))return null;
  if(/^(claude[- ]|fable\b|opus\b)/i.test(model??''))return 'anthropic';
  if(/^(gpt[- ]|o\d|codex\b)/i.test(model??''))return 'openai';
@@ -107,10 +157,9 @@ export function familyOf(who,model){
 }
 export function hostModel(host,env=process.env){
  const declared=env[HOST_MODEL_ENV];
- if(host!=='codex'||!inCodex(env))return declared;
- const actual=sessionModel(env);
+ const actual=host==='claude'?claudeModel(env):host==='codex'?sessionModel(env):null;
  if(actual&&declared&&leadEligibility(actual).base!==leadEligibility(declared).base)
-  throw Error('DIRECTOR_CHANGED: HFGS_HOST_MODEL과 현재 Codex 세션 모델이 다름');
+  throw Error('DIRECTOR_CHANGED: HFGS_HOST_MODEL과 현재 세션 모델이 다름');
  return actual??declared;
 }
 export const hostFamily=(host,env=process.env)=>familyOf(host,hostModel(host,env));
@@ -128,10 +177,10 @@ const DIRECTORS=[
  ['google',/^(?:gemini(?:-\d+(?:\.\d+)*|-pro-orchestrator)?-)?(?:neon|carbon)$/]
 ];
 export function leadEligibility(model){
- const base=typeof model==='string'?model.trim().toLowerCase()
+ const base=modelBase(model)
   .replace(/\s*\((low|medium|high|xhigh|max)\)$/,'')
   .replace(/^orchestrator \((neon|carbon)\)$/,'$1')
-  .replace(/\s+/g,'-').replace(/-(low|medium|high|xhigh|max)$/,''):'';
+  .replace(/\s+/g,'-').replace(/-(low|medium|high|xhigh|max)$/,'');
  const family=DIRECTORS.find(([,pattern])=>pattern.test(base))?.[0];
  return {eligible:!!family,known:!!family,base:base||null,family:family??familyOf(null,base)};
 }
@@ -155,5 +204,5 @@ export function assertLocalDirector(model,host,env=process.env){
  }
  const family=familyOf(null,declared);
  if(family&&host!=='agy'&&family!==HOSTS[host]?.family)throw Error('LEAD_HOST_MISMATCH: 리드 호스트와 모델 계열이 다름');
- return {base:declared?.trim().toLowerCase()||null,family};
+ return {base:modelBase(declared)||null,family};
 }

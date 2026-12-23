@@ -229,6 +229,10 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  // Inline review requires the verified task bundle.
  if(adapter.reader==='inline'&&!taskState)fail(`${reviewer}는 파일을 읽지 못해 리뷰를 맡길 수 없음(글쓰기 전용): codex, claude, agy 중에서 고를 것`);
  if(taskState&&reviewer==='gemini-api')model??=env.HFGS_GEMINI_MODEL;
+ if(reviewer==='claude'&&!model&&env.HFGS_CLAUDE_MODEL){
+  if(familyOf(null,env.HFGS_CLAUDE_MODEL)!=='anthropic')fail('INVALID_CLAUDE_REVIEW_MODEL');
+  model=env.HFGS_CLAUDE_MODEL;
+ }
  if(!criteria.length)fail('성공 기준이 필요함: --criteria "AC1: ..." 또는 --criteria-file');
  const noId=criteria.find(c=>!/^AC\d+:/.test(c));
  if(noId)fail(`성공 기준은 "AC1: ..."처럼 ID로 시작해야 함: ${noId}`);

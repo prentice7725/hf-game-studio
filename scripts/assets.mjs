@@ -234,8 +234,46 @@ function findAntigravityServer(home){
  return pickServer(path.join(home,'.gemini','settings.json'));
 }
 
-function findClaudeServer(home){
- return pickServer(path.join(home,'.claude.json'));
+function findClaudeServer(home,env,repo){
+ const custom=env.CLAUDE_CONFIG_DIR;
+ if(custom&&!path.isAbsolute(custom))fail('CLAUDE_CONFIG_DIR 절대 경로 필요');
+ const file=custom?path.join(custom,'.claude.json'):path.join(home,'.claude.json');
+ if(!repo)return pickServer(file);
+ const config=readJsonc(file)??{};
+ const root=fs.realpathSync.native(repo);
+ const same=key=>{
+  if(!path.isAbsolute(key))return false;
+  try{return fs.realpathSync.native(key)===root;}catch{return false;}
+ };
+ const candidates=Object.keys(config.projects??{}).filter(same);
+ if(candidates.length>1)fail('CLAUDE_MCP_AMBIGUOUS_PROJECT');
+ const project=candidates.length?(config.projects[candidates[0]]??{}):{};
+ const includes=(list,key)=>Array.isArray(list)&&list.includes(key);
+ function find(servers,source,hash){
+  const key=SERVER_KEYS.find(k=>Object.hasOwn(servers??{},k));
+  if(!key)return null;
+  const entry=servers[key];
+  if(!entry||entry.disabled===true||entry.enabled===false||
+     [project,config].some(c=>includes(c.disabledMcpServers,key))||
+     (hash&&includes(project.disabledMcpjsonServers,key)))fail('CLAUDE_MCP_DISABLED: '+key);
+  if(hash){
+   // Claude authorizes a name. This process launches the command directly,
+   // so also bind the reviewed bytes, without trusting repository settings.
+   if(!includes(project.enabledMcpjsonServers,key))fail('CLAUDE_MCP_APPROVAL_REQUIRED: '+key);
+   if(env.HFGS_CLAUDE_MCP_SHA256!==hash)fail('CLAUDE_MCP_HASH_APPROVAL_REQUIRED: '+source+' sha256='+hash);
+  }
+  return {entry,source:source+' mcpServers.'+key};
+ }
+ const local=find(project.mcpServers,file+' (local)');
+ if(local)return {...local,cwd:root};
+ const shared=path.join(root,'.mcp.json');
+ if(fs.existsSync(shared)){
+  if(!fs.lstatSync(shared).isFile())fail('CLAUDE_MCP_FILE_REQUIRED');
+  const bytes=fs.readFileSync(shared);
+  const hit=find(parseJsonc(bytes.toString('utf8')).mcpServers,shared,createHash('sha256').update(bytes).digest('hex'));
+  if(hit)return {...hit,cwd:root};
+ }
+ return find(config.mcpServers,file);
 }
 
 function findCodexServer(home,env){
@@ -248,8 +286,8 @@ function findCodexServer(home,env){
 }
 
 // MCP 서버 명령. 스크립트가 서버를 직접 띄우므로 현재 호스트를 우선해 등록된 설정을 읽는다.
-export function serverCommand({env=process.env,home=os.homedir(),host}={}){
- let found,source;
+export function serverCommand({env=process.env,home=os.homedir(),host,repo=process.cwd()}={}){
+ let found,source,cwd;
  if(env.HFGS_ASSET_MCP){
   try{found=JSON.parse(env.HFGS_ASSET_MCP);}catch{fail('HFGS_ASSET_MCP는 {"command": "...", "args": [...]} JSON');}
   source='HFGS_ASSET_MCP';
@@ -259,12 +297,12 @@ export function serverCommand({env=process.env,home=os.homedir(),host}={}){
   const order=mapped?[mapped,...['agy','claude','codex'].filter(h=>h!==mapped)]:['agy','claude','codex'];
   const finders={
    agy:()=>findAntigravityServer(home),
-   claude:()=>findClaudeServer(home),
+   claude:()=>findClaudeServer(home,env,mapped==='claude'?repo:null),
    codex:()=>findCodexServer(home,env)
   };
   for(const h of order){
    const hit=finders[h]();
-   if(hit){found=hit.entry;source=hit.source;break;}
+   if(hit){found=hit.entry;source=hit.source;cwd=hit.cwd;break;}
   }
   if(!found)fail(`asset-pipeline MCP 서버를 찾지 못함: ~/.gemini/config/mcp_config.json(및 활성 플러그인), ~/.claude.json, ~/.codex/config.toml에 ${SERVER_KEYS[0]}가 없음. `
    +'사용 중인 호스트(Antigravity·Claude Code·Codex)에 asset_pipeline MCP를 등록하거나 HFGS_ASSET_MCP에 명령을 JSON으로 적을 것');
@@ -274,7 +312,7 @@ export function serverCommand({env=process.env,home=os.homedir(),host}={}){
  if(!str(found.command))fail(`${source}: command가 없음`);
  const args=found.args??[];
  if(!Array.isArray(args)||!args.every(str))fail(`${source}: args는 문자열 배열`);
- return {command:found.command,args,env:found.env??{},source};
+ return {command:found.command,args,env:found.env??{},source,...(cwd?{cwd}:{})};
 }
 
 // 최소 MCP 클라이언트(stdio, 줄 단위 JSON-RPC). 도구 호출 하나가 요청 하나다.
@@ -284,7 +322,7 @@ export class McpClient{
  }
  start(){
   const {command,args,env}=this.server;
-  this.child=this.spawn(command,args,{env:{...this.env,...env},stdio:['pipe','pipe','pipe'],windowsHide:true});
+  this.child=this.spawn(command,args,{cwd:this.server.cwd,env:{...this.env,...env},stdio:['pipe','pipe','pipe'],windowsHide:true});
   this.child.stdin.on('error',e=>this.abort(e));
   this.child.on('error',e=>this.abort(Error(`MCP 서버를 띄우지 못함(${command}): ${e.message}`)));
   this.child.on('exit',(code,signal)=>this.abort(Error(`MCP 서버가 끝남(${signal??code})${this.stderr?': '+this.stderr.trim().slice(-800):''}`)));
@@ -992,7 +1030,7 @@ async function main(argv){
  }
  let server;
  const client={async call(...args){
-  if(!server){server=new McpClient(serverCommand());await server.start();}
+  if(!server){server=new McpClient(serverCommand({repo}));await server.start();}
   return server.call(...args);
  }};
  try{

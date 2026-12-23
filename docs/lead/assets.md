@@ -4,6 +4,17 @@
 
 **읽을 때:** `art-image`·`art-edit`·`sfx` 작업을 할 때.
 
+## Claude Code MCP
+
+Claude 호스트에서는 명시적인 HFGS_ASSET_MCP를 우선한다. 그 외에는 `--repo`가 가리키는 게임 루트의 로컬 등록(~/.claude.json의 projects), 승인된 프로젝트 .mcp.json, 사용자 등록 순으로 stdio 서버를 찾는다. 로컬 등록은 해당 루트에서 `claude mcp add`로 등록한 설정이다. 다른 프로젝트의 로컬 등록을 빌려 쓰지 않는다.
+
+저장소의 .mcp.json은 Studio가 서버를 직접 실행하므로 두 가지를 확인한다.
+
+1. Claude에서 해당 서버의 사용을 승인한다. 사용자 설정의 해당 프로젝트에 enabledMcpjsonServers로 기록된 이름만 허용한다. 비활성화한 항목이나 승인 기록을 확인할 수 없는 프로젝트 서버는 실행하지 않는다.
+2. 실제 command, args, env와 실행 대상을 검토하고 사용자에게 확인한 뒤 **그 파일의 SHA-256**을 `HFGS_CLAUDE_MCP_SHA256`으로 해당 실행에만 전달한다. PowerShell에서는 `Get-FileHash -Algorithm SHA256 .mcp.json`의 Hash를 소문자로 사용한다. 해시 오류의 값을 자동으로 승인하지 않는다. 설정이 바뀌면 다시 검토한다.
+
+지원되지 않는 승인 방식은 신뢰한 명령을 Claude의 프로젝트별 로컬 설정에 등록하여 사용한다. 서버 실행 승인은 후보 채택·실험 동의·픽셀 검수·파일 해시 승인을 대신하지 않는다. [Claude MCP 범위](https://code.claude.com/docs/en/mcp)
+
 ## 장기 배치와 세션 재개
 
 생성 전에 전체 작업 목록과 후보 수, 실험 워크플로 사용 여부를 확인한다. 배치 파일의 `tasks`에는 배치 파일이 있는 폴더를 기준으로 작업 JSON 경로를 적는다. 작업 ID와 납품 경로는 각기 달라야 한다. 아래 예는 작업 두 개에 각각 후보 두 장, 총 네 건까지 제출한다.

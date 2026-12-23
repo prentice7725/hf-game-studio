@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {deflateSync,crc32} from 'node:zlib';
-import {approve,preview,review,status,playtest} from '../scripts/dream-loop.mjs';
+import {approve,preview,review,status,playtest,judge} from '../scripts/dream-loop.mjs';
 import {command} from '../scripts/lib/adapters/codex.mjs';
 import {planTeam} from '../scripts/lib/team.mjs';
 import {roleDirectives} from '../scripts/task.mjs';
@@ -21,6 +21,41 @@ function png(value,{level=6,black=false,transparent=false}={}){
  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from(transparent?'00000001000000010806000000':'00000001000000010802000000','hex')),
   chunk('IDAT',deflateSync(Buffer.from(transparent?[0,value,10,50,0]:black?[0,0,0,0]:[0,value,10,50]),{level})),chunk('IEND',Buffer.alloc(0))]);
 }
+test('Claude critic binds approval, sends only ordered PNGs in a tool-free stream and refuses changed bytes',t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'dream-claude-'));
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+ const dir=path.join(base,'history'),file=path.join(base,'spec.json');
+ const put=spec=>{fs.writeFileSync(file,JSON.stringify(spec));return file;};
+ for(let i=0;i<3;i++)fs.writeFileSync(path.join(base,i+'.png'),png(i));
+ const evaluator={backend:'claude',model:'claude-opus-5-6',rubric:1,allow_external:false};
+ const spec={goal:'cup',max_rounds:3,threshold:9,min_fps:60,evaluator,views:[{id:'cup',camera:'a',png:'0.png'}]};
+ assert.throws(()=>preview(put(spec)),/동의/);
+ evaluator.allow_external=true;
+ const {approval_sha256}=preview(put(spec));
+ assert.throws(()=>approve(dir,file,approval_sha256,{visionBackend:'codex'}),/SHA/);
+ approve(dir,file,approval_sha256);
+ let calls=0,last;
+ const critic=input=>judge(last=input,(adapter,request)=>{
+  calls++;
+  assert.equal(adapter.name,'claude');
+  const {args,stdin}=adapter.command(request);
+  assert.equal(args[args.indexOf('--tools')+1],'');
+  assert.ok(args.includes('--no-session-persistence'));
+  const parts=JSON.parse(stdin).message.content;
+  assert.deepEqual(parts.filter(p=>p.type==='text').slice(0,-1).map(p=>p.text),
+   calls===1?['target cup','current cup']:['target cup','previous cup','current cup']);
+  assert.deepEqual(parts.filter(p=>p.type==='image').map(p=>p.source.data),
+   Array.from({length:calls+1},(_,i)=>png(i).toString('base64')));
+  return {result:{...good().result,composition:1,fixes:['center cup'],regression_detected:calls===1?null:false,discrepancies:[]}};
+ });
+ for(let n=1;n<=2;n++)review(dir,put({approval_sha256,build:'r'+n,change:'light',fps:60,
+  views:[{...spec.views[0],png:n+'.png'}]}),critic);
+ assert.equal(calls,2);
+ fs.writeFileSync(last.files[0],png(5));
+ assert.throws(()=>critic(last),/보관 이미지 변경/);
+ assert.equal(calls,2);
+});
+
 function fixture(t,max_rounds=2){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),'dream test '));
  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));

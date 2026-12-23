@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  claude-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Claude Code host and Codex-only session isolation
+        env:
+          CLAUDECODE: '1'
+        run: node --test tests/claude-compat.test.mjs tests/sessions.test.mjs
+
   test:
     runs-on: ubuntu-latest
     steps:

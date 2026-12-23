@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {readPng,inspectScreenshotPng} from '../tools/check-assets.mjs';
 import {invoke} from './lib/cli.mjs';
+import * as claude from './lib/adapters/claude.mjs';
 import * as codex from './lib/adapters/codex.mjs';
 import * as gemini from './lib/adapters/gemini-api.mjs';
 import * as agy from './lib/adapters/agy.mjs';
@@ -54,7 +55,7 @@ function plan(file,{visionBackend,env=process.env}={}){
  let evaluation;
  if(evaluator){
   const backend=visionBackend??env.HFGS_VISION_BACKEND??evaluator.backend;
-  check(['codex','gemini-api','agy'].includes(backend),'지원하지 않는 비전 백엔드');
+  check(['codex','claude','gemini-api','agy'].includes(backend),'지원하지 않는 비전 백엔드');
   if(backend==='agy')check(text(env.HFGS_AGY_VISION_VERIFIED_VERSION),'AGY_VISION_UNVERIFIED: 설치 버전 이미지 입력 검증 필요');
   check(evaluator.allow_external===true&&text(evaluator.model)&&evaluator.rubric===1,'평가 모델·루브릭·외부 전송 동의 필요');
   evaluation={backend,model:evaluator.model,rubric:1,allow_external:true,...(backend==='agy'?{verified_version:env.HFGS_AGY_VISION_VERIFIED_VERSION}:{})};
@@ -121,7 +122,7 @@ export function playtest(dir,file){
  return {file:name,build,minutes,cost_usd,reuse_ratio:reused/total,observations:observations.length};
 }
 
-export function judge({files,goal,view,prior,evaluator,roles}){
+export function judge({files,goal,view,prior,evaluator,roles},call=invoke){
  const {host}=resolveHost();
  if(!evaluator)assertDirector(hostModel(host),host);
  check(process.env.HFGS_CODEX_ALLOW_MCP!=='1','비평 세션에서 MCP 비활성화 필요');
@@ -133,13 +134,18 @@ export function judge({files,goal,view,prior,evaluator,roles}){
    ...(evaluator?['Report regression_detected as null on the first view evaluation. For later views compare the previous and current images and cite specific regions for any regression.']:[]),
    'Score each dimension from zero to its maximum in tenths. Describe concrete differences and prioritized corrections. If unable to see images, set blocker true and scores to zero.'],
    goal,view,prior,limits});
-  const adapter=evaluator?.backend==='gemini-api'?gemini:evaluator?.backend==='agy'?agy:codex;
-  const options=adapter===gemini?{model:evaluator.model,media:files.map((_,i)=>({id:String(i),label:roles[i]+' '+view})),
+  const adapter=evaluator?.backend==='claude'?claude:evaluator?.backend==='gemini-api'?gemini:evaluator?.backend==='agy'?agy:codex;
+  if(adapter===claude)check(evaluator.allow_external===true&&evaluator.rubric===1&&text(evaluator.model),'Claude 평가자 외부 전송 승인 필요');
+  const options=adapter===claude?{model:evaluator.model,visionOnly:true,claudeFrames:files.map((file,i)=>{
+    const {bytes,sha256}=image(file);
+    check(path.basename(file)===sha256+'.png','보관 이미지 변경');
+    return {id:roles[i]+' '+view,data:bytes};
+   })}:adapter===gemini?{model:evaluator.model,media:files.map((_,i)=>({id:String(i),label:roles[i]+' '+view})),
    approvedInputs:{root:path.dirname(files[0]),files:files.map((file,i)=>({id:String(i),path:file,mimeType:'image/png',sha256:image(file).sha256}))}}:
    adapter===agy?{model:evaluator.model,payloadMode:'temp-dir',verifiedVersion:evaluator.verified_version,verifiedVisionVersion:evaluator.verified_version,
     approvedImages:{root:path.dirname(files[0]),files:files.map((file,i)=>({path:file,label:roles[i]+' '+view,sha256:image(file).sha256}))}}:
    {images:files,...(evaluator?{model:evaluator.model}:{})};
-  const response=invoke(adapter,{repo,prompt,schema:evaluator?regressionSchema:schema,options,timeoutMs:120000});
+  const response=call(adapter,{repo,prompt,schema:evaluator?regressionSchema:schema,options,timeoutMs:120000});
   return {result:response.result,model:response.model_version??evaluator?.model??codex.DEFAULT_MODEL,usage:response.usage};
  }finally{fs.rmSync(repo,{recursive:true,force:true});}
 }

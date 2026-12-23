@@ -4,6 +4,8 @@
 
 **AI 코딩 도구로 게임을 만들 때 쓰는 스킬입니다.** 자격을 갖춘 호출 모델이 총괄 디렉터를 맡습니다. 목표에 따라 Codex·Claude·Gemini 전문가를 배정하고 필요하면 통합과 품질을 담당할 부책임자를 1~2명 둡니다. 총괄이 결과를 통합하고 검증까지 책임집니다. [팀 운영과 설정](docs/lead/studio.md)을 참고하세요.
 
+**Claude Code**에서는 `/hf-game-studio` 또는 개별 설치한 `/gs-playtest`처럼 호출합니다. 현재 세션의 모델을 자동으로 확인하며, 감지가 안 되면 실제 모델을 `HFGS_HOST_MODEL`에 지정합니다. [호스트별 설정과 장시간 작업](docs/lead/hosts.md) · [Claude MCP 승인](docs/lead/assets.md#claude-code-mcp)
+
 | 일 | 맡는 쪽 |
 |---|---|
 | 기획, 코드, 수치, 검수 | 총괄이 지휘하는 직무별 전문가 |

@@ -26,6 +26,7 @@ function fixture(t){
  const run=(id,...args)=>sessions(args,{repo,env:env(id)});
  const processRun=async(id,...args)=>{
   const child={...process.env,...env(id),HFGS_HOST:'codex',HFGS_HOST_MODEL:'',HFGS_LESSON_LIBRARY:''};
+  for(const key of ['CLAUDECODE','CLAUDE_CODE_SESSION_ID','GEMINI_CLI','AGY_SESSION_ID','ANTIGRAVITY_AGENT','ANTIGRAVITY_SESSION_ID'])delete child[key];
   const {stdout}=await promisify(execFile)(process.execPath,[cli,...args],{cwd:repo,env:child});
   return JSON.parse(stdout);
  };

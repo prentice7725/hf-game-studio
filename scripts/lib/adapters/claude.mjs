@@ -7,7 +7,7 @@ import {probe as probeCli,SECRET_READ_PATHS} from '../cli.mjs';
 export const name='claude';
 export const auth=['ANTHROPIC_','CLAUDE_'];
 export const reader='generic';
-export const DEFAULT_MODEL='claude-opus-5-5';
+export const DEFAULT_MODEL='claude-opus-5-6';
 export const binary=(env=process.env)=>env.HFGS_CLAUDE_BIN||'claude';
 export const requiredFlags=['--model','--output-format','--json-schema','--session-id','--safe-mode','--tools','--allowedTools','--disallowedTools','--permission-mode'];
 export const probe=(options={})=>probeCli('Claude Code',binary(),[...requiredFlags,...(options.claudeFrames?['--input-format','--verbose','--no-session-persistence']:[]),...(options.reasoning_effort?['--effort']:[])],[],{auth});
@@ -20,9 +20,10 @@ export function command({prompt,schema,options={}}){
  const session=crypto.randomUUID();
  // safe-mode로 사용자 플러그인·훅·메모리를 끄고, dontAsk로 허용 목록 밖은 묻지 않고 거절한다.
  const frames=options.claudeFrames;
+ const tools=options.visionOnly?'':TOOLS;
  const args=['-p','--model',options.model??DEFAULT_MODEL,...(options.reasoning_effort?['--effort',options.reasoning_effort]:[]),
   '--safe-mode','--output-format',frames?'stream-json':'json','--json-schema',JSON.stringify(schema),'--permission-mode','dontAsk',
-  '--tools',TOOLS,'--allowedTools',TOOLS,'--disallowedTools',DENY.join(','),'--max-turns',String(options.max_turns??40),'--session-id',session];
+  '--tools',tools,'--allowedTools',tools,'--disallowedTools',DENY.join(','),'--max-turns',String(options.max_turns??40),'--session-id',session];
  if(!frames)return {args,session,stdin:prompt};
  args.push('--input-format','stream-json','--verbose','--no-session-persistence');
  const content=[];
