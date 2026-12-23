@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {applyLessons,proposeLesson} from './lesson-store.mjs';
 import {retrieve,applyResearch,transfers} from './reference-graph.mjs';
 export const knowledge=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
 const unique=a=>[...new Set(a)];
@@ -124,7 +125,11 @@ export function infer(spec,k=knowledge,index=null){
  const hasAction=[...selected.keys()].some(id=>!['state','input','feedback'].includes(id));
  for(const g of genres)for(const id of g.defaults)add(id,g.id,false);
  for(const x of experiences)add(x.suggest,x.id,false);
- const research=query?applyResearch(query,selected,add,links,warnings,required):[];
+ const proposed=proposeLesson(index,query,selected,add);
+ const research=query?applyResearch(query,selected,add,links,warnings,required,proposed):[];
+ const lessons=applyLessons(index,{genres:genres.map(g=>g.id),required,selected,links,warnings,research});
+ const lessonMatch=lessons.some(r=>r.match==='semantic');
+ if(lessonMatch)assumptions.push('과거 실험의 유사한 가설을 찾았다. 이번 게임에서 별도로 재검증한다.');
  if(research.some(r=>r.status==='suggested'))assumptions.push('조사에서 제안한 행동은 첫 구간에서 검증할 가설이다.');
  for(const [a,b,note] of k.conflicts)if(selected.has(a)&&selected.has(b)){
   warnings.push(note);links.push({from:a,relation:'conflicts_with',to:b});
@@ -135,7 +140,7 @@ export function infer(spec,k=knowledge,index=null){
   selected.set(mechanic,{...selected.get(mechanic),...method});
  }
  if(semanticMatch)assumptions.push('플레이 경험 유사도로 찾은 사례다. 소재와 표현은 이 게임에 맞게 설계한다.');
- if(selected.size<=3||(!genres.length&&!hasAction&&!semanticMatch))issues.push('플레이어의 핵심 행동이 불분명하다. required에 메커닉을 지정한다.');
+ if(selected.size<=3||(!genres.length&&!hasAction&&!semanticMatch&&!lessonMatch))issues.push('플레이어의 핵심 행동이 불분명하다. required에 메커닉을 지정한다.');
  const viable=genres.filter(g=>g.defaults.every(id=>selected.has(id)));
  const actions=[...selected.values()].filter(m=>!['state','input','feedback'].includes(m.id));
  if(!viable.length&&actions.length)assumptions.push('선택된 행동을 연결한 임시 루프다. 성공 조건을 확인한다.');
@@ -150,7 +155,7 @@ export function infer(spec,k=knowledge,index=null){
  const systems=k.systems.map(s=>({...s,members:s.members.filter(id=>selected.has(id))})).filter(s=>s.members.length);
  for(const s of systems)for(const id of s.members)links.push({from:s.id,relation:'contains',to:id});
  for(const g of genres)if(experiences.some(x=>x.id===g.experience))links.push({from:g.id,relation:'targets',to:g.experience});
- return {version:3,...(semanticMatch?{semantic:{model:index.semantic.model,revision:index.semantic.revision,
+ return {version:3,...(lessons.length?{lessons}:{}),...(semanticMatch||lessonMatch?{semantic:{model:index.semantic.model,revision:index.semantic.revision,
    threshold:index.semantic.threshold,margin:index.semantic.margin}}:{}),...(research.length?{research,probes}:{}),systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
   genres:genres.map(g=>g.id),experiences,required:[...required],forbidden:[...forbidden],mechanics:[...selected.values()],
   links,loop,goal,issues,warnings,assumptions,omitted};

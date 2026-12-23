@@ -128,3 +128,5 @@ node $HFGS/scripts/experiment.mjs lint design/experiments/EXP-NNN-<slug>.json --
 - `inconclusive`: 측정이 질문을 가르지 못했다. 측정을 고친 새 카드를 낸다.
 
 닫은 뒤 lint를 다시 돌린다(측정마다 결과가 있는지 본다).
+
+다음 프로젝트에 재사용할 때는 승인한 판정을 바꾸지 않고 설치 경로의 docs/lead/concept.md에 따라 요약 파일을 만든다. `node $HFGS/scripts/lessons.mjs record EXP-001.json meta.json --repo .`으로 지지·기각·판단 유보 결과를 등록한다. 기각을 성공으로 바꾸거나 측정하지 않은 플레이 반응을 추측하지 않는다.
