@@ -87,6 +87,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 | 상황 | 문서 |
 |---|---|
 | 화면·UI·플레이테스트·규칙 정합성·에셋 감사 | [docs/lead/quality.md](docs/lead/quality.md) |
+| 컨셉만으로 GDD와 작업 계획 생성 | [docs/lead/concept.md](docs/lead/concept.md) |
 | 장르 템플릿·전략 비교 | [docs/lead/genres.md](docs/lead/genres.md) |
 | 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
 | 저장소 준비·마일스톤 시작·검사 도구 불일치 | [docs/lead/setup.md](docs/lead/setup.md) |

@@ -1,0 +1,134 @@
+import fs from 'node:fs';
+export const knowledge=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
+const unique=a=>[...new Set(a)];
+const fail=message=>{throw Error(message);};
+export function validateGraph(k){
+ const ids=new Set();
+ for(const item of [...k.genres,...k.experiences,...k.mechanics,...k.systems]){
+  if(!/^[a-z][a-z0-9-]*$/.test(item.id)||ids.has(item.id)||!item.name)fail('INVALID_NODE: '+item.id);
+  ids.add(item.id);
+ }
+ const mechanics=new Map(k.mechanics.map(m=>[m.id,m]));
+ const check=id=>{if(!mechanics.has(id))fail('UNKNOWN_MECHANIC: '+id);};
+ const owners=new Set();
+ for(const group of k.systems)for(const id of group.members){
+  check(id);
+  if(owners.has(id))fail('MULTIPLE_SYSTEMS: '+id);
+  owners.add(id);
+ }
+ if(owners.size!==mechanics.size)fail('MISSING_SYSTEM');
+ const visited=new Set();
+ function visit(id,trail=[]){
+  check(id);
+  if(trail.includes(id))fail('DEPENDENCY_CYCLE: '+[...trail,id].join(' -> '));
+  if(visited.has(id))return;
+  const m=mechanics.get(id);
+  if(!m.method||!m.check||!Array.isArray(m.terms))fail('INVALID_METHOD: '+id);
+  m.requires.forEach(dep=>visit(dep,[...trail,id]));
+  visited.add(id);
+ }
+ for(const m of k.mechanics)visit(m.id);
+ for(const g of k.genres){
+  g.defaults.forEach(check);
+  if(!k.experiences.some(x=>x.id===g.experience)||!g.loop||!g.goal)fail('INVALID_GENRE: '+g.id);
+ }
+ for(const x of k.experiences)check(x.suggest);
+ for(const [a,b] of k.conflicts){check(a);check(b);}
+ for(const [when,a,b] of k.conditional){
+  if(!['3d','souls'].includes(when))fail('INVALID_CONDITION');
+  check(a);check(b);
+ }
+ return mechanics;
+}
+
+function mentions(text,m){
+ const hits=[];
+ for(const term of m.terms){
+  const pattern=/^[a-z]/.test(term)?'\\b'+term+'\\b':term;
+  for(const hit of text.matchAll(new RegExp(pattern,'gi'))){
+   const before=text.slice(0,hit.index),after=text.slice(hit.index+hit[0].length);
+   const negative=/(?:\bno|\bwithout|\bexclude|비)\s*$/i.test(before)||
+    /^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
+   hits.push({term,negative});
+  }
+ }
+ return hits;
+}
+
+export function infer(spec,k=knowledge){
+ const byId=validateGraph(k);
+ if(!spec||typeof spec.concept!=='string'||!spec.concept.trim()||spec.concept.length>4000)fail('INVALID_CONCEPT');
+ for(const key of Object.keys(spec))if(!['concept','title','id','engine','dimension','genres','experiences','required','forbidden','loop','goal','references'].includes(key))fail('UNKNOWN_FIELD: '+key);
+ for(const key of ['title','loop','goal'])if(spec[key]!==undefined&&(typeof spec[key]!=='string'||!spec[key].trim()))fail('INVALID_'+key);
+ for(const key of ['genres','experiences','required','forbidden','references']){
+  if(spec[key]!==undefined&&(!Array.isArray(spec[key])||!spec[key].every(v=>typeof v==='string'&&v.trim())))fail('INVALID_LIST: '+key);
+ }
+ const text=spec.concept.trim(),issues=[],warnings=[],assumptions=[];
+ const pick=(list,key)=>spec[key]===undefined?list.filter(x=>new RegExp(x.match,'i').test(text))
+  :unique(spec[key]).map(id=>list.find(x=>x.id===id)??fail('UNKNOWN_'+key+': '+id));
+ const genres=pick(k.genres,'genres');
+ const experiences=pick(k.experiences,'experiences');
+ if(!experiences.length&&spec.experiences===undefined){
+  for(const id of unique(genres.map(g=>g.experience)))experiences.push(k.experiences.find(x=>x.id===id));
+  if(experiences.length)assumptions.push('경험 목표는 장르에서 제안했다.');
+ }
+ const dimension=spec.dimension??(/3d|3차원|삼차원/i.test(text)?'3d':'2d');
+ const engine=spec.engine??(/godot|고도 엔진/i.test(text)?'godot':/웹|browser|phaser|web/i.test(text)?'web':dimension==='3d'?'godot':'web');
+ if(!['2d','3d'].includes(dimension)||!['web','godot'].includes(engine))fail('UNSUPPORTED_TARGET');
+ if(!spec.engine&&/unity|유니티|unreal|언리얼/i.test(text))issues.push('지원 엔진은 web과 godot이다. 대상 변경 여부를 결정한다.');
+ if(!spec.engine)assumptions.push('제안 실행 환경은 '+engine+'이다.');
+ if(!spec.dimension&&!/[23]d|[23]차원/i.test(text))assumptions.push('화면 차원은 '+dimension+'로 가정했다.');
+ const forbidden=new Set(spec.forbidden??[]),required=new Set(spec.required??[]);
+ for(const id of [...required,...forbidden])if(!byId.has(id))fail('UNKNOWN_MECHANIC: '+id);
+ const explicit=new Set([...required,...forbidden]);
+ for(const m of k.mechanics){
+  if(explicit.has(m.id))continue;
+  const hits=mentions(m.id==='combat'?text.replace(/자동\s*전투|전투는 자동|auto\s*battle/gi,' '):text,m);
+  if(hits.some(h=>h.negative))forbidden.add(m.id);
+  if(hits.some(h=>!h.negative))required.add(m.id);
+ }
+ const selected=new Map(),links=[],omitted=[];
+ const conditions=[dimension,...(/soulslike|소울라이크/i.test(text)?['souls']:[])];
+ function add(id,source,mandatory,trail=[]){
+  const pending=new Map(),edges=[];
+  function expand(key,chain){
+   if(forbidden.has(key))return [...chain,key].join(' → ');
+   if(chain.includes(key))fail('DEPENDENCY_CYCLE: '+key);
+   if(selected.has(key)||pending.has(key))return;
+   const m=byId.get(key);
+   const deps=[...m.requires,...k.conditional.filter(([c,a])=>conditions.includes(c)&&a===key).map(r=>r[2])];
+   for(const dep of unique(deps)){
+    const conflict=expand(dep,[...chain,key]);
+    if(conflict)return conflict;
+    edges.push({from:key,relation:m.requires.includes(dep)?'requires':'requires_if',to:dep});
+   }
+   pending.set(key,{...m,requires:unique(deps)});
+  }
+  const problem=expand(id,trail);
+  if(problem){
+   (mandatory?issues:omitted).push(source+' → '+problem+' (금지 조건)');
+   return;
+  }
+  for(const [key,value] of pending)selected.set(key,value);
+  links.push({from:source,relation:mandatory?'requires':'suggests',to:id},...edges);
+ }
+ for(const id of ['state','input','feedback',...required])add(id,'concept',true);
+ const hasAction=[...selected.keys()].some(id=>!['state','input','feedback'].includes(id));
+ for(const g of genres)for(const id of g.defaults)add(id,g.id,false);
+ for(const x of experiences)add(x.suggest,x.id,false);
+ for(const [a,b,note] of k.conflicts)if(selected.has(a)&&selected.has(b)){
+  warnings.push(note);links.push({from:a,relation:'conflicts_with',to:b});
+ }
+ if(selected.size<=3||(!genres.length&&!hasAction))issues.push('플레이어의 핵심 행동이 불분명하다. required에 메커닉을 지정한다.');
+ const viable=genres.filter(g=>g.defaults.every(id=>selected.has(id)));
+ const actions=[...selected.values()].filter(m=>!['state','input','feedback'].includes(m.id));
+ if(!viable.length&&actions.length)assumptions.push('선택된 행동을 연결한 임시 루프다. 성공 조건을 확인한다.');
+ const loop=spec.loop??(viable.length?viable.map(g=>g.loop).join(' / '):actions.map(m=>m.name).join(' → '));
+ const goal=spec.goal??(viable.length?viable.map(g=>g.goal).join(' / '):actions.length?'한 회차에서 '+actions.map(m=>m.name).join(', ')+' 행동을 완료하고 결과를 확인한다.':undefined);
+ const systems=k.systems.map(s=>({...s,members:s.members.filter(id=>selected.has(id))})).filter(s=>s.members.length);
+ for(const s of systems)for(const id of s.members)links.push({from:s.id,relation:'contains',to:id});
+ for(const g of genres)if(experiences.some(x=>x.id===g.experience))links.push({from:g.id,relation:'targets',to:g.experience});
+ return {version:3,systems,title:spec.title??text.slice(0,64),concept:text,references:spec.references??[],engine,dimension,
+  genres:genres.map(g=>g.id),experiences,required:[...required],forbidden:[...forbidden],mechanics:[...selected.values()],
+  links,loop,goal,issues,warnings,assumptions,omitted};
+}

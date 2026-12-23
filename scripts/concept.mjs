@@ -1,0 +1,85 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {infer,knowledge,validateGraph} from './lib/concept-graph.mjs';
+import {decompose} from './lib/concept-plan.mjs';
+import {contractHash} from './lib/execution.mjs';
+
+const json=v=>JSON.stringify(v,null,2)+'\n';
+const safe=value=>String(value).replace(/[\r\n]+/g,' ').replace(/[<>\[\]|]/g,x=>'&#'+x.charCodeAt(0)+';');
+const list=a=>a.length?a.map(v=>'- '+safe(v)).join('\n'):'- 없음';
+export function render(d,project){
+ const label=id=>knowledge.mechanics.find(m=>m.id===id)?.name??id;
+ const groups=d.genres.map(id=>knowledge.genres.find(g=>g.id===id).name);
+ const groupsText=groups.join(' + ')||'장르 미지정';
+ const lines=['# '+safe(d.title),'','> '+safe(d.concept),'',
+  '## 1. 제작 범위',groupsText+' · '+d.engine+' · '+d.dimension+' · 첫 플레이 가능한 구간',
+  '참고 작품은 디자인 의도를 파악하는 데만 사용한다. '+d.references.map(safe).join(', '),
+  '명시·감지한 요구 — '+(d.required.map(label).join(', ')||'별도 지정 없음'),
+  '금지 — '+(d.forbidden.map(label).join(', ')||'명시 없음'),
+  '## 2. 플레이 루프와 종료 조건',safe(d.loop||'결정 필요'),'첫 목표 — '+safe(d.goal??'결정 필요'),
+  '시작 → 행동 선택 → 결과 확인 → 목표 판정 → 재시작. 거부된 입력은 상태를 보존하고 이유를 표시한다.',
+  '## 3. 경험 가설과 검증',list(d.experiences.map(x=>x.name+' — '+x.behavior+'. '+x.measure+'.')),
+  '## 4. 메커닉과 시스템 계약',...d.systems.map(s=>'- '+s.name+' — '+s.members.map(label).join(', ')),
+  ...d.mechanics.map(m=>'### '+m.name+' ('+m.id+')\n'+m.method+'.\n\n선행 요소 — '+
+   (m.requires.map(label).join(', ')||'없음')+'\n\n검사 — '+m.check+'.'),
+  '## 5. 구현과 화면',d.engine==='web'?'브라우저 ES 모듈과 node:test. index.html에서 실행하고 터치 또는 키보드로 조작한다.':
+  'Godot 4 독립 프로젝트. main.tscn을 실행한다. 각 테스트는 SceneTree 스크립트로 작성하고 성공 시 HFGS_PASS 한 줄을 출력한 뒤 종료한다.',
+  d.dimension==='3d'?'카메라 가림, 대상 선택 거리, 충돌 경계를 플레이로 확인한다.':'상태 표시와 조작 영역이 겹치지 않도록 화면 크기별로 확인한다.',
+  '## 6. 판단이 필요한 사항','### 계획 차단',list(d.issues),'### 잠재적 충돌',list(d.warnings),'### 금지 조건으로 제외한 제안',list(d.omitted),'### 설계 가정',list(d.assumptions),
+  '## 7. 작업 순서'];
+ if(project)lines.push(project.tasks[0].design_context.contract,'대상 '+project.root+' · 외부 호출 상한 '+project.serial.budget.calls+'회',
+  ...project.levels.map((ids,i)=>'**'+(i+1)+'차** '+ids.join(' · ')),
+  ...project.steps.map(s=>'- '+s.task_id+' / '+s.route.tier+' / '+s.route.implementation+' / '+s.route.review+' / '+s.route.calls+'회'),
+  '순차 또는 병렬 계획 하나만 승인한다. 병렬 계획에는 로컬 커밋이 포함된다. 핵심 동작 테스트와 실제 입력·화면 증거를 확인하고 경험 가설은 사용자가 판정한다.');
+ else lines.push('차단 조건을 해결하고 계획을 다시 생성한다.');
+ return lines.join('\n\n')+'\n';
+}
+
+export function draft(input,{repo=process.cwd()}={}){
+ const spec=typeof input==='string'?{concept:input}:input;
+ const d=infer(spec);
+ const id=spec.id??'game-'+contractHash(spec).slice(0,12);
+ if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id))throw Error('INVALID_PROJECT_ID');
+ if(fs.existsSync(path.join(repo,'prototype',id)))d.issues.push('기존 prototype/'+id+' 경로를 보호하려면 새 id를 선택한다.');
+ const project=d.issues.length?null:decompose(d,id,repo);
+ return {id,status:project?'PROPOSED':'BLOCKED',design:d,project,markdown:render(d,project)};
+}
+export function emit(result,out,repo=process.cwd()){
+ const target=path.resolve(out);
+ const parent=fs.realpathSync(path.dirname(target));
+ const rel=path.relative(fs.realpathSync(repo),path.join(parent,path.basename(target)));
+ if(!rel||!(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep)))throw Error('PLAN_OUTSIDE_GAME_REPO_REQUIRED');
+ fs.mkdirSync(target,{mode:0o700});
+ const put=(name,value)=>fs.writeFileSync(path.join(target,name),typeof value==='string'?value:json(value),{flag:'wx',mode:0o600});
+ put('GDD.md',result.markdown);put('design.json',result.design);
+ const p=result.project;
+ if(!p)return;
+ fs.mkdirSync(path.join(target,'tasks'));
+ for(const task of p.tasks)put('tasks/'+task.task_id+'.json',task);
+ put('plan.json',{id:result.id,status:result.status,root:p.root,hierarchy:p.hierarchy,design_sha256:p.design_sha256,steps:p.steps,levels:p.levels,budget:p.serial.budget});
+ put('run.json',p.serial);put('parallel.json',p.parallel);
+}
+function main(args){
+ if(args.length===1&&args[0]==='--catalog'){validateGraph(knowledge);console.log(json(knowledge));return;}
+ const options={};
+ let concept;
+ for(let i=0;i<args.length;i++){
+  const k=args[i];
+  if(!k.startsWith('--')&&concept===undefined){concept=k;continue;}
+  if(!['--input','--out','--repo'].includes(k)||options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION '+k);
+  options[k]=args[++i];
+ }
+ if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY]');
+ const input=concept??JSON.parse(fs.readFileSync(options['--input'],'utf8'));
+ const repo=fs.realpathSync(options['--repo']??process.cwd());
+ const result=draft(input,{repo});
+ const out=path.resolve(options['--out']??path.join(repo,'..',result.id+'-plan'));
+ emit(result,out,repo);
+ console.log(json({out,status:result.status,id:result.id,issues:result.design.issues,warnings:result.design.warnings,
+  tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
+ if(!result.project)process.exitCode=1;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
+ try{main(process.argv.slice(2));}catch(e){console.error(e.message);process.exitCode=2;}
+}

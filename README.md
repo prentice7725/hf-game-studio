@@ -21,6 +21,16 @@ EXPERIMENT는 보호된 실험 카드와 별도 가설 판정을 사용하며, S
 
 [실행 계약](docs/lead/task.md#실행-계약-v1) · [인벤토리 검증 예제](examples/vnext-inventory/README.md)
 
+## Studio v3 컨셉 기획 (M1~M5)
+
+`$hf-game-studio 전투 없이 3D 유품을 조사하고 분류하는 차분한 게임의 GDD와 작업 계획을 만들어 줘`
+
+```sh
+node scripts/concept.mjs "전투 없이 3D 유품을 조사하고 분류하는 차분한 게임" --repo ../my-game
+```
+
+장르·경험·메커닉 관계에서 첫 플레이 구간을 정하고 의존성과 금지 조건을 검사합니다. 기존 게임 저장소 옆에 GDD와 HYBRID 카드, 순차·병렬 계획을 생성합니다. 기획은 로컬에서 동작합니다. 실제 연속 실행은 Codex 퍼시스턴스 모드에서 한 계획의 범위와 예산을 승인한 뒤 시작합니다. [입력 예시와 실행 절차](docs/lead/concept.md)
+
 ## 문샷 기획
 
 `$gs-moonshot 가방이 가득 찼을 때 버릴 물건을 고르는 재미를 세 가지 방식으로 바꿔 줘`처럼 요청합니다. 기존 선택을 깊게 만드는 **10X**, 핵심 규칙을 뒤집는 **Moonshot**, 제작 제약 하나를 풀어 보는 **Impossible**을 비교합니다.
