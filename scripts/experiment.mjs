@@ -189,5 +189,12 @@ function main(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
- try{process.exit(main());}catch(e){console.error('오류: '+e.message);process.exit(2);}
+ try{
+  if(process.argv[2]==='close'){
+   // Finish module initialization first: the collector also imports lintExperiment.
+   import('./lessons.mjs').then(({runLessons})=>{
+    console.log(JSON.stringify(runLessons(['collect',...process.argv.slice(3)]),null,2));
+   }).catch(e=>{console.error(e.message);process.exitCode=2;});
+  }else process.exit(main());
+ }catch(e){console.error('오류: '+e.message);process.exit(2);}
 }

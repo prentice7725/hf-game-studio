@@ -34,6 +34,7 @@ export function render(d,project){
   '## 6. 판단이 필요한 사항','### 계획 차단',list(d.issues),'### 잠재적 충돌',list(d.warnings),'### 금지 조건으로 제외한 제안',list(d.omitted),'### 설계 가정',list(d.assumptions),
   '## 7. 작업 순서'];
  if(project)lines.push(project.tasks[0].design_context.contract,'대상 '+project.root+' · 외부 호출 상한 '+project.serial.budget.calls+'회',
+  ...(project.tasks.at(-1).learning?['통합 작업의 검증된 플레이 결과를 로컬 지식 그래프에 자동 요약한다. 별도 판단이 필요한 기록은 검토 전까지 제외한다.']:[]),
   ...project.levels.map((ids,i)=>'**'+(i+1)+'차** '+ids.join(' · ')),
   ...project.steps.map(s=>'- '+s.task_id+' / '+s.route.tier+' / '+s.route.implementation+' / '+s.route.review+' / '+s.route.calls+'회'),
   '순차 또는 병렬 계획 하나만 승인한다. 병렬 계획에는 로컬 커밋이 포함된다. 핵심 동작 테스트와 실제 입력·화면 증거를 확인하고 경험 가설은 사용자가 판정한다.');
@@ -84,13 +85,13 @@ export async function draftSemantic(input,options={}){
  return result;
 }
 
-export function draft(input,{repo=process.cwd(),library,research=true,index,lessons=true}={}){
+export function draft(input,{repo=process.cwd(),library,research=true,index,lessons=true,learn=true}={}){
  const spec=typeof input==='string'?{concept:input}:input;
  const d=infer(spec,knowledge,research?(index??graph(library,[],lessons)):null);
  const id=spec.id??'game-'+contractHash(spec).slice(0,12);
  if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id))throw Error('INVALID_PROJECT_ID');
  if(fs.existsSync(path.join(repo,'prototype',id)))d.issues.push('기존 prototype/'+id+' 경로를 보호하려면 새 id를 선택한다.');
- const project=d.issues.length?null:decompose(d,id,repo);
+ const project=d.issues.length?null:decompose(d,id,repo,{learn,library:library??process.env.HFGS_LESSON_LIBRARY});
  return {id,status:project?'PROPOSED':'BLOCKED',design:d,project,markdown:render(d,project)};
 }
 export function emit(result,out,repo=process.cwd()){
@@ -111,25 +112,26 @@ export function emit(result,out,repo=process.cwd()){
 async function main(args){
  if(args.length===1&&args[0]==='--catalog'){validateGraph(knowledge);console.log(json(knowledge));return;}
  const options={};
- let research=true,lessons=true,semantic='auto';
+ let research=true,lessons=true,learn=true,semantic='auto';
  let concept;
  for(let i=0;i<args.length;i++){
   const k=args[i];
   if((k==='--semantic'||k==='--no-semantic')&&semantic==='auto'){
    semantic=k==='--semantic'?'required':'off';continue;
   }
+  if(k==='--no-learning'&&learn){learn=false;continue;}
   if(k==='--no-lessons'&&lessons){lessons=false;continue;}
   if(k==='--no-research'&&research){research=false;continue;}
   if(!k.startsWith('--')&&concept===undefined){concept=k;continue;}
   if(!['--input','--out','--repo','--library'].includes(k)||options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION '+k);
   options[k]=args[++i];
  }
- if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research] [--no-lessons] [--semantic | --no-semantic]');
+ if(Boolean(concept)===Boolean(options['--input']))throw Error('concept.mjs "컨셉" | --input brief.json [--repo GAME] [--out NEW_DIRECTORY] [--library DIR | --no-research] [--no-lessons] [--no-learning] [--semantic | --no-semantic]');
  const input=concept??JSON.parse(fs.readFileSync(options['--input'],'utf8'));
  const repo=fs.realpathSync(options['--repo']??process.cwd());
  if(!research&&options['--library'])throw Error('CONFLICTING_LIBRARY_OPTIONS');
  if(!research&&semantic==='required')throw Error('CONFLICTING_SEARCH_OPTIONS');
- const result=await draftSemantic(input,{repo,research,lessons,semantic,library:options['--library']});
+ const result=await draftSemantic(input,{repo,research,lessons,learn,semantic,library:options['--library']});
  const out=path.resolve(options['--out']??path.join(repo,'..',result.id+'-plan'));
  emit(result,out,repo);
  console.log(json({out,status:result.status,id:result.id,issues:result.design.issues,warnings:result.design.warnings,

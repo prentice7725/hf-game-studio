@@ -20,7 +20,7 @@ const fail=reason=>{throw Error(reason);};
 const norm=s=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
 const unique=arr=>[...new Set(arr)];
 const label=s=>typeof s==='string'&&norm(s)&&s.length<=120&&!/[\x00-\x1f<>]/.test(s);
-export const libraryPath=()=>path.join(process.env.HFGS_HOME||path.join(os.homedir(),'.hf-game-studio'),'references-v1');
+export const libraryPath=(env=process.env)=>env.HFGS_LESSON_LIBRARY||path.join(env.HFGS_HOME||path.join(os.homedir(),'.hf-game-studio'),'references-v1');
 
 // The note remains compatible with experiment.mjs. Only explicitly bound findings
 // become edges. Never join unrelated games simply because they share a note.

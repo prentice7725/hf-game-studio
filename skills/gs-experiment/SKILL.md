@@ -129,4 +129,6 @@ node $HFGS/scripts/experiment.mjs lint design/experiments/EXP-NNN-<slug>.json --
 
 닫은 뒤 lint를 다시 돌린다(측정마다 결과가 있는지 본다).
 
-다음 프로젝트에 재사용할 때는 승인한 판정을 바꾸지 않고 설치 경로의 docs/lead/concept.md에 따라 요약 파일을 만든다. `node $HFGS/scripts/lessons.mjs record EXP-001.json meta.json --repo .`으로 지지·기각·판단 유보 결과를 등록한다. 기각을 성공으로 바꾸거나 측정하지 않은 플레이 반응을 추측하지 않는다.
+M9에서는 실험 작업의 learning에 프로젝트 분류를 넣어 experiment_result 기록과 함께 요약을 수집한다. 별도 카드만 사용하는 경우 사용자 확인 뒤 verdict를 작성하고 리드가 `node $HFGS/scripts/experiment.mjs close EXP-001.json --repo .`로 검사와 수집을 함께 수행한다. 분류와 측정값을 동일하게 유지한다. 대기 항목은 일괄 검토한다. 카드 종료 승인과 학습 승인은 구분한다.
+
+M8 방식으로 개별 등록할 때는 승인한 판정을 바꾸지 않고 설치 경로의 docs/lead/concept.md에 따라 요약 파일을 만든다. `node $HFGS/scripts/lessons.mjs record EXP-001.json meta.json --repo .`으로 지지·기각·판단 유보 결과를 등록한다. 기각을 성공으로 바꾸거나 측정하지 않은 플레이 반응을 추측하지 않는다.

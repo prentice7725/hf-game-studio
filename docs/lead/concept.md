@@ -131,6 +131,69 @@ node "$HFGS/scripts/lessons.mjs" query --genre management --mechanic trade
 - design.json의 lessons와 links, plan.json의 단계별 lessons, 작업 카드의 prior_results에서 ID를 대조한다. 통합 카드의 AC2에는 재현 검사, AC4에는 새 사용자 평가를 요구한다. 과거의 평가를 이번 게임의 승인에 사용하지 않는다.
 - `--no-lessons`는 과거 프로젝트 기록만 제외한다. `--no-semantic`은 벡터 검색을 끄고 장르·메커닉 연결은 유지한다. `--no-research`는 세 검색을 모두 끈다.
 
+## M9 종료 시 자동 정리와 일괄 검토
+
+### 자동 수집 경로
+
+- 새 컨셉에서 생성한 통합 카드는 `learning` 분류를 포함한다. `task.mjs evidence`로 현재 검증본에 실제 playtest 또는 human 증거를 기록하면 요약도 함께 처리한다. AC2는 전체 진행 상태, AC4는 사용자 평가로 분리한다. 여러 메커닉을 한꺼번에 검증한 결과를 각각의 성공으로 확대하지 않는다. 사용자 본인이 이미 내린 판정은 같은 뜻으로 다시 묻지 않는다.
+- 직접 만든 작업과 EXPERIMENT 작업에는 시작 전에 아래 분류를 작업 카드의 `learning`에 넣는다. 유효한 experiment_result를 기록하면 측정값을 자동 정리한다. 이후 동일한 카드와 측정값으로 닫은 결과는 중복 저장하지 않는다. 기존 검증본, 작업 범위, 실험 승인, 카드 종료와 게임 완료 판정은 유지한다. 지식 그래프 등록만으로 어떤 승인도 대체할 수 없다.
+- 독립 플레이테스트의 리드는 보고서를 완성하는 즉시 collect를 실행한다. 실험 카드만 사용하는 경우에는 사용자 확인 후 verdict를 작성하고 close를 실행한다. close는 완성된 카드를 검사하고 수집한다. 카드를 수정하지 않는다. lint는 읽기 전용이다. 파일을 상시 감시하는 프로세스는 없다.
+
+### 한 번 정할 분류
+
+독립 보고서에서는 게임의 `design/learning.json`을 사용한다. 실행별로 `--profile FILE`을 지정할 수도 있다. 등록할 때마다 별도 요약 파일을 작성할 필요가 없다.
+
+```json
+{
+  "project": "dawn-market",
+  "genre": "management",
+  "mechanic": "state",
+  "targets": {
+    "choice": {
+      "mechanic": "trade",
+      "hypothesis": "매입과 판매가 다음 턴의 자금과 재고를 바꾼다."
+    },
+    "EXP-001": {
+      "mechanic": "trade",
+      "retest": "시드 묶음별로 두 전략의 수입 차이를 다시 측정한다."
+    }
+  }
+}
+```
+
+project는 3~64자 영문 소문자로 시작하며 영문 소문자, 숫자, 하이픈을 쓴다. genre와 mechanic은 카탈로그 ID다. targets의 키는 loop, choice, retry, 실험 ID 또는 작업 AC다. 개별 항목에 genre, mechanic, hypothesis, retest, review를 덮어쓸 수 있다. review를 true로 지정하면 수동 검토를 요청한다. 분류가 없으면 독립 보고서는 저장소 경로의 해시로 프로젝트를 구분하고 빠진 분류만 묻는다. 프로젝트를 옮길 계획이면 고정 project를 지정한다.
+
+```sh
+node "$HFGS/scripts/lessons.mjs" collect report.json --repo .
+node "$HFGS/scripts/experiment.mjs" close design/experiments/EXP-001.json --repo .
+node "$HFGS/scripts/lessons.mjs" pending
+node "$HFGS/scripts/lessons.mjs" resolve answers.json
+```
+
+collect는 여러 보고서와 종료 카드를 한 번에 받는다. M8의 증거 형식과 해시 검사를 사용한다. 정상 건은 즉시 SAVED가 되고 재수집하면 EXISTS가 된다. 증거가 없는 unknown은 NO_EVIDENCE다. 잘못된 해시, 미검증 파일, 열린 카드 등은 ERROR로 분리하고 나머지를 계속 처리한다. 이때 collect는 종료 코드 1을 반환한다. task.mjs evidence는 원래 증거 저장 후 별도의 learning.status를 반환한다. ERROR는 원인을 고쳐 같은 증거로 재시도한다. 오류를 승인으로 해소하지 않는다.
+
+### 검토가 필요한 경우
+
+CLASSIFY는 장르 또는 메커닉 누락, INCONCLUSIVE는 판정 유보, HUMAN_INTERPRETATION은 사람 측정이 포함된 실험, CONFLICT는 이전 같은 장르·메커닉·가설의 반대 판정, REQUESTED는 명시적인 검토 요청이다. 한 항목에 여러 이유가 있을 수 있다.
+
+리드는 작업마다 질문하지 않는다. 사용자 결정이 필요한 시점이나 실행 종료에 pending의 프로젝트, 가설, 결과, 재검사 방법, 이유를 한 표에 모아 보여 준다. 해당 프로젝트의 항목에 대해 사용자가 명시적으로 선택한 답만 answers.json에 넣는다. ID는 대기열의 전체 해시다.
+
+```json
+[
+  {"id":"첫 항목의 전체 ID","decision":"approve"},
+  {"id":"두 번째 항목의 전체 ID","decision":"dismiss"},
+  {"id":"분류가 모두 비어 있는 항목의 전체 ID","decision":"approve","genre":"management","mechanic":"trade"}
+]
+```
+
+approve는 검토한 기록을 그대로 저장한다. 분류가 비어 있으면 빈 필드만 채운다. 기각이나 판단 유보를 성공으로 바꿀 수 없다. dismiss는 그래프에서 제외한다. 답하지 않은 항목은 대기열에 남는다. 오래된 ID, 중복 답변, 판정 변경은 거부한다. 검토 대상은 수집 시점에 검증한 요약과 근거 해시의 스냅샷이다.
+
+### 공유와 끄기
+
+프로젝트 전용 그래프는 계획과 실행, 수집과 승인에 같은 절대 경로를 `HFGS_LESSON_LIBRARY`로 설정한다. collect, pending, resolve, close는 `--library DIR`도 받는다. 지정한 경로로 계획을 생성했다면 실행 시 경로 해시가 일치해야 기록된다. 검토 대기열은 라이브러리의 lesson-review-v1, 공개된 기록은 lessons-v1에 분리한다. 자동 수집은 프로필의 가설과 재검사 문구, 고정된 결과 문구, 단위가 있는 수치 일부와 해시를 사용한다. 프로필에는 다른 게임에 공유해도 되는 내용만 적는다. 사람의 자유 입력과 원본 로그는 복사하지 않는다.
+
+`concept.mjs --no-learning`은 새 카드의 자동 저장을 끈다. 기존 기록을 읽지 않으려면 `--no-lessons`도 지정한다. 이전 카드에 learning이 없으면 기존 동작을 유지한다.
+
 ## 생성 단계와 판정
 
 1. M1은 [용어 목록](../../scripts/lib/game-knowledge.json)의 장르, 시스템, 메커닉, 경험 ID를 사용한다. 한국어와 영어 키워드 중심이며 자유 문장의 모든 의미를 판독하지는 못한다.
