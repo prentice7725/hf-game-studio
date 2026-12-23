@@ -327,7 +327,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  const integration=tasks.map(t=>{
   // 합친 트리에서 작업 파일이 plan을 통과하지 못하는 것도 통합 실패다(이미 옮긴 뒤라 던지지 않고 결과로 남긴다).
   let r;
-  try{r=check(t.input,{repo:root,env,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
+  try{r=check(t.input,{repo:root,integrationPreview:!!previewRoot,env,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
   catch(e){r={ok:false,static_results:[],results:[],error:e.message};}
   t.state.land.integration={at:new Date().toISOString(),ok:r.ok};
   if(!previewRoot)writeState(t.state,env);

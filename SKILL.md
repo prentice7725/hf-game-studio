@@ -10,6 +10,8 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
+Codex Persistent에서는 게임 작업 전 [멀티 세션](docs/lead/sessions.md)의 `sessions.mjs status`로 작업표를 찾는다. 역할을 받으면 참여하고 배정된 워크트리에서만 작업한다.
+
 Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 순차 실행은 단계 전환과 리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에서 남은 작업을 기록한다.
 
 ## 경계
@@ -46,7 +48,7 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 여러 작업을 동시에(웨이브, 시험 중)
 
-서로 기다릴 것이 없고 범위가 겹치지 않는 작업이 여럿이면, 사용자가 동의할 때 작업마다 다른 워크트리에서 워커(리드와 같은 모델)가 동시에 할 수 있다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
+독립 작업은 사용자 동의 후 같은 모델 워커가 별도 워크트리에서 병행한다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
 
 ## 작업 종류(kind)
 
