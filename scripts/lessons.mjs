@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {contractHash,fileHash,normalizeEvidence} from './lib/execution.mjs';
+import {closedData,readings,experimentSummary,observationData,pending,resolveBatch,submit,summarize} from './lib/lesson-flow.mjs';
 import {executionState} from './task.mjs';
 import {lintExperiment} from './experiment.mjs';
 import {libraryPath} from './lib/reference-graph.mjs';
@@ -34,8 +35,7 @@ function taskResult(input,ac,repo,env,type){
  if(matches.length!==1)throw Error('CURRENT_OBSERVATION_REQUIRED');
  const r=matches[0],item=normalizeEvidence(r,state.plan,repo);
  if(item.type==='playtest'&&(item.sha256!==r.sha256||!item.inputs.length))throw Error('PLAYTEST_EVIDENCE_CHANGED');
- return {kind:r.type,outcome:item.decision==='confirmed'?'supported':'refuted',
-  source:contractHash(['task',input.task_id,state.verify.id,ac,r.type]),proof:contractHash(item)};
+ return observationData(input,state,item);
 }
 export function record(file,meta,{repo=process.cwd(),library=libraryPath(),env=process.env,check,ac,type}={}){
  checkMeta(meta);
@@ -54,25 +54,66 @@ export function record(file,meta,{repo=process.cwd(),library=libraryPath(),env=p
   if(!doc.verdict)throw Error('CLOSED_EXPERIMENT_REQUIRED');
   const errors=lintExperiment(doc,{repo,file});
   if(errors.length)throw Error('INVALID_EXPERIMENT: '+errors.join('; '));
-  data={kind:doc.measures.some(m=>m.type==='human')?'human-experiment':doc.rung,outcome:doc.verdict.result,source:contractHash(['experiment',doc.id]),proof:contractHash(doc)};
+  data=closedData(doc);
  }
  return saveLesson(library,{...meta,...data});
 }
 
-function main([cmd,...args]){
+// Standalone reports and closed experiments share the task evidence queue.
+// Only controlled metadata and numeric measurements can leave the project.
+export function collect(files,{library=libraryPath(),repo=process.cwd(),profile}={}){
+ repo=fs.realpathSync(repo);
+ const config=path.join(repo,'design','learning.json');
+ const defaults=profile??(fs.existsSync(config)?read(config):{project:'game-'+contractHash(repo).slice(0,12)});
+ const items=[];
+ function attempt(index,selector,fn){
+  try{items.push({index,selector,...fn()});}
+  catch(e){items.push({index,selector,status:'ERROR',error:e.message});}
+ }
+ files.forEach((file,index)=>{
+  let doc;
+  try{doc=read(file);}catch(e){items.push({index,status:'ERROR',error:e.message});return;}
+  if(doc?.checks){
+   for(const check of ['loop','choice','retry'])attempt(index,check,()=>{
+    const item=doc.checks.find(x=>x.id===check);
+    if(item?.status==='unknown'&&!item.evidence)return {status:'NO_EVIDENCE'};
+    const data=playtest(doc,check,path.dirname(file));
+    return submit(library,summarize(data,defaults,check,check,readings(item.observed)));
+   });
+  }else attempt(index,'experiment',()=>{
+   if(!doc?.verdict)throw Error('CLOSED_EXPERIMENT_REQUIRED');
+   const errors=lintExperiment(doc,{repo,file});
+   if(errors.length)throw Error('INVALID_EXPERIMENT: '+errors.join('; '));
+   return submit(library,experimentSummary(doc,defaults));
+  });
+ });
+ return {items,pending:pending(library)};
+}
+
+export function runLessons([cmd,...args]){
  const opts={},files=[];
  for(let i=0;i<args.length;i++){
   if(!args[i].startsWith('--')){files.push(args[i]);continue;}
   const key=args[i].slice(2);
-  if(!['repo','library','check','ac','type','genre','mechanic'].includes(key)||opts[key]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION');
+  if(!['repo','library','profile','check','ac','type','genre','mechanic'].includes(key)||opts[key]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION');
   opts[key]=args[++i];
  }
+ const library=opts.library??libraryPath();
+ const only=(...keys)=>Object.keys(opts).every(k=>k==='library'||keys.includes(k));
+ if(cmd==='pending'&&!files.length&&only())return pending(library);
+ if(cmd==='resolve'&&files.length===1&&only())return resolveBatch(library,read(files[0]));
+ if(cmd==='collect'&&files.length&&only('repo','profile')){
+  const result=collect(files,{...opts,profile:opts.profile?read(opts.profile):undefined});
+  if(result.items.some(i=>i.status==='ERROR'))process.exitCode=1;
+  return result;
+ }
+ if(opts.profile)throw Error('INVALID_PROFILE_OPTION');
  if(cmd==='record'&&files.length===2&&!opts.genre&&!opts.mechanic)return record(files[0],read(files[1]),opts);
  if(cmd==='query'&&!files.length&&!opts.ac&&!opts.type&&!opts.check&&!opts.repo)
   return lessons(opts.library??libraryPath()).filter(r=>(!opts.genre||opts.genre===r.genre)&&(!opts.mechanic||opts.mechanic===r.mechanic));
- throw Error('lessons.mjs record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | query [--genre ID] [--mechanic ID] [--library DIR]');
+ throw Error('lessons.mjs collect SOURCE.json ... [--profile FILE] | pending | resolve ANSWERS.json | record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | query [--genre ID] [--mechanic ID] [--library DIR]');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
- try{console.log(JSON.stringify(main(process.argv.slice(2)),null,2));}
+ try{console.log(JSON.stringify(runLessons(process.argv.slice(2)),null,2));}
  catch(e){console.error(e.message);process.exitCode=2;}
 }

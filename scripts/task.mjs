@@ -29,6 +29,8 @@ import {criticalPaths,hybridDispatch} from './lib/hybrid.mjs';
 import {checkContext,receipt} from './lib/review-cycle.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
+import {onObservation} from './lib/lesson-flow.mjs';
+import {libraryPath} from './lib/reference-graph.mjs';
 import {lintExperiment} from './experiment.mjs';
 import {isReview} from '../tools/quality-review.mjs';
 import {readSteps} from '../tools/screenshot.mjs';
@@ -821,9 +823,21 @@ export function executionState(input,{repo,env,root,host,git}){
 export function recordEvidence(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut,record}={}){
  const {state,current}=executionState(input,{repo,env,root,host,git});
  if(!current||!state.verify.ok||state.held)fail('VERIFICATION_CHANGED: 현재 검증본이 필요함');
- const item={...normalizeEvidence(record,state.plan,repo),verification_id:state.verify.id,at:new Date().toISOString()};
+ const normalized=normalizeEvidence(record,state.plan,repo);
+ const item={...normalized,verification_id:state.verify.id,at:new Date().toISOString()};
  state.observations=[...(state.observations??[]).filter(r=>r.verification_id!==item.verification_id||r.ac!==item.ac||r.type!==item.type),item];
  writeState(state,env);
+ if(input.learning&&['human','playtest','experiment_result'].includes(item.type)){
+  try{
+   const library=libraryPath(env);
+   if(input.learning_library_sha256&&contractHash(path.resolve(library))!==input.learning_library_sha256)
+    throw Error('SET_HFGS_LESSON_LIBRARY');
+   return {...item,learning:onObservation(input,state,normalized,library)};
+  }catch(e){
+   // Keep the actual task evidence even if the separate library needs repair.
+   return {...item,learning:{status:'ERROR',error:e.message}};
+  }
+ }
  return item;
 }
 export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){

@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {pending as lessonReviews} from './lib/lesson-flow.mjs';
+import {libraryPath} from './lib/reference-graph.mjs';
 import {hybridDispatch} from './lib/hybrid.mjs';
 import {completionPolicy,usage,limitReason} from './lib/review-cycle.mjs';
 import {contractHash,planContract} from './lib/execution.mjs';
@@ -40,6 +42,7 @@ export function campaign(file,{repo=process.cwd(),env=process.env}={}){
   return {task,input,p,calls};
  });
  const summary={id:spec.id,repo,budget:spec.budget,allocated,phases:phases.map(({task,input,p,calls})=>({
+  ...(input.learning?{learning:input.learning,learning_library_sha256:input.learning_library_sha256}:{}),
   task,task_id:p.task_id,objective:p.objective,scope:p.scope,exceptions:p.allow_out_of_scope,
   ...(p.execution.hybrid?{hybrid:p.execution.hybrid}:{}),mode:p.execution.mode,review:p.execution.review,team:p.team,calls,criteria:p.success_criteria,
   input_sha256:contractHash(input),plan_sha256:planContract(p)
@@ -72,8 +75,18 @@ function execute(command,file,arg,options={},concurrent){
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
  fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
  const unlock=()=>fs.unlinkSync(lock);
- if(concurrent)return Promise.resolve().then(advance).finally(unlock);
- try{return advance();}finally{unlock();}
+ // Publishing memories is independent of the existing execution and human gates.
+ function withReviews(result){
+  if(command!=='status'&&!['NEEDS_USER','CHECKPOINT','DONE'].includes(result.status))return result;
+  const projects=new Set(phases.map(p=>p.input.learning?.project).filter(Boolean));
+  if(!projects.size)return result;
+  try{
+   const reviews=lessonReviews(libraryPath(env)).filter(r=>projects.has(r.row.project));
+   return reviews.length?{...result,lesson_reviews:reviews}:result;
+  }catch(e){return {...result,lesson_review_error:e.message};}
+ }
+ if(concurrent)return Promise.resolve().then(advance).then(withReviews).finally(unlock);
+ try{return withReviews(advance());}finally{unlock();}
  function advance(){
   const save=()=>{
    const tmp=stateFile+'.tmp';

@@ -13,7 +13,11 @@ description: 게임 빌드의 첫 플레이, 선택과 결과, 실패 후 복귀
 - retry에서 의도적 실패 후 재시작하고 상태 초기화, 중복 보상과 복귀 비용을 확인한다. 실제 실행 로그가 없으면 재현 절차만 제안한다.
 - 직접 확인한 증거만 사용한다. 파일명이나 설명만으로 이미지·소리·실행 결과를 추측하지 않는다. 배정된 읽기 전용 전문가는 제공받은 자료만 검토하고 추가 실행은 총괄에 요청한다.
 
-## M8 결과 재사용
+## M9 자동 정리
+
+독립 보고서는 build와 checks, 실행한 항목의 evidence와 sha256을 남긴 직후 리드가 `node $HFGS/scripts/lessons.mjs collect report.json --repo .`를 실행한다. learning이 있는 작업은 task.mjs evidence 응답을 확인하고 같은 실행을 중복 수집하지 않는다. 리드는 대기 항목을 다른 판단 요청과 모아 확인한다. 실행하지 않은 검사는 증거 없는 unknown으로 둔다. 읽기 전용 전문가는 관찰만 보고한다. 절차는 설치 경로의 docs/lead/concept.md를 따른다.
+
+## M8 개별 수동 등록
 
 재사용 요청이 있으면 실행한 빌드 식별자를 최상위 build에, 등록할 checks 항목에 실제 증거 파일 경로 evidence와 그 파일의 소문자 SHA-256인 sha256을 적는다. 시드, 시작 상태, 입력 순서와 관찰값을 로그에 남긴다. 실행하지 않은 항목은 pass나 fail로 만들지 않는다. 사용자 평가와 자동 재생을 구분한다. 설치 경로의 docs/lead/concept.md에 따라 리드가 요약을 검토해 `node $HFGS/scripts/lessons.mjs record report.json meta.json --check choice`로 등록한다. 읽기 전용 전문가는 등록하지 않는다.
 

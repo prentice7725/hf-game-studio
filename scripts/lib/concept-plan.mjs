@@ -9,7 +9,7 @@ const runner=fileURLToPath(new URL('../check-slice.mjs',import.meta.url));
 
 // Decompose the playable slice into engine-specific methods. A primitive owns
 // its implementation and test; only the integration method writes the entry scene.
-export function decompose(d,id,repo){
+export function decompose(d,id,repo,{learn=true,library}={}){
  const godot=d.engine==='godot',ext=godot?'gd':'mjs',root='prototype/'+id;
  const steps=[],tasks=[],plans=[],known=new Set();
  const file=key=>root+'/'+key+'.'+ext;
@@ -57,6 +57,13 @@ export function decompose(d,id,repo){
   const task={design_context,...(lessons.length?{prior_results:lessons}:{}),...(refs.length?{reference_evidence:refs}:{}),task_id:taskId(key),kind:'code',objective,scope:{paths},after:needs.map(taskId),
    context_docs:[],change_profile:'FEATURE',success_criteria:success,acceptance_commands:[check],acceptance_map:{AC1:[check]},
    execution:{version:1,mode:'HYBRID',evidence,...(visual?{risk:'release'}:{})}};
+  if(visual&&learn){
+   // Integration tests cover the loop, not every individual mechanic.
+   task.learning={project:id.length>=3?id:'game-'+id,genre:d.genres.length===1?d.genres[0]:null,
+    mechanic:'state',targets:{AC2:{hypothesis:'시작부터 목표 달성과 재시작까지 진행할 수 있다.',retest:'실제 입력으로 목표 달성 후 재시작하고 초기 상태를 대조한다.'},
+     ...(evidence.AC4?{AC4:{mechanic:'feedback',hypothesis:'사용자 플레이에서 의도한 경험이 확인된다.'}}:{})}};
+   if(library)task.learning_library_sha256=contractHash(path.resolve(library));
+  }
   const p=plan(task,{repo,host:'codex',baselineWarning:false});
   if(p.unclassified.length)throw Error('UNCLASSIFIED: '+key);
   tasks.push(task);plans.push(p);known.add(key);
