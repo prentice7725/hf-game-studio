@@ -10,6 +10,7 @@ import {describePlan,waves,open,land,gitOut,worktreePath} from '../wave.mjs';
 import {readState,writeState,homeDir,dirtyPaths,hashFiles,start,finish} from '../task.mjs';
 import {contractHash,planContract,callDirectory,approvedCalls} from './execution.mjs';
 import {worktreeStatus,checkLinkedTree} from './git-state.mjs';
+import {authority} from './delegation.mjs';
 import {requireMode} from './persistent-host.mjs';
 
 export function parallelPlan(config,phases,repo){
@@ -140,9 +141,10 @@ function verifyPublication(repo,items,records){
   ' — 검증한 워커 파일을 같은 경로에 바이트 그대로 복원하고 git add -- <복원 경로> 후 스테이징 차이가 없는지 확인하세요. 단일 작업은 retry TASK_ID, 일괄 작업은 next로 재개하세요. 새 커밋을 만들지 마세요.');
 }
 
-function publish({repo,env,state,save},items,{base,revision,records},fresh=false){
+function publish({repo,env,state,save,dir},items,{base,revision,records},fresh=false){
  const current=clean(repo,state.branch);
  if(current!==(fresh?base:revision))throw Error('PARALLEL_BASE_CHANGED');
+ if(state.delegation)authority(dir,state);
  if(current!==revision)gitOut(repo,['merge','--ff-only',revision]);
  if(clean(repo,state.branch)!==revision)throw Error('PUBLISH_CHANGED');
  verifyPublication(repo,items,records);
@@ -284,6 +286,8 @@ function collect(ctx,phase,job){
 
 function prepare(ctx,phase,job){
  const {repo,env,state}=ctx;
+ if(state.delegation&&authority(ctx.dir,state,job.id)&&Object.hasOwn(state.delegation.held,job.id))
+  throw Error('DELEGATION_APPROVAL_REQUIRED: '+state.delegation.held[job.id]);
  if(!job.path){
   const dir=worktreePath(repo,job.id,env);
   if(fs.existsSync(dir)||readState(job.id,env))throw Error('WORKER_PATH_TAKEN');
@@ -385,7 +389,9 @@ export function parallelRun(ctx){
   state.branch=config.branch;
   state.head=clean(repo,state.branch);
   state.jobs=config.graph.map(node=>({...node,status:'QUEUED',
-   binding:{digest:state.digest,calls:byId.get(node.id).calls,...(state.session?
+   ...(state.delegation&&Object.hasOwn(state.delegation.held,node.id)?
+    {status:'BLOCKED',error:'DELEGATION_APPROVAL_REQUIRED: '+state.delegation.held[node.id]}:{}),
+   binding:{digest:state.digest,...(state.delegation?{grant:state.delegation.id}:{}),calls:byId.get(node.id).calls,...(state.session?
     {session:state.session,role:state.assignments[node.id]}:{thread:state.thread})}}));
   save();
  }

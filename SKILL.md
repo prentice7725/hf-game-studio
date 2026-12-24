@@ -10,18 +10,18 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-Codex Persistent에서는 게임 작업 전 [멀티 세션](docs/lead/sessions.md)의 `sessions.mjs status`로 작업표를 찾는다. 역할을 받으면 참여하고 배정된 워크트리에서만 작업한다.
+Codex Persistent에서 [멀티 세션·M12 전결](docs/lead/sessions.md)은 `sessions.mjs status`로 확인한다. 전결된 새 계획은 `register`하고 담당 역할로 참여해 배정된 워크트리에서만 작업한다.
 
 Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 순차 실행은 단계 전환과 리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에서 남은 작업을 기록한다.
 
 ## 경계
 
-- **커밋·푸시는 사용자가 시킬 때만 한다.** 이전 변경이 리뷰에 섞이지 않도록 다음 start 전에 미승인 커밋만 묻는다.
+- **커밋·푸시는 사용자가 시킬 때만 한다.** 작업표·전결로 승인된 로컬 통합은 다시 묻지 않는다. 미승인 커밋은 다음 start 전에 묻고 푸시는 별도 승인받는다.
 - **변경은 `scope.paths` 안에서만 한다.** 작업 파일과 작업 중 메모는 게임 저장소 밖(`~/.hf-game-studio/` 아래 등)이나 `.gitignore`된 곳에 둔다.
 - **검사 기준 파일은 고치지 않는다.** 스키마, 애셋 매니페스트, 용어집, 정적 검사 설정, 참조 이미지는 범위에 넣을 수 없고 verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
 - **그림과 소리는 사용자가 보고 듣고 승인한다.** `assets.mjs pick TASK.json N --sha256 HASH --approved`는 사용자의 승인을 받은 후보 해시로만 실행한다. 리드가 임의로 승인하지 않는다. 승인 전 애셋은 아틀라스나 장면에 넣지 않는다.
 - **전문가는 읽기 전용이다.** 결과는 리드가 검수해 범위 안 파일로 쓴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 답을 버린다).
-- **요청이 설계 문서와 어긋나면 사용자가 정한다.** GDD의 "범위 밖"에 있는 기능을 요청받는 등 요청과 `design/` 문서가 맞지 않으면 어느 쪽을 따를지 사용자에게 묻는다. 요청을 따르기로 하면 리드가 설계 문서를 먼저 고쳐 마일스톤 준비 변경에 넣는다(작업의 `scope.paths`에는 넣지 않는다).
+- **요청이 설계 문서와 어긋나면 사용자가 정한다.** 요청과 `design/` 문서 중 무엇을 따를지 묻는다. 요청을 따르면 설계 문서를 먼저 고쳐 마일스톤 준비 변경에 넣는다(작업의 `scope.paths`에서 제외).
 - **새 용어와 넓어지는 구조는 사용자가 정한다.** 작가가 낸 새 고유명사는 사용자에게 물어 용어집에 넣을지 정한다. verify가 구조 변경을 "차단"이나 "승인 필요"로 알리면 그 구조가 요청에 정말 필요한지 사용자에게 묻는다.
 - **설계 문서는 통째로 읽지 않는다.** 작업 파일의 `context_sections`에 적은 섹션만 읽는다.
 - **Claude·Codex는 세션 모델을 감지한다.** 모델 미감지 시 실제 `HFGS_HOST_MODEL`을 지정한다. 호스트 충돌 시 Claude는 `HFGS_HOST=claude`, 그 외는 `HFGS_HOST=codex|agy|gemini`를 쓴다. Gemini 전문가 요청은 사용자가 고른 `agy` 또는 `api`를 `team.gemini_backend`에 지정한다. 개인 구독으로 agy 자동 호출을 하지 않는다.

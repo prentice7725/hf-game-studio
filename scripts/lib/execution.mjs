@@ -113,6 +113,11 @@ export function reserveStudioCall(state,home,env=process.env,kind="studio",scope
  let session;
  if(state.campaign?.session)session=checkSession(state,home,env,{working:true});
  else if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
+ if(session?.policy){
+  const route=session.policy.review;
+  if(kind!=='review'||!scope||!route||route.reviewer!==scope.reviewer||route.model!==scope.model)
+   throw Error('DELEGATED_REVIEW_NOT_APPROVED');
+ }
  const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
  if(state.campaign&&(!Number.isSafeInteger(limit)||limit<1))throw Error('STUDIO_BUDGET_EXHAUSTED');
  if(!limit)return null;

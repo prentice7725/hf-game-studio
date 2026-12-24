@@ -343,3 +343,169 @@ test('batch EOL recovery reuses the published revisions for both cards',async t=
  assert.equal(recovered.completed.length,2);
  assert.equal(git('rev-parse','HEAD'),head);
 });
+
+function delegatedFixture(t){
+ const f=fixture(t);
+ const {config,save,spec,tasks,run}=f;
+ const campaign=JSON.parse(fs.readFileSync(config.run,'utf8'));
+ const policy={studio:spec,paths:{아트:['art.txt','frames/'],밸런스:['rules.txt','gallery.txt']}};
+ const file=save('policy',policy);
+ async function grant(){
+  save('policy',policy);
+  const {id}=await run(1,'delegation-plan',file);
+  const result=await run(1,'delegate',file,id);
+  assert.equal(result.status,'DELEGATED');
+  return id;
+ }
+ function single(id,role='아트'){
+  policy.paths={[role]:policy.paths[role]};
+  const phase=campaign.phases.find(row=>row.task.endsWith(id+'.json'));
+  save('run',{...campaign,phases:[phase]});
+  save('config',{...config,roles:{[role]:[id]}});
+ }
+ return {...f,policy,file,grant,single,campaign};
+}
+
+test('M12 one project grant spans new phases, different threads, verified commits and the audit history',async t=>{
+ const {tasks,grant,single,run,spec,processRun,env,save,config,campaign,repo}=delegatedFixture(t);
+ const task={...tasks.art,baseline_green:'Repeated edits retain the existing frame file',execution:{version:1,mode:'HYBRID',evidence:{}}};
+ const check=['node','-e',"process.exit(require('fs').existsSync('frames/current.txt')?0:1)"];
+ Object.assign(task,{scope:{paths:['frames/current.txt']},acceptance_commands:[check],acceptance_map:{AC1:[check]}});
+ save('art',task);
+ single('art');
+ const id=await grant();
+ assert.equal((await processRun(2,'status')).delegation,id);
+ const first=await processRun(2,'register',spec);
+ assert.equal(first.delegation.id,id);
+ await run(3,'join','아트');
+ const job=(await run(3,'next')).dispatch[0];
+ const opts={repo:job.repo,env:env(3)};
+ fs.mkdirSync(path.join(job.repo,'frames'));
+ fs.writeFileSync(path.join(job.repo,'frames/current.txt'),'first');
+ assert.ok(verify(task,opts).ok);
+ assert.equal((await run(3,'next','art')).completed.length,0);
+ recordEvidence(task,{...opts,record:{type:'self_review',by:'lead',observation:'checked',boundaries:'1/2',risks:'none'}});
+ assert.equal((await run(3,'next','art')).status,'DONE');
+ assert.equal(fs.readFileSync(path.join(repo,'frames/current.txt'),'utf8'),'first');
+ const next={...task,task_id:'art2',objective:'adjust frame'};
+ save('run',{...campaign,id:'second',phases:[{task:save('art2',next),calls:0}]});
+ save('config',{...config,milestone:'M1',roles:{아트:['art2']}});
+ const second=await processRun(4,'register',spec);
+ assert.notEqual(second.digest,first.digest);
+ assert.equal(second.delegation.id,id);
+ await processRun(5,'join','아트');
+ const secondTree=(await processRun(5,'next')).dispatch[0].repo;
+ const secondOpts={repo:secondTree,env:env(5)};
+ fs.writeFileSync(path.join(secondTree,'frames/current.txt'),'second');
+ assert.ok(verify(next,secondOpts).ok);
+ recordEvidence(next,{...secondOpts,record:{type:'self_review',by:'lead',observation:'updated',boundaries:'1/2',risks:'none'}});
+ assert.equal((await processRun(5,'next','art2')).status,'DONE');
+ assert.equal(fs.readFileSync(path.join(repo,'frames/current.txt'),'utf8'),'second');
+ const history=await run(3,'history');
+ assert.deepEqual(history.events.map(e=>e.action),['grant','register','register']);
+ assert.equal(history.boards.length,2);
+ const previous=history.boards.find(b=>b.digest===first.digest);
+ assert.ok(previous.events.some(e=>e.status==='DONE'&&e.revision&&e.verification_id));
+});
+
+test('M12 holds changed checks and scope while independent work proceeds, then revokes active access',async t=>{
+ const {run,grant,save,tasks,spec,env,home,complete}=delegatedFixture(t);
+ const id=await grant();
+ save('art',{...tasks.art,scope:{paths:['frames-old/escape.txt']}});
+ save('gallery',{...tasks.gallery,acceptance_commands:[...tasks.gallery.acceptance_commands,['node','--version']]});
+ const board=await run(2,'register',spec);
+ assert.deepEqual({...board.delegation.held},{art:'ROLE_OR_PATH',gallery:'CONTRACT'});
+ await run(3,'join','아트');
+ assert.equal((await run(3,'retry','art')).dispatch.length,0);
+ await run(4,'join','밸런스');
+ const rules=(await run(4,'next')).dispatch[0];
+ assert.equal(rules.task_id,'rules');
+ complete(4,rules);
+ const task=readState('rules',env(4));
+ await assert.rejects(run(4,'authorize',board.digest,'art'),/MISMATCH/);
+ await assert.rejects(run(2,'authorize',board.digest),/SPECIFY_HELD_TASK/);
+ const partial=await run(2,'authorize',board.digest,'gallery');
+ assert.equal(partial.jobs.find(j=>j.task_id==='art').status,'BLOCKED');
+ assert.equal(partial.jobs.find(j=>j.task_id==='gallery').status,'QUEUED');
+ await assert.rejects(run(2,'revoke','wrong'),/MISMATCH/);
+ await run(2,'revoke',id);
+ assert.equal((await run(4,'status')).reason,'DELEGATION_REVOKED');
+ await assert.rejects(run(4,'next','rules'),/REVOKED/);
+ assert.throws(()=>reserveStudioCall(task,home,env(4)),/REVOKED/);
+ assert.throws(()=>verify(tasks.rules,{repo:rules.repo,env:env(4)}),/REVOKED/);
+ await run(2,'authorize',board.digest);
+ assert.equal((await run(4,'next','rules')).completed[0].task_id,'rules');
+ assert.equal((await run(2,'history')).active,null);
+});
+
+test('M12 binds user approval to project, thread, GDD, branch, limits, policy and integration mode',async t=>{
+ const {run,file,policy,save,repo,spec,campaign,env,config}=delegatedFixture(t);
+ const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
+ const {id}=await run(1,'delegation-plan',file);
+ await assert.rejects(run(2,'delegate',file,id),/APPROVAL_MISMATCH/);
+ save('policy',{...policy,paths:{...policy.paths,아트:['../escape']}});
+ await assert.rejects(run(1,'delegate',file,id),/INVALID_DELEGATED_PATHS/);
+ save('policy',policy);
+ await run(1,'delegate',file,id);
+ await assert.rejects(sessions(['register',spec],{repo,env:{...env(1),HFGS_PERSISTENT_CALL:''}}),/PERSISTENT_REQUIRED/);
+ await assert.rejects(run(2,'delegate',file,id),/REVOKE_EXISTING/);
+ save('run',{...campaign,orchestration:{...campaign.orchestration,integration:'batch'}});
+ await assert.rejects(run(2,'register',spec),/OUT_OF_SCOPE/);
+ save('run',campaign);
+ const other=fixture(t);
+ await assert.rejects(sessions(['register',spec],{repo:other.repo,env:env(1)}),/PROJECT_DELEGATION_REQUIRED/);
+ git('switch','-c','other');await assert.rejects(run(1,'register',spec),/OUT_OF_SCOPE/);
+ git('switch','-');
+ fs.appendFileSync(path.join(repo,config.context[0]),'changed');
+ git('commit','-am','change GDD');
+ await assert.rejects(run(2,'register',spec),/OUT_OF_SCOPE/);
+ await run(2,'revoke',id);
+ await assert.rejects(run(1,'delegate',file,id),/APPROVAL_MISMATCH/);
+});
+
+test('M12 review delegation caps reservations across phases and enforces the approved recipient',async t=>{
+ const {run,tasks,save,spec,config,grant,single,campaign,policy,home,env}=delegatedFixture(t);
+ policy.review={reviewer:'claude',model:'claude-opus-5-6',calls:1,access:'repository'};
+ campaign.budget.calls=1;campaign.phases[0].calls=1;
+ const task={...tasks.art,execution:{version:1,review:'independent',evidence:{}}};
+ save('art',task);single('art');await grant();
+ const board=await run(2,'register',spec);
+ await run(3,'join','아트');
+ await run(3,'next');
+ const current=readState('art',env(3));
+ const reserve=scope=>reserveStudioCall(current,home,env(3),'review',scope);
+ assert.throws(()=>reserve({...policy.review,model:'other'}),/NOT_APPROVED/);
+ assert.throws(()=>reserve({...policy.review,reviewer:'codex'}),/NOT_APPROVED/);
+ assert.equal(reserve(policy.review),1);
+ assert.throws(()=>reserve(policy.review),/EXHAUSTED/);
+ await run(3,'leave');await run(2,'archive',board.digest);
+ save('run',{...campaign,phases:[{task:save('art2',{...task,task_id:'art2'}),calls:1}]});
+ save('config',{...config,roles:{아트:['art2']}});
+ await assert.rejects(run(4,'register',spec),/EXTERNAL_BUDGET/);
+ const history=await run(2,'history');
+ assert.equal(history.reserved,1);
+ assert.equal(history.remaining,0);
+ assert.equal(history.boards[0].jobs[0].spent,1);
+});
+
+test('M12 serializes competing registration, preserves human approval and refuses modified history',async t=>{
+ const {grant,run,processRun,tasks,save,spec,complete,home,env}=delegatedFixture(t);
+ tasks.art.execution.evidence={AC1:['human']};
+ save('art',tasks.art);
+ await grant();
+ const race=await Promise.allSettled([processRun(2,'register',spec),processRun(3,'register',spec)]);
+ assert.equal(race.filter(r=>r.status==='fulfilled').length,1);
+ assert.match(race.find(r=>r.status==='rejected').reason.message,/STUDIO_ALREADY_ACTIVE/);
+ await run(4,'join','아트');
+ const job=(await run(4,'next')).dispatch[0];
+ complete(4,job);
+ const result=await run(4,'next','art');
+ assert.equal(result.completed.length,0);
+ assert.equal(result.jobs.find(j=>j.task_id==='art').status,'NEEDS_USER');
+ const task=readState('art',env(4));
+ const file=path.join(home,'sessions-v1',task.campaign.session,'delegation.json');
+ const rows=JSON.parse(fs.readFileSync(file,'utf8'));
+ rows[0].policy.paths.아트.push('private/');
+ fs.writeFileSync(file,JSON.stringify(rows));
+ await assert.rejects(run(4,'next'),/DELEGATION_HISTORY_CHANGED/);
+});
