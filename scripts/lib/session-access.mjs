@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {authority} from './delegation.mjs';
 import {requireMode} from './persistent-host.mjs';
 
 export function projectDir(home,key){
@@ -33,5 +34,8 @@ export function checkSession(state,home,env,{working=false}={}){
     job.binding.role!==binding.role||job.binding.calls!==binding.calls||
     board.members.find(m=>m.role===binding.role)?.thread!==thread)
   throw Error('SESSION_NOT_ASSIGNED');
- return {board,job};
+ if(binding.grant!==board.delegation?.id||binding.grant!==job.binding.grant)throw Error('DELEGATION_BINDING_CHANGED');
+ const policy=authority(dir,board,job.id);
+ if(policy&&Object.hasOwn(board.delegation.held,job.id))throw Error('DELEGATION_APPROVAL_REQUIRED');
+ return {board,job,policy};
 }

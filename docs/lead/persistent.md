@@ -4,7 +4,7 @@
 
 Codex가 현재 대화에서 직접 작업한다. 별도 데몬을 시작하지 않는다.
 
-별도 Codex 대화에서 같은 프로젝트를 나눠 진행할 때는 [Multi-Session Studio](sessions.md)를 따른다. 활성 작업표가 있으면 그 프로젝트에서 별도 캠페인을 실행하지 않는다.
+별도 Codex 대화에서 같은 프로젝트를 나눠 진행할 때는 [Multi-Session Studio](sessions.md)를 따른다. 활성 작업표가 있으면 그 프로젝트에서 별도 캠페인을 실행하지 않는다. [프로젝트 전결](sessions.md#m12-프로젝트-전결)은 담당자가 한 명이어도 sessions.mjs로 등록한다. 단독 persistent.mjs 실행은 기존 계획 승인을 유지한다.
 
 ## 모드 판정
 

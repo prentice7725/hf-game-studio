@@ -12,6 +12,8 @@ import {approvedEvidence} from './lib/review-evidence.mjs';
 import {contractHash,fileHash,callDirectory,reviewScope,approvedCalls,assertContract} from './lib/execution.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
 import {parallelRun} from './lib/parallel.mjs';
+import {usage} from './lib/review-cycle.mjs';
+import {ledger,audit,authority,policyFor,classify} from './lib/delegation.mjs';
 import {locate} from './lib/session-access.mjs';
 import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {pending} from './lib/lesson-flow.mjs';
@@ -104,28 +106,82 @@ async function operate(command,args,here,env){
  const file=path.join(dir,'state.json');
  const thread=requireMode(env);
  let state=fs.existsSync(file)?read(file):null;
+ const store=()=>ledger(dir);
+ const log=details=>audit(dir,thread,details);
  const save=()=>{
+  if(state.delegation){
+   const history=state.history??=[];
+   for(const job of state.jobs){
+    const prior=history.findLast(row=>row.task_id===job.id);
+    if(prior?.status===job.status)continue;
+    const done=state.completed.find(row=>row.task_id===job.id);
+    history.push({at:now(),thread,action:command,task_id:job.id,role:job.binding.role,status:job.status,
+     revision:done?.revision,verification_id:done?.verification_id});
+   }
+  }
   const tmp=file+'.'+randomUUID();
   fs.writeFileSync(tmp,JSON.stringify(state,null,2),{mode:0o600,flag:'wx'});
   fs.renameSync(tmp,file);
  };
- if(command==='plan'||command==='approve'){
-  if(state)throw Error('STUDIO_ALREADY_ACTIVE');
-  const config=real(args[0]);
+ if(command==='history'){
+  const {rows,active,reserved}=store();
+  const boards=fs.readdirSync(dir).filter(n=>/^archive-[a-f0-9-]+\.json$/.test(n)||n==='state.json')
+   .map(n=>read(path.join(dir,n))).filter(s=>s.delegation)
+   .map(s=>({digest:s.digest,id:s.delegation.id,milestone:s.milestone,events:s.history,completed:s.completed,
+    jobs:s.jobs.map(j=>({task_id:j.id,role:j.binding.role,status:j.status,
+     ...usage({task_id:j.id,campaign:j.binding},homeDir(env))}))}));
+  return {active:active?.id??null,reserved,remaining:active?(active.policy.review?.calls??0)-reserved:0,events:rows,boards};
+ }
+ if(command==='revoke'){
+  if(store().active?.id!==args[0])throw Error('DELEGATION_MISMATCH');
+  log({action:'revoke',id:args[0]});
+  return {status:'REVOKED',id:args[0]};
+ }
+ const granting=['delegation-plan','delegate'].includes(command);
+ const registering=command==='register';
+ if(granting||registering||command==='plan'||command==='approve'){
+  if(state&&!(registering&&state.delegation&&state.completed.length===state.jobs.length&&!state.batch&&!state.questions.some(q=>!q.answer)))
+   throw Error('STUDIO_ALREADY_ACTIVE');
+  const spec=granting?read(args[0]):null;
+  const config=real(granting?path.resolve(path.dirname(args[0]),spec.studio):args[0]);
   const live=worktreeStatus(root,gitOut);
   if(live.dirty||!live.branch)throw Error('CLEAN_BRANCH_REQUIRED');
-  const {approval,digest,phases}=proposal(config,root,env,thread,live.head);
-  if(command==='plan')return {config,...approval,digest};
-  if(args[1]!==digest)throw Error('APPROVAL_MISMATCH');
+  const proposed=proposal(config,root,env,thread,live.head);
+  const {approval,phases}=proposed;
+  if(granting){
+   const book=store();
+   if(book.active)throw Error('REVOKE_EXISTING_DELEGATION_FIRST');
+   const grant=policyFor(spec,proposed,key,book.previous);
+   if(command==='delegation-plan')return grant;
+   if(args[1]!==grant.id)throw Error('APPROVAL_MISMATCH');
+   log({action:'grant',...grant});
+   return {status:'DELEGATED',...grant};
+  }
+  if(command==='plan')return {config,...approval,digest:proposed.digest};
+  if(registering){
+   const scope=classify(proposed,store(),key,gitOut);
+   if(Object.keys(scope.held).length===phases.length)throw Error('DELEGATION_NO_ELIGIBLE_TASKS: '+JSON.stringify(scope.held));
+   approval.delegation={...scope,registration:randomUUID()};
+  }
+  const digest=contractHash(approval);
+  if(!registering&&args[1]!==digest)throw Error('APPROVAL_MISMATCH');
   if(phases.some(({p})=>readState(p.task_id,env)))throw Error('TASK_ALREADY_EXISTS');
   if(phases.some(({p})=>p.execution.hybrid&&p.execution.review==='cross_family')&&
      !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
+  if(registering){
+   const delegation=approval.delegation;
+   if(state){
+    if(state.session!==key||state.summary.repo!==root||state.head!==live.head)throw Error('STUDIO_BASE_CHANGED');
+    fs.renameSync(file,path.join(dir,'archive-'+randomUUID()+'.json'));
+   }
+   log({action:'register',id:delegation.id,digest,delegation,calls:delegation.calls,milestone:approval.milestone,base:live.head});
+  }
   state={...approval,config,digest,session:key,approved_at:now(),questions:[],completed:[],notes:[],
    members:[{role:'director',thread,seen:now(),token:randomUUID()}]};
   parallelRun({state,repo:root,env,phases,dir,save,role:'director',command:'status'});
  }
  if(!state){
-  if(command==='status')return {status:'NO_STUDIO',repo:root};
+  if(command==='status')return {status:'NO_STUDIO',repo:root,delegation:store().active?.id};
   throw Error('STUDIO_APPROVAL_REQUIRED');
  }
  const repo=state.summary.repo;
@@ -135,7 +191,8 @@ async function operate(command,args,here,env){
  let blocked;
  const status=()=>{
   const board=info();
-  return {...board,status:blocked?'BLOCKED':state.completed.length===state.jobs.length?'DONE':'ACTIVE',reason:blocked,
+  const approvals=state.delegation?store().rows.filter(e=>e.action==='authorize'&&e.digest===state.digest):[];
+  return {...board,delegation:state.delegation,approvals,status:blocked?'BLOCKED':state.completed.length===state.jobs.length?'DONE':'ACTIVE',reason:blocked,
   questions:[...state.questions.filter(q=>!q.answer),...state.jobs.flatMap(j=>(j.manual??[]).map(m=>({task_id:j.id,...m})))],
   spent:board.jobs.reduce((sum,j)=>sum+j.spent,0)};
  };
@@ -156,11 +213,13 @@ async function operate(command,args,here,env){
  try{
   const result=proposal(state.config,repo,env,state.origin,state.base);
   const {summary,assignments,context,origin,base,milestone,library}=state;
-  if(result.digest!==state.digest||contractHash({summary,assignments,context,origin,base,milestone,library})!==state.digest)
+  const extra=state.delegation?{delegation:state.delegation}:{};
+  if(contractHash({...result.approval,...extra})!==state.digest||contractHash({summary,assignments,context,origin,base,milestone,library,...extra})!==state.digest)
    throw Error('STUDIO_REAPPROVAL_REQUIRED');
   phases=result.phases;
+  if(command!=='authorize')authority(dir,state);
   const expected=summary.orchestration.graph.map(({id,lanes,waits})=>({
-   id,lanes,waits,binding:{digest:state.digest,session:key,role:assignments[id],
+   id,lanes,waits,binding:{digest:state.digest,...(state.delegation?{grant:state.delegation.id}:{}),session:key,role:assignments[id],
     calls:summary.phases.find(p=>p.task_id===id).calls}
   }));
   if(state.branch!==summary.orchestration.branch||
@@ -175,7 +234,7 @@ async function operate(command,args,here,env){
   if(command!=='status'&&!(args[0]==='director'&&['join','takeover'].includes(command)))throw e;
   blocked=e.message;
  }
- if(command==='status'||command==='approve')return status();
+ if(command==='status'||command==='approve'||registering)return status();
  if(command==='join'||command==='takeover'){
   const role=args[0];
   const current=info().roles.find(r=>r.role===role);
@@ -190,6 +249,21 @@ async function operate(command,args,here,env){
  }
  if(!member)throw Error('JOIN_REQUIRED');
  member.seen=now();
+ if(command==='authorize'){
+  if(!state.delegation||member.role!=='director'||args[0]!==state.digest)throw Error('APPROVAL_MISMATCH');
+  const task_id=args[1];
+  if(task_id){
+   authority(dir,state);
+   if(!Object.hasOwn(state.delegation.held,task_id))throw Error('NOT_HELD_BY_DELEGATION');
+  }else if(store().active?.id===state.delegation.id)throw Error('SPECIFY_HELD_TASK');
+  if(!store().rows.some(e=>e.action==='authorize'&&e.digest===state.digest&&e.task_id===task_id))
+   log({action:'authorize',id:state.delegation.id,digest:state.digest,task_id});
+  for(const j of state.jobs)if(j.status==='BLOCKED'&&j.error?.startsWith('DELEGATION_APPROVAL_REQUIRED')&&
+   (!task_id||j.id===task_id)){
+   j.status='QUEUED';delete j.error;
+  }
+  save();return status();
+ }
  if(command==='budget-request'||command==='budget-approve'){
   const approving=command==='budget-approve';
   const [task_id,extraText,reviewer,model,manifest,sha]=args;
@@ -249,12 +323,12 @@ async function operate(command,args,here,env){
 }
 
 export async function sessions([command,...args],{repo=process.cwd(),env=process.env}={}){
- const counts={plan:[1],approve:[2],status:[0],join:[1],takeover:[2],leave:[0],note:[2],
+ const counts={'delegation-plan':[1],delegate:[2],register:[1],history:[0],revoke:[1],authorize:[1,2],plan:[1],approve:[2],status:[0],join:[1],takeover:[2],leave:[0],note:[2],
   'budget-request':[4,6],'budget-approve':[2],next:[0,1],retry:[1],ask:[1],answer:[1],archive:[1]};
  if(!Object.hasOwn(counts,command)||!counts[command].includes(args.length))throw Error('INVALID_SESSION_ARGUMENTS');
  requireMode(env);
  const here=location(repo,env);
- if(command==='status'&&!fs.existsSync(path.join(here.dir,'state.json')))return {status:'NO_STUDIO',repo:here.root};
+ if(command==='status'&&!fs.existsSync(path.join(here.dir,'state.json'))&&!fs.existsSync(path.join(here.dir,'delegation.json')))return {status:'NO_STUDIO',repo:here.root};
  fs.mkdirSync(here.dir,{recursive:true,mode:0o700});
  // OS-backed lock releases even when a CLI process is killed. No long-lived
  // database connection or lock is held while a developer edits a worktree.
