@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
 import {spawnSync} from 'node:child_process';
@@ -451,6 +452,8 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  const st=staticPlan(input,kind,{repo});
  if(execution&&kind.pipeline&&!Object.values(execution.evidence).some(types=>types.includes('human')))fail('HUMAN_EVIDENCE_REQUIRED: 애셋 채택은 사용자 확인 필요');
  const criteria=criteriaFiles(input,kind,st.config);
+ const shared=sharedPlan(repo,input);
+ if(shared)for(const file of shared.criteria)if(!criteria.includes(file))criteria.push(file);
  if(execution?.sources){
   for(const source of execution.sources.filter(s=>s.path)){
    criteria.push(source.path);
@@ -539,7 +542,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
    context_docs:docs,...(Object.keys(picked).length?{context_sections:picked}:{})};
  }
  // 예전 표기(owner: claude)는 리드를 뜻한다.
- const planned={task_id:input.task_id,kind:input.kind,...(execution?{execution,...(execution.mode==='STUDIO'?{team:planTeam(input,role,r=>roleDirectives(r,root))}:{})}:{team:planTeam(input,role,r=>roleDirectives(r,root))}),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
+ const planned={...(shared?{shared}:{}),...(input.wave_role?{wave_role:input.wave_role}:{}),task_id:input.task_id,kind:input.kind,...(execution?{execution,...(execution.mode==='STUDIO'?{team:planTeam(input,role,r=>roleDirectives(r,root))}:{})}:{team:planTeam(input,role,r=>roleDirectives(r,root))}),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
   ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
@@ -665,6 +668,14 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.budget?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
+ if(p.shared?.outputs.length){
+  if(dirty.length||dirtyPaths(repo,{git}).length)fail('SHARED_OUTPUT_DIRTY');
+  for(const {output} of p.shared.outputs){
+   if(fs.existsSync(path.join(repo,output))&&!git(repo,['--literal-pathspecs','ls-files','--',output]).trim())
+    fail('SHARED_OUTPUT_UNTRACKED: '+output);
+  }
+  assemble(repo,p.shared,dirty);
+ }
  return {plan:p,state,file:writeState(state,env)};
 }
 
@@ -687,6 +698,7 @@ export function check(input,{repo=process.cwd(),integrationPreview=false,root=ST
  if(state?.contract)assertContract(state,input);
  const p=plan(input,{repo,root,warn,baselineWarning:false,host:state?.contract?state.host:host});
  if(state?.contract)assertContract(state,input,p);
+ sharedCheck(repo,p.shared);
  // 정적 검사가 실패해도 수용 검사는 돌려 결과를 함께 보여 준다.
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
  return {plan:p,static_results,results,usage:{checks_ms:checksDuration([...static_results,...results])},ok:static_results.every(passed)&&results.every(passed)};
@@ -756,6 +768,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const failed=results.filter(r=>!passed(r)).map(r=>r.command);
  const errors=[];
  // 검사 기준 파일이 바뀌었으면 검사 통과는 의미가 없다.
+ try{sharedCheck(repo,p.shared);}catch(e){errors.push(e.message);}
  const criteriaNow=hashFiles(repo,p.criteria_files);
  const criteriaChanged=p.criteria_files.filter(f=>criteriaNow[f]!==(state.criteria_before[f]??null));
  if(criteriaChanged.length)errors.push(`검사 기준 파일이 바뀜: ${criteriaChanged.join(', ')} (되돌리고, 기준을 고쳐야 하면 별도 작업으로)`);

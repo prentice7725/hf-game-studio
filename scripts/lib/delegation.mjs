@@ -11,16 +11,18 @@ const exact=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.
 export function ledger(dir){
  const file=journal(dir);
  const rows=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):[];
- let active=null,previous=null,reserved=0;
+ let active=null,wave=null,previous=null,reserved=0;
  for(const {hash,...event} of rows){
   if(event.previous!==previous||contractHash(event)!==hash)throw Error('DELEGATION_HISTORY_CHANGED');
   previous=hash;
+  if(event.action==='wave-grant')wave=event;
+  if(event.action==='wave-revoke')wave=null;
   if(event.action==='grant'){
    active=event;reserved=0;
   }else if(event.action==='revoke')active=null;
   else if(event.action==='register'&&active?.id===event.id)reserved+=event.calls;
  }
- return {rows,active,previous,reserved};
+ return {rows,active,wave,previous,reserved};
 }
 export function audit(dir,thread,details){
  const {rows,previous}=ledger(dir);
@@ -31,7 +33,7 @@ export function audit(dir,thread,details){
  fs.renameSync(tmp,journal(dir));
 }
 
-function safePath(repo,name){
+export function safePath(repo,name){
  if(typeof name!=='string'||!name||/[\\:*?\x00-\x1f]/.test(name))return false;
  let current=repo;
  for(const part of name.replace(/\/$/,'').split('/')){
@@ -115,4 +117,14 @@ export function authority(dir,state,taskId){
   throw Error('DELEGATION_CONTEXT_CHANGED');
  if(taskId&&approvals.some(e=>e.task_id===taskId))return null;
  return policy;
+}
+
+export async function projectLock(dir,run){
+ fs.mkdirSync(dir,{recursive:true,mode:0o700});
+ const {DatabaseSync}=await import('node:sqlite');
+ const db=new DatabaseSync(path.join(dir,'lock.sqlite'),{timeout:30000});
+ try{
+  db.exec('BEGIN IMMEDIATE');
+  return await run();
+ }finally{db.close();}
 }
