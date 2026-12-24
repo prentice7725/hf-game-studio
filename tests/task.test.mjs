@@ -1104,3 +1104,31 @@ test('HYBRID campaign binds delegation, automatic cross-family review and hard r
  assert.equal(done.status,'DONE');
  assert.equal(done.progress.calls_used,1);
 });
+
+test('finish reuses a saved DECISION and user evidence without rewriting the verification, review or call ledger',async t=>{
+ const {dispose}=await import('../scripts/consult.mjs');
+ const {dir,env}=gameRepo(t),opts={repo:dir,env};
+ const input=codeTask({task_id:'decision-recovery',success_criteria:['AC1: out.txt','AC2: user approves'],
+  acceptance_map:{AC1:[RED]},execution:{version:1,review:'cross_family',evidence:{AC2:['human']}}});
+ start(input,opts);
+ fs.writeFileSync(path.join(dir,'out.txt'),'done');
+ assert.ok(verify(input,opts).ok);
+ const task=stateFile(input.task_id,env),state=JSON.parse(fs.readFileSync(task,'utf8'));
+ const report={kind:'review',task_id:state.task_id,repo:state.repo,base:state.verify.base,verification_id:state.verify.id,
+  coverage:'FULL',author_family:'anthropic',reviewer_family:'openai',verdict:'decision',findings:[],
+  criteria:input.success_criteria,blocking_criteria:['AC2: HUMAN_CONFIRMATION_REQUIRED']};
+ const file=path.join(env.HFGS_HOME,'reviews','saved.json');
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(file,JSON.stringify(report));
+ assert.equal(finish(input,opts).status,'PENDING');
+ recordEvidence(input,{...opts,record:{type:'human',ac:'AC2',by:'user',decision:'confirmed',observation:'accepted this build'}});
+ dispose(report,['AC2=confirmed:user approved this build']);
+ fs.writeFileSync(file,JSON.stringify(report));
+ const snapshot=()=>[task,file].map(p=>fs.readFileSync(p,'utf8'));
+ const before=snapshot();
+ for(let i=0;i<2;i++)assert.equal(finish(input,opts).status,'DONE');
+ assert.deepEqual(snapshot(),before);
+ assert.equal(fs.existsSync(path.join(env.HFGS_HOME,'calls')),false);
+ fs.writeFileSync(path.join(dir,'out.txt'),'a different build');
+ assert.equal(finish(input,opts).status,'BLOCKED');
+});

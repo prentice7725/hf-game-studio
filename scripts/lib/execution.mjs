@@ -201,6 +201,30 @@ export function followUps(review){
   .map(({id,file,line,severity,issue,suggestion})=>({id,file,line,severity,issue,suggestion}));
 }
 
+// Delegate only an unambiguous human gate to the evidence loop. Never strip an
+// AC prefix from an arbitrary defect or edit the original review for recovery.
+function humanGate(entry,plan){
+ if(typeof entry!=='string')return false;
+ const match=/^(AC\d+)(?::\s*(.+))?$/.exec(entry.trim());
+ if(!match)return false;
+ const [,ac,reason]=match,types=plan.execution.evidence[ac];
+ if(!types?.includes('human'))return false;
+ if(!reason)return types.length===1&&!plan.acceptance_map?.[ac]?.length;
+ if(/^(?:HUMAN_CONFIRMATION_REQUIRED|user (?:confirmation|approval) required|사용자(?:의)? (?:직접 )?(?:확인|승인)(?:이|가)? 필요(?:함)?)[.]?$/i.test(reason))return true;
+ // Older reviews described missing evidence in prose. Accept only a complete
+ // request for confirmation, never a second defect in the same entry.
+ return /^사용자가 (?:\d{3,4}p(?:[·/]\d{3,4}p)* )?(?:실제 게임 )?(?:(?:HUD|UI|화면|캐릭터|음향|사운드) )?(?:검증본|화면|이미지|음향|소리)(?:을|를) (?:확인|승인)했다는 증거가 없음\. 사용자의 직접 확인이 필요함\.?$/.test(reason);
+}
+
+function reviewRejected(review,plan,id){
+ const blockers=review.blocking_criteria??[];
+ if(!Array.isArray(blockers))return true;
+ if(review.verification_id!==undefined&&review.verification_id!==id)return true;
+ if(review.verdict==='pass')return blockers.length>0;
+ if(review.verdict!=='decision'||!id||review.verification_id!==id||!blockers.length)return true;
+ return !blockers.every(entry=>humanGate(entry,plan));
+}
+
 export function decision(state,{current,review,records=[],studioError}={}){
  const missing=[], add=(type,reason,ac)=>missing.push({...(ac?{ac}:{}),type,reason});
  let failed=false,blocked=false;
@@ -234,9 +258,15 @@ export function decision(state,{current,review,records=[],studioError}={}){
   for(const [ac,needed] of Object.entries(plan.execution.evidence)){
    for(const type of needed){
     const record=notes.find(r=>r.ac===ac&&r.type===type);
-    const confirmation=type==='human'?review?.confirmations?.[ac]:undefined;
+    const confirmation=type==='human'&&v.id&&review?.verification_id===v.id?review.confirmations?.[ac]:undefined;
     if(record?.decision==='rejected'||confirmation?.status==='rejected'){failed=true;add(type,'OBSERVATION_REJECTED',ac);continue;}
-    if(type==='human'&&confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note))continue;
+    if(type==='human'){
+     const observed=record?.decision==='confirmed'&&record.by==='user'&&text(record.observation);
+     const confirmed=confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note)&&
+      (confirmation.verification_id===undefined||confirmation.verification_id===v.id);
+     if(!observed&&!confirmed)add(type,'OBSERVATION_MISSING',ac);
+     continue;
+    }
     if(!record){add(type,'OBSERVATION_MISSING',ac);continue;}
     if(record.file){
      try{if(fileHash(record.file)!==record.sha256)throw Error('changed');}
@@ -250,7 +280,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
    if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');
   }else if(!review){blocked=true;add('review','INDEPENDENT_REVIEW_UNAVAILABLE');}
   else{
-   if(review.blocking_criteria?.length||review.verdict!=='pass'&&!(review.findings??[]).length){failed=true;add('review','REVIEW_REJECTED');}
+   if(reviewRejected(review,plan,v.id)){failed=true;add('review','REVIEW_REJECTED');}
    for(const f of review.findings??[]){
     if(['blocker','critical','major'].includes(f.severity)){
      if(!['dismissed','contract_misread'].includes(f.disposition)||!text(f.reason)){
