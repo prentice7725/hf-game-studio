@@ -4,13 +4,13 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 ---
 # hf-game-studio
 
-**호출 세션이 총괄이다.** [팀 운영](docs/lead/studio.md)의 기존 모델 자격과 실행 계약 v1의 로컬 정책을 적용한다.
+**담당 지정이 없으면 호출 세션이 총괄이다.** [팀 운영](docs/lead/studio.md)의 기존 모델 자격과 실행 계약 v1의 로컬 정책을 적용한다.
 
 `HFGS`는 이 디렉터리, `REPO`는 게임 저장소다.
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-Codex Persistent에서 [멀티 세션·M12 전결](docs/lead/sessions.md)은 `sessions.mjs status`로 확인한다. 전결된 새 계획은 `register`하고 담당 역할로 참여해 배정된 워크트리에서만 작업한다.
+Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent의 M11·M12는 `sessions.mjs status`로 확인하고 전결 계획은 `register`한다. 배정된 워크트리만 쓴다.
 
 Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 순차 실행은 단계 전환과 리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에서 남은 작업을 기록한다.
 

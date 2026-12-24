@@ -587,8 +587,8 @@ export function readState(taskId,env=process.env){
  const file=stateFile(taskId,env);
  return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 }
-export function writeState(state,env=process.env){
- checkSession(state,homeDir(env),env);
+export function writeState(state,env=process.env,{integration=false}={}){
+ checkSession(state,homeDir(env),env,{integration});
  const file=stateFile(state.task_id,env);
  fs.mkdirSync(path.dirname(file),{recursive:true});
  fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n');
@@ -598,7 +598,11 @@ export function writeState(state,env=process.env){
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
 export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,workerBase,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
- if(!campaign?.session)guardIndependent(repo,homeDir(env),git,contractHash);
+ const board=campaign?.session?null:guardIndependent(repo,homeDir(env),git,contractHash,{env,input,host});
+ if(board){
+  if(campaign)fail('ACTIVE_WAVE_BOARD');
+  workerBase=board.base;
+ }
  const model=hostModel(host,env);
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
@@ -663,7 +667,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const final=workerBase?worktreeStatus(repo,git):null;
  if(workerBase&&(final.head!==workerBase||final.branch!==null))fail('WORKER_BASE_CHANGED');
  if(final?.dirty)fail('WORKER_DIRTY_BEFORE_START');
- const state={...(binding?{campaign:binding}:{}),
+ const state={...(board?{board}:{}),...(binding?{campaign:binding}:{}),
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
@@ -692,7 +696,8 @@ export function hold(input,{reason,env=process.env}={}){
 
 export function check(input,{repo=process.cwd(),integrationPreview=false,root=STUDIO_ROOT,warn=()=>{},checks=runChecks,env=process.env,host=resolveHost({env}).host}={}){
  const state=TASK_ID.test(input?.task_id??'')?readState(input.task_id,env):null;
- checkSession(state,homeDir(env),env,{working:true});
+ const integrating=state?.board&&state.repo!==path.resolve(repo);
+ checkSession(state,homeDir(env),env,{working:true,integration:!!integrating});
  if(state?.campaign?.session&&!integrationPreview&&state.repo!==path.resolve(repo))fail('SESSION_WORKTREE_REQUIRED');
  // Legacy callers can still use check before start.
  if(state?.contract)assertContract(state,input);

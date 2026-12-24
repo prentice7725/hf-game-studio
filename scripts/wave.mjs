@@ -19,6 +19,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {checkoutInfo,worktreeStatus} from './lib/git-state.mjs';
+import {checkSession,projectDir} from './lib/session-access.mjs';
+import {boardFile} from './lib/board-access.mjs';
 import {sharedPlan,sharedCheck} from './lib/shared-files.mjs';
 import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
@@ -175,8 +177,15 @@ export function ignoredDirs(repo,{git=gitOut}={}){
 }
 const startCommand=(file,dir)=>['node',slashPath(path.join(STUDIO_ROOT,'scripts','task.mjs')),'start',slashPath(file),'--repo',slashPath(dir)].map(quote).join(' ');
 
+function hasBoard(shared,env){
+ const home=homeDir(env);
+ if(!fs.existsSync(path.join(home,'sessions-v1')))return false;
+ const key=contractHash(fs.realpathSync.native(shared));
+ return fs.existsSync(boardFile(projectDir(home,key)));
+}
 export function open(files,{parallel=false,expectedHead,expectedBranch,approvedTaskHash,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
- const {root,head}=mainRoot(repo,git);
+ const {root,head,shared}=mainRoot(repo,git);
+ if(hasBoard(shared,env))fail('ACTIVE_WAVE_BOARD');
  if(expectedHead&&expectedHead!==head)fail('PARALLEL_BASE_CHANGED');
  const tasks=loadTasks(files,{repo:root,host,warn,strict:true,approvedTaskHash});
  if(parallel||tasks.some(t=>t.input.execution?.parallel_write)){
@@ -256,9 +265,10 @@ function copyOver(src,dst){
 
 // 여러 작업을 한꺼번에 들인다. 하나라도 조건에 안 맞으면 아무것도 옮기지 않는다.
 // 옮긴 뒤에는 합친 트리에서 모든 작업의 정적·수용 검사를 다시 돌린다(작업끼리 서로를 깨뜨렸는지는 여기서만 드러난다).
-export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash,approvedTaskHashes}={}){
+export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash,approvedTaskHashes,boardDigest}={}){
  const {root:sourceRoot,shared,head:sourceHead}=mainRoot(repo,git);
  const root=previewRoot??sourceRoot;
+ const boarded=hasBoard(shared,env);
  if(previewRoot){
   const info=checkoutInfo(root,git);
   if(same(root,sourceRoot)||!same(info.top,root)||!same(path.resolve(root,info.common),shared)||
@@ -275,6 +285,11 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env):fail(`task_id가 없거나 형식이 틀림: ${file}`);
   const dir=worktreePath(sourceRoot,id,env);
   if(!state)fail(`LAND_NOT_STARTED: ${id}의 시작 기록이 없음`);
+  if(boarded&&(!state.board||state.board.digest!==boardDigest||previewRoot||unreviewed!==undefined))fail('ACTIVE_WAVE_BOARD');
+  if(state.board){
+   checkSession(state,homeDir(env),env,{integration:true});
+   if(!sameFiles(hashFiles(root,state.plan.criteria_files),state.criteria_before))fail('BOARD_CRITERIA_CHANGED');
+  }
   if(!same(state.repo,dir))fail(`LAND_NOT_WAVE: ${id}는 웨이브 워크트리(${dir})에서 한 작업이 아님(기록된 저장소: ${state.repo})`);
   if(!fs.existsSync(dir))fail(`LAND_NO_WORKTREE: ${id}의 워크트리가 없음: ${dir}`);
   if(state.held)problems.push(`${id}: 보류한 작업(${state.held.reason})`);
@@ -334,7 +349,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   }
   for(const f of Object.keys(t.files))copyOver(path.join(t.dir,f),path.join(root,f));
   t.state.land={at,repo:root,head,files:t.files,...(unreviewed!==undefined?{unreviewed:unreviewed.trim()}:{})};
-  if(!previewRoot)writeState(t.state,env);
+  if(!previewRoot)writeState(t.state,env,{integration:true});
  }
  const integration=tasks.map(t=>{
   // 합친 트리에서 작업 파일이 plan을 통과하지 못하는 것도 통합 실패다(이미 옮긴 뒤라 던지지 않고 결과로 남긴다).
@@ -342,7 +357,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   try{r=check(t.input,{repo:root,integrationPreview:!!previewRoot,env,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
   catch(e){r={ok:false,static_results:[],results:[],error:e.message};}
   t.state.land.integration={at:new Date().toISOString(),ok:r.ok};
-  if(!previewRoot)writeState(t.state,env);
+  if(!previewRoot)writeState(t.state,env,{integration:true});
   return {task_id:t.id,ok:r.ok,static_results:r.static_results,results:r.results,...(r.error?{error:r.error}:{})};
  });
  return {repo:root,head,landed:tasks.map(t=>({task_id:t.id,files:Object.keys(t.files)})),integration,ok:integration.every(r=>r.ok)};
@@ -350,8 +365,9 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
 
 // 들인 작업의 워크트리를 지운다. 들이지 않았거나 들인 뒤에 더 바뀐 워크트리는 그 변경을 잃으므로 --discard 없이는 지우지 않는다.
 export function close(files,{repo=process.cwd(),env=process.env,git=gitOut,discard=false}={}){
- const {root}=mainRoot(repo,git);
+ const {root,shared}=mainRoot(repo,git);
  if(!files.length)fail('작업 파일이 하나 이상 필요함');
+ if(hasBoard(shared,env))fail('ACTIVE_WAVE_BOARD');
  const todo=files.map(file=>{
   const id=JSON.parse(fs.readFileSync(file,'utf8'))?.task_id;
   if(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id))fail(`task_id가 없거나 형식이 틀림: ${file}`);
