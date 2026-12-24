@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 웨이브: 서로 기다릴 것이 없고 범위가 겹치지 않는 작업을, 작업마다 다른 git 워크트리에서 동시에 돌린다(시험 중).
-// 스크립트가 하는 일은 넷뿐이다. 워커를 띄우는 것은 호스트(리드)의 몫이고, 작업 하나하나의 start·verify·review는
+// 워커를 띄우는 것은 호스트(리드)의 몫이고, 작업 하나하나의 start·verify·review는
 // task.mjs와 consult.mjs를 그 작업의 워크트리를 --repo로 해서 그대로 쓴다.
 //
 //   plan  T1.json T2.json ...  의존(after)·범위 겹침·검사 기준 파일을 보고 웨이브를 나눠 보여 준다. 상태를 바꾸지 않는다.
@@ -8,6 +8,7 @@
 //   land  T1.json ...          verify와 리뷰가 끝난 작업의 변경을 본 트리로 옮기고, 합친 트리에서 모든 작업의 검사를 다시 돌린다.
 //                              커밋은 하지 않는다(사용자가 시킬 때만). --unreviewed "이유"는 리뷰 없이 들인다.
 //   close T1.json ...          들인 작업의 워크트리를 지운다. --discard는 들이지 않은 작업도 버린다.
+//   delegation-plan, delegate, publish, history, revoke  공용 파일과 일반 웨이브 전결은 docs/lead/waves.md 참고
 // 사용법: node scripts/wave.mjs <plan|open|land|close> <TASK.json>... [--repo DIR] [--host H] [--unreviewed TEXT] [--discard] [--json]
 //
 // 워크트리는 HFGS_HOME/worktrees/<저장소 이름>-<경로 해시>/<task_id>에 만든다. 브랜치를 만들지 않고(HEAD를 떼어 놓음) 커밋도 하지 않는다.
@@ -18,6 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {checkoutInfo,worktreeStatus} from './lib/git-state.mjs';
+import {sharedPlan,sharedCheck} from './lib/shared-files.mjs';
 import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
 import {plan,check,finish,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
@@ -149,7 +151,7 @@ export function worktreePath(repo,taskId,env=process.env){
  return path.join(homeDir(env),'worktrees',`${path.basename(root).replace(/[^\w.-]/g,'_')}-${crypto.createHash('sha256').update(root).digest('hex').slice(0,8)}`,taskId);
 }
 // --repo는 본 저장소의 루트여야 한다. 워크트리 안에서 웨이브를 다시 열면 들일 곳이 어긋난다.
-function mainRoot(repo,git){
+export function mainRoot(repo,git){
  const {top,gitDir,common,head}=checkoutInfo(repo,git);
  if(!same(top,repo))fail(`--repo는 게임 저장소의 루트여야 함: ${top}`);
  const shared=path.resolve(repo,common);
@@ -314,6 +316,15 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   }
  }
  if(problems.length)fail(`들이지 않음(본 트리는 그대로):\n${problems.map(p=>'  '+p).join('\n')}`);
+ const overlay=new Map(tasks.flatMap(t=>Object.keys(t.files).map(f=>[f,t.dir])));
+ for(const t of tasks){
+  const shared=sharedPlan(root,t.input);
+  if(!shared&&!t.state.plan?.shared)continue;
+  if(contractHash(shared??null)!==contractHash(t.state.plan?.shared??null)||
+     Object.entries(hashFiles(root,shared.criteria)).some(([name,hash])=>hash!==t.state.criteria_before[name]))
+   fail('SHARED_PLAN_CHANGED: '+t.id);
+  sharedCheck(root,shared,overlay);
+ }
  const at=new Date().toISOString();
  for(const t of tasks){
   const prev=same(t.state.land?.repo,root)?t.state.land.files:{};
@@ -360,12 +371,38 @@ export function close(files,{repo=process.cwd(),env=process.env,git=gitOut,disca
  return out;
 }
 
+// Keep an invalid card and its dependents out of the first wave.
+// Never split overlapping paths into separate concurrent "open" calls.
+export function openIndependent(files,{repo=process.cwd(),env=process.env,host=resolveHost({env}).host,warn=()=>{}}={}){
+ const tasks=loadTasks(files,{repo,host,warn,strict:false});
+ const done=id=>finished(id,{repo,env});
+ const remaining=tasks.filter(t=>!done(t.id));
+ const held=[];
+ // Represent invalid cards in the graph so their consumers still wait.
+ for(const task of remaining){
+  if(task.pending){
+   try{describe(task.file,{repo,host,warn,strict:true});}
+   catch(e){held.push({task_id:task.id,reason:e.message});}
+  }
+  for(const dep of task.after)if(!remaining.some(t=>t.id===dep)&&!done(dep)){
+   held.push({task_id:task.id,reason:'WAVE_DEP_PENDING: '+dep});
+  }
+ }
+ const levels=waves(remaining,{done:()=>true});
+ const first=(levels[0]??[]).filter(t=>!held.some(h=>h.task_id===t.id));
+ const waiting=levels.slice(1).flat().filter(t=>!held.some(h=>h.task_id===t.id))
+  .map(t=>({task_id:t.id,waits:t.waits}));
+ const result=first.length?open(first.map(t=>t.file),{repo,host,env,warn}):{worktrees:[],strands:[],missing:[]};
+ return {...result,held,waiting};
+}
+
 // ── CLI ──
 function parseArgs(args){
  const o={files:[]};
  for(let i=0;i<args.length;i++){
   const a=args[i];
   if(a==='--repo'||a==='--host'||a==='--unreviewed'){o[a.slice(2)]=args[++i];if(o[a.slice(2)]===undefined)fail(`${a}에 값이 필요함`);}
+  else if(a==='--independent')o.independent=true;
   else if(a==='--discard')o.discard=true;
   else if(a==='--json')o.json=true;
   else if(a.startsWith('--'))fail(`알 수 없는 인자: ${a}`);
@@ -385,9 +422,17 @@ function printStrands(ss,indent='  '){
 }
 const self=()=>slashPath(path.join(STUDIO_ROOT,'scripts','wave.mjs'));
 
-function main(){
+async function main(){
  const [cmd,...rest]=process.argv.slice(2),a=parseArgs(rest);
- if(!['plan','open','land','close'].includes(cmd))fail('사용법: wave.mjs <plan|open|land|close> <TASK.json>... [--repo DIR] [--host H] [--unreviewed TEXT] [--discard] [--json]');
+ if(a.independent&&cmd!=='open')fail('--independent requires open');
+ if(['delegation-plan','delegate','publish','history','revoke'].includes(cmd)){
+  if(a.unreviewed!==undefined||a.discard||a.host)fail('INVALID_WAVE_ARGUMENTS');
+  const {waveAuthority}=await import('./lib/wave-authority.mjs');
+  const result=await waveAuthority(cmd,a.files,{repo:path.resolve(a.repo??process.cwd())});
+  console.log(JSON.stringify(result,null,2));
+  return result.ok===false?1:0;
+ }
+ if(!['plan','open','land','close'].includes(cmd))fail('사용법: wave.mjs <plan|open|land|close|delegation-plan|delegate|publish|history|revoke> <TASK.json>... [--repo DIR] [--host H] [--unreviewed TEXT] [--discard] [--json]');
  const repo=path.resolve(a.repo??process.cwd()),warn=m=>console.error('경고: '+m);
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&cmd!=='close')warn(hostWarning(resolved));
@@ -409,6 +454,11 @@ function main(){
   return 0;
  }
  if(cmd==='open'){
+  if(a.independent){
+   const result=openIndependent(a.files,{repo,warn,host});
+   console.log(JSON.stringify(result,null,2));
+   return !result.worktrees.length&&result.held.length?1:0;
+  }
   const r=open(a.files,{repo,warn,host});
   if(a.json){console.log(JSON.stringify(r,null,2));return 0;}
   console.log(`웨이브를 열었음(기준 커밋 ${r.head.slice(0,7)}). 작업마다 워크트리 하나, 동시에 ${r.strands.length}갈래:`);
@@ -446,5 +496,5 @@ function main(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
- try{process.exit(main());}catch(e){console.error('오류: '+e.message);process.exit(2);}
+ main().then(code=>{process.exitCode=code;},e=>{console.error('오류: '+e.message);process.exitCode=2;});
 }

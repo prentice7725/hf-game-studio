@@ -103,7 +103,7 @@ function integrate(ctx,items){
 }
 
 // Persist Git's clean-filter output separately from the verified worktree bytes.
-function objects(repo,paths,revision){
+export function objects(repo,paths,revision){
  if(!paths.length)return {};
  const args=revision?['ls-tree','-z',revision]:['ls-files','--stage','-z'];
  const entries=gitOut(repo,['--literal-pathspecs',...args,'--',...paths]).split('\0').filter(Boolean);
@@ -117,7 +117,7 @@ function objects(repo,paths,revision){
  return Object.fromEntries(paths.map(p=>[p,ids.get(p)??null]));
 }
 
-function verifyPublication(repo,items,records){
+export function verifyPublication(repo,items,records){
  const converted=[];
  for(const [i,{files,blobs,revision}] of records.entries()){
   const paths=Object.keys(files),actual=hashFiles(repo,paths);

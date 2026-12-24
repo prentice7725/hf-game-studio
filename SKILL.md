@@ -48,7 +48,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 
 ## 여러 작업을 동시에(웨이브, 시험 중)
 
-독립 작업은 동의 후 같은 모델로 워크트리를 나눈다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → `land` → 사용자에게 커밋을 묻고 `close`. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
+독립 작업은 동의 후 같은 모델로 워크트리를 나눈다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → M14 전결 시 `publish`, 그 외에는 `land` 후 커밋 승인 → `close`. 공용 도우미에 영향이 있으면 즉시 총괄에게 영향 범위와 수정안을 넘긴다. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
 
 ## 작업 종류(kind)
 

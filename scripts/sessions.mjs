@@ -13,7 +13,7 @@ import {contractHash,fileHash,callDirectory,reviewScope,approvedCalls,assertCont
 import {requireMode} from './lib/persistent-host.mjs';
 import {parallelRun} from './lib/parallel.mjs';
 import {usage} from './lib/review-cycle.mjs';
-import {ledger,audit,authority,policyFor,classify} from './lib/delegation.mjs';
+import {projectLock,ledger,audit,authority,policyFor,classify} from './lib/delegation.mjs';
 import {locate} from './lib/session-access.mjs';
 import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {pending} from './lib/lesson-flow.mjs';
@@ -63,6 +63,7 @@ function proposal(file,repo,env,origin,base){
  }
  // Carry only the context for the assigned task, never the entire design corpus.
  for(const [i,phase] of phases.entries()){
+  if(phase.p.wave_role&&phase.p.wave_role!==assignments[phase.p.task_id])throw Error('SHARED_ROLE_MISMATCH');
   const {design_context,context_sections}=phase.input;
   if(design_context)summary.phases[i].design_context=design_context;
   if(context_sections)summary.phases[i].context_sections=context_sections;
@@ -124,15 +125,19 @@ async function operate(command,args,here,env){
   fs.renameSync(tmp,file);
  };
  if(command==='history'){
-  const {rows,active,reserved}=store();
+  const {rows,active,wave,reserved}=store();
   const boards=fs.readdirSync(dir).filter(n=>/^archive-[a-f0-9-]+\.json$/.test(n)||n==='state.json')
    .map(n=>read(path.join(dir,n))).filter(s=>s.delegation)
    .map(s=>({digest:s.digest,id:s.delegation.id,milestone:s.milestone,events:s.history,completed:s.completed,
     jobs:s.jobs.map(j=>({task_id:j.id,role:j.binding.role,status:j.status,
      ...usage({task_id:j.id,campaign:j.binding},homeDir(env))}))}));
-  return {active:active?.id??null,reserved,remaining:active?(active.policy.review?.calls??0)-reserved:0,events:rows,boards};
+  return {wave_active:wave?.id??null,active:active?.id??null,reserved,remaining:active?(active.policy.review?.calls??0)-reserved:0,events:rows,boards};
  }
  if(command==='revoke'){
+  if(store().wave?.id===args[0]){
+   log({action:'wave-revoke',id:args[0]});
+   return {status:'REVOKED',id:args[0]};
+  }
   if(store().active?.id!==args[0])throw Error('DELEGATION_MISMATCH');
   log({action:'revoke',id:args[0]});
   return {status:'REVOKED',id:args[0]};
@@ -329,15 +334,7 @@ export async function sessions([command,...args],{repo=process.cwd(),env=process
  requireMode(env);
  const here=location(repo,env);
  if(command==='status'&&!fs.existsSync(path.join(here.dir,'state.json'))&&!fs.existsSync(path.join(here.dir,'delegation.json')))return {status:'NO_STUDIO',repo:here.root};
- fs.mkdirSync(here.dir,{recursive:true,mode:0o700});
- // OS-backed lock releases even when a CLI process is killed. No long-lived
- // database connection or lock is held while a developer edits a worktree.
- const {DatabaseSync}=await import('node:sqlite');
- const db=new DatabaseSync(path.join(here.dir,'lock.sqlite'),{timeout:30000});
- try{
-  db.exec('BEGIN IMMEDIATE');
-  return await operate(command,args,here,env);
- }finally{db.close();}
+ return projectLock(here.dir,()=>operate(command,args,here,env));
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
