@@ -3,6 +3,7 @@
 // 명령은 셸 없이 돈다. Windows의 셸(cmd.exe)은 큰따옴표 안의 \"를 모르고 %이름%을 확장해서, 글자 값을 기대하는
 // --expect "/p=\"A&B\"" 같은 인자가 쪼개지거나 바뀌었다(마일스톤 3 리뷰). 셸 문법(파이프, 리다이렉트, 글롭 등)이
 // 따옴표 밖에 있는 명령만 예전처럼 셸로 돌린다.
+import {managedCheck} from './check-resources.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -96,34 +97,37 @@ export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT
  const opts={cwd:repo,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,windowsHide:true};
  return commands.map(entry=>{
   const command=displayCheck(entry),argvForm=Array.isArray(entry);
-  const split=argvForm?{env:{},argv:entry}:splitCommand(entry);
-  let r,shell=false,exe=null;
-  const began=now();
-  if(split){
-   const [name,...rest]=split.argv;
-   // 앞에 붙인 환경변수(PATH 포함)는 실행 파일 찾기에도 쓰고, 경로로 적은 실행 파일은 게임 저장소 기준으로 찾는다.
-   const runEnv=mergeEnv(env,split.env);
-   // 상대 PATH 항목(물려받은 것이든 앞에 붙인 것이든)은 자식 프로세스처럼 게임 저장소 기준으로 찾는다.
-   const pathKey=Object.hasOwn(runEnv,'PATH')?'PATH':Object.keys(runEnv).find(k=>k.toUpperCase()==='PATH');
-   // 찾기용 환경은 키를 PATH 하나로 맞춘다(resolveExecutable은 PATH·Path만 읽는데 Windows에서는 path 등도 같은 변수다).
-   const lookupEnv=pathKey?{...Object.fromEntries(Object.entries(runEnv).filter(([k])=>k.toUpperCase()!=='PATH')),PATH:String(runEnv[pathKey]).split(path.delimiter).map(d=>path.resolve(repo,d)).join(path.delimiter)}:runEnv; // 빈 항목은 현재 폴더(=저장소)
-   const target=/[\\/]/.test(name)?path.resolve(repo,name):name;
-   // 실행 파일이 없으면(셸 내장 명령 echo·dir 등, 진입점을 못 찾는 배치 래퍼) 예전처럼 셸로 돌린다.
-   try{exe=bundled(name)??resolveExecutable(name,target,{env:lookupEnv});}catch{}
-   if(exe)r=spawn(exe.executable,[...exe.prefix_args,...rest],{...opts,env:runEnv,shell:false});
-   // 배열로 적은 검사는 셸로 돌리지 않는다(셸이 인자를 다시 해석하면 배열로 적은 뜻이 없다).
-   else if(argvForm)r={status:null,stdout:'',stderr:'',error:Error(`실행 파일을 찾지 못함: ${name}`)};
+  return managedCheck(repo,command,env,timeoutMs,run);
+  function run(env){
+   const split=argvForm?{env:{},argv:entry}:splitCommand(entry);
+   let r,shell=false,exe=null;
+   const began=now();
+   if(split){
+    const [name,...rest]=split.argv;
+    // 앞에 붙인 환경변수(PATH 포함)는 실행 파일 찾기에도 쓰고, 경로로 적은 실행 파일은 게임 저장소 기준으로 찾는다.
+    const runEnv=mergeEnv(env,split.env);
+    // 상대 PATH 항목(물려받은 것이든 앞에 붙인 것이든)은 자식 프로세스처럼 게임 저장소 기준으로 찾는다.
+    const pathKey=Object.hasOwn(runEnv,'PATH')?'PATH':Object.keys(runEnv).find(k=>k.toUpperCase()==='PATH');
+    // 찾기용 환경은 키를 PATH 하나로 맞춘다(resolveExecutable은 PATH·Path만 읽는데 Windows에서는 path 등도 같은 변수다).
+    const lookupEnv=pathKey?{...Object.fromEntries(Object.entries(runEnv).filter(([k])=>k.toUpperCase()!=='PATH')),PATH:String(runEnv[pathKey]).split(path.delimiter).map(d=>path.resolve(repo,d)).join(path.delimiter)}:runEnv; // 빈 항목은 현재 폴더(=저장소)
+    const target=/[\\/]/.test(name)?path.resolve(repo,name):name;
+    // 실행 파일이 없으면(셸 내장 명령 echo·dir 등, 진입점을 못 찾는 배치 래퍼) 예전처럼 셸로 돌린다.
+    try{exe=bundled(name)??resolveExecutable(name,target,{env:lookupEnv});}catch{}
+    if(exe)r=spawn(exe.executable,[...exe.prefix_args,...rest],{...opts,env:runEnv,shell:false});
+    // 배열로 적은 검사는 셸로 돌리지 않는다(셸이 인자를 다시 해석하면 배열로 적은 뜻이 없다).
+    else if(argvForm)r={status:null,stdout:'',stderr:'',error:Error(`실행 파일을 찾지 못함: ${name}`)};
+   }
+   if(!r){
+    shell=true;
+    r=spawn(entry,{...opts,env,shell:true});
+   }
+   const timedOut=r.error?.code==='ETIMEDOUT';
+   // 시간 초과는 출력 끝에 제한 값을 적는다. 검사가 원래 오래 걸리는지, 멈춘 것인지는 보는 쪽이 판단한다.
+   const out=`${r.stdout??''}${r.stderr?'\n'+r.stderr:''}${r.error&&!timedOut?'\n'+r.error.message:''}${timedOut?`\n(시간 제한 ${Math.round(timeoutMs/1000)}초를 넘겨 중단함)`:''}`.trim();
+   const paths=!timedOut&&r.status===0?visualPaths(out):[];
+   return {command,shell,exit_code:timedOut?'timeout':r.status,output_tail:out.slice(-2000),
+    ...(paths.length?{visual_paths:paths}:{}),duration_ms:Math.max(0,now()-began)};
   }
-  if(!r){
-   shell=true;
-   r=spawn(entry,{...opts,env,shell:true});
-  }
-  const timedOut=r.error?.code==='ETIMEDOUT';
-  // 시간 초과는 출력 끝에 제한 값을 적는다. 검사가 원래 오래 걸리는지, 멈춘 것인지는 보는 쪽이 판단한다.
-  const out=`${r.stdout??''}${r.stderr?'\n'+r.stderr:''}${r.error&&!timedOut?'\n'+r.error.message:''}${timedOut?`\n(시간 제한 ${Math.round(timeoutMs/1000)}초를 넘겨 중단함)`:''}`.trim();
-  const paths=!timedOut&&r.status===0?visualPaths(out):[];
-  return {command,shell,exit_code:timedOut?'timeout':r.status,output_tail:out.slice(-2000),
-   ...(paths.length?{visual_paths:paths}:{}),duration_ms:Math.max(0,now()-began)};
  });
 }
 export const passed=r=>r.exit_code===0;

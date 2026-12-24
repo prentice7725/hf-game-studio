@@ -47,10 +47,10 @@ export const LANES={
  'godot-editor':'플레이테스트는 godot-ai와 함께 띄운 에디터 하나를 쓴다. 에디터로 그 작업의 워크트리를 열어 차례로 한다',
  'local-server':'스크린샷 검사가 같은 포트로 개발 서버를 띄운다'
 };
-const lanesFrom=({owner,commands,serve})=>[
+const lanesFrom=({owner,commands})=>[
  ...(owner==='asset-pipeline'?['asset-pipeline']:[]),
  ...(commands.some(c=>/godot-playtest\.mjs/.test(c))?['godot-editor']:[]),
- ...(serve?['local-server']:[])
+ ...(commands.some(c=>/screenshot\.mjs.*\s--serve\s/.test(c)&&!c.includes('{HFGS_PORT}'))?['local-server']:[])
 ];
 const shown=c=>Array.isArray(c)?c.join(' '):String(c);
 
@@ -62,7 +62,7 @@ function readTask(file,approvedTaskHash){
 
 export function describePlan(p){
  return {id:p.task_id,kind:p.kind,after:p.after??[],writes:writeSet(p),criteria:p.criteria_files.map(norm),
-   lanes:lanesFrom({owner:p.owner,commands:[...p.static_commands,...p.acceptance_commands].map(shown),serve:/screenshot\.mjs.*\s--serve\s/.test(p.acceptance_commands.map(shown).join('\n'))})};
+   lanes:lanesFrom({owner:p.owner,commands:[...p.static_commands,...p.acceptance_commands].map(shown)})};
 }
 
 // 작업 파일 하나를 웨이브 계산에 쓸 모양으로 바꾼다. 가능하면 task.mjs plan을 그대로 쓴다.
@@ -81,7 +81,8 @@ function describe(file,{repo,host,warn,strict,approvedTaskHash}){
   warn(`${input.task_id}: 지금 트리에서는 plan을 통과하지 못함(앞 작업이 만드는 파일을 기다리는 것이면 그 웨이브 뒤에 통과한다): ${e.message}`);
   return {...base,id:input.task_id,kind:input.kind,after:input.after??[],writes:writeSet({scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope}),
    criteria:criteriaFiles(input,kind).map(norm),pending:true,
-   lanes:lanesFrom({owner:kind.owner,commands:(input.acceptance_commands??[]).map(shown),serve:!!input.screenshot?.serve})};
+   lanes:lanesFrom({owner:kind.owner,commands:[...(input.static_commands??[]).map(shown),...(input.acceptance_commands??[]).map(shown),
+    ...[input.screenshot].flat().filter(x=>x?.serve).map(x=>'screenshot.mjs --serve '+x.serve)]})};
  }
 }
 export function loadTasks(files,opts){

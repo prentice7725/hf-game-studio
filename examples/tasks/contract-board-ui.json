@@ -21,7 +21,7 @@
     ]
   },
   "screenshot": {
-    "serve": "npm --prefix prototype run dev",
+    "serve": "npm --prefix prototype run dev:check -- --port {HFGS_PORT}",
     "url": "http://localhost:5173?seed=hfgs",
     "selector": "#hud",
     "expect_text": "금화"

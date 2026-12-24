@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash,planContract,callDirectory,reserveStudioCall} from './execution.mjs';
 
-const metadata=new Set(['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','pnpm-workspace.yaml',
+const metadata=new Set(['hfgs.resources.json','playwright.config.ts','playwright.config.js','playwright.config.mjs','package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','pnpm-workspace.yaml',
  'yarn.lock','bun.lock','bun.lockb','.pnp.cjs','project.godot','.env','.env.local','.npmrc','.yarnrc.yml']);
 const installed=new Set(['.package-lock.json','.modules.yaml','.yarn-state.yml','.pnpm-workspace-state-v1.json']);
 
@@ -40,7 +40,7 @@ export function checkContext(repo,env=process.env){
  try{inputs=dependencyInputs(repo);}catch{return null;}
  if(!inputs)return null;
  const variables=Object.entries(env).filter(([k])=>!['CODEX_TOOL_CALL_ID','HFGS_PERSISTENT_CALL','_'].includes(k)).sort();
- return contractHash({repo,node:process.version,platform:process.platform,arch:process.arch,inputs,variables});
+ return contractHash({checkVersion:13,repo,node:process.version,platform:process.platform,arch:process.arch,inputs,variables});
 }
 export function receipt(state,context){
  if(!context)return null;
