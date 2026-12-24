@@ -92,24 +92,8 @@ const str=v=>typeof v==='string'&&v.trim().length>0;
 export const CHECK_TIMEOUT_MINUTES={min:1,max:120,default:CHECK_TIMEOUT_MS/60000};
 const checkOptions=p=>({timeoutMs:(p.check_timeout_minutes??CHECK_TIMEOUT_MINUTES.default)*60*1000});
 
-// 마크다운 제목과 그 섹션의 줄 범위(1부터, 끝 포함). 코드 블록 안의 #은 제목으로 보지 않는다.
-// 섹션은 다음에 오는 같은 단계 이상의 제목 직전까지다(하위 섹션 포함).
-export function sections(text){
- const lines=text.split(/\r?\n/),found=[];
- let fence=null;
- lines.forEach((l,i)=>{
-  const f=/^\s*(```|~~~)/.exec(l);
-  if(f){fence=fence===null?f[1]:(fence===f[1]?null:fence);return;}
-  if(fence!==null)return;
-  const h=/^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(l);
-  if(h)found.push({title:h[2].trim(),level:h[1].length,start:i+1});
- });
- const last=lines.length-(lines.at(-1)===''?1:0);
- return found.map((h,i)=>{
-  const next=found.slice(i+1).find(x=>x.level<=h.level);
-  return {...h,end:next?next.start-1:last};
- });
-}
+import {sections} from './lib/markdown.mjs';
+export {sections};
 
 // 단일 원본 문서를 어떻게 읽을지 정한다. 리드 자신과 consult.mjs write의 작가 모델이 같은 지시를 받는다.
 // context_sections에 섹션을 적은 문서는 그 섹션만, 작은 문서는 통째로, 큰 문서는 제목만 보고 필요한 섹션만 읽는다.
@@ -455,8 +439,9 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  const shared=sharedPlan(repo,input);
  if(shared)for(const file of shared.criteria)if(!criteria.includes(file))criteria.push(file);
  if(execution?.sources){
+  for(const source of execution.sources)for(const name of source.criteria??[])if(!criteria.includes(name))criteria.push(name);
   for(const source of execution.sources.filter(s=>s.path)){
-   criteria.push(source.path);
+   if(!criteria.includes(source.path))criteria.push(source.path);
    if(source.status==='verified'&&!sections(fs.readFileSync(path.join(repo,source.path),'utf8')).some(s=>s.title===source.section))fail('SOT_SECTION_MISSING: '+source.path);
   }
  }

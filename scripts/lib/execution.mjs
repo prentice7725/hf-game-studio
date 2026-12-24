@@ -1,3 +1,4 @@
+import {resolveRef,privateSourcePath} from './source-registry.mjs';
 import {hybridRoute} from './hybrid.mjs';
 import {checkSession} from './session-access.mjs';
 import {requireMode} from './persistent-host.mjs';
@@ -18,12 +19,15 @@ export function protectedFile(repo,file){
 }
 function normalizeSources(repo,sources){
  if(!Array.isArray(sources)||!sources.length)throw Error('SOT_SOURCES_REQUIRED');
+ const isPrivate=privateSourcePath(repo);
  return sources.map(s=>{
+  if(object(s)&&Object.hasOwn(s,'ref'))return resolveRef(repo,s);
   if(!object(s)||Object.keys(s).some(k=>!['path','source','version','section','checked_at','status','required','allow_review'].includes(k))||
      !text(s.source)||!text(s.version)||!text(s.section)||!text(s.checked_at)||!['verified','unavailable'].includes(s.status)||typeof s.required!=='boolean'||s.allow_review!==undefined&&typeof s.allow_review!=='boolean')
    throw Error('INVALID_SOT_SOURCE');
   if(s.status==='verified'&&!s.path)throw Error('SOT_EXCERPT_REQUIRED');
-  return {...s,...(s.path?{path:protectedFile(repo,s.path)}:{})};
+  if(s.path&&isPrivate(protectedFile(repo,s.path)))throw Error('SOT_REFERENCE_REQUIRED');
+  return {...s};
  });
 }
 export const policyFile='design/execution.json';
@@ -236,7 +240,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
  const plan=state.plan,v=state.verify;
  if(studioError){blocked=true;add('studio',studioError);}
  for(const source of plan.execution.sources??[]){
-  if(source.required&&source.status!=='verified'){blocked=true;add('source','SOT_UNAVAILABLE:'+source.source);}
+  if(source.required&&source.status!=='verified'){blocked=true;add('source','SOT_UNAVAILABLE:'+source.source+(source.state?':'+source.state:''));}
  }
  if(state.held){blocked=true;add('verification','TASK_HELD');}
  if(!v){blocked=true;add('verification','VERIFY_REQUIRED');}

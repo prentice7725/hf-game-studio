@@ -32,6 +32,7 @@ import {runChecks} from './lib/checks.mjs';
 export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
+import {assertFresh,registryFile} from './lib/source-registry.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {checkSession} from './lib/session-access.mjs';
 import {readState,verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
@@ -208,6 +209,7 @@ function taskReviewer(family,env,policy){
 export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  if(taskState){
+  assertFresh(repo,taskState.plan.execution.sources);
   if(taskState.board)checkSession(taskState,homeDir(env),env,{working:true});
   if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
   if(authorModel!==taskState.host_model||author!==taskState.host||
@@ -272,7 +274,8 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const {diff,changed,untracked}=commands.length&&!reused?changes(repo,base,git):before;
  // Keep local screenshot paths, raw logs and free-form inputs out of external checks.
  const sharedChecks=taskState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
- const bundle=adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks:sharedChecks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
+ const isolated=taskState&&fs.existsSync(path.join(repo,registryFile));
+ const bundle=isolated||adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks:sharedChecks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
  const sources=taskState?.plan.execution.sources??[];
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
@@ -281,7 +284,8 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,reserve=>guarded(repo,()=>{
   const beforeDispatch=()=>{
    requireReady();
-   if(taskState&&(taskState.campaign?.session||evidence)){
+   if(taskState&&(taskState.campaign?.session||evidence||isolated)){
+    assertFresh(repo,taskState.plan.execution.sources);
     if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
     approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env);
    }
@@ -289,7 +293,12 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
   };
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
   if(invoke!==invokeCli)beforeDispatch();
-  const response=invoke(adapter,{repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+  const isolatedDir=isolated?fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-source-review-')):null;
+  let response;
+  try{
+   if(isolatedDir&&reviewer==='codex')gitOut(isolatedDir,['init','-q']);
+   response=invoke(adapter,{repo:isolatedDir??repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+  }finally{if(isolatedDir)fs.rmSync(isolatedDir,{recursive:true,force:true});}
   const actual=response.model_version?familyOf(null,response.model_version):null;
   if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
   if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');

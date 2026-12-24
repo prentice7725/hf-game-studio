@@ -58,6 +58,52 @@
 
 [인벤토리 검증 예제](../../examples/vnext-inventory/README.md)는 10개에서 12개로 상한을 바꾸고 경고를 관찰하는 흐름이다.
 
+## M16 외부 정본 관리
+
+같은 기획 문서를 여러 카드가 참조하면 게임 저장소에 `design/sources.json`을 만든다. 기존 카드별 직접 기록도 계속 사용할 수 있다. 등록한 원본과 생성된 발췌본은 반드시 `ref`로 지정한다.
+
+```json
+{
+  "version": 1,
+  "sources": [
+    {"id":"combat","provider":"markdown","file":"rules.md","section":"Combat"},
+    {"id":"game","provider":"drive","file_id":"YOUR_GOOGLE_DOC_ID","section":"Design","required":false,"max_age_hours":24}
+  ]
+}
+```
+
+- ID는 영문 소문자로 시작하는 1~64자다. 소문자, 숫자, 밑줄, 하이픈을 쓴다. Markdown 경로는 저장소 기준이며 심볼릭 링크와 상위 경로는 허용하지 않는다.
+- `section`은 Markdown의 # 제목과 정확히 일치해야 한다. 같은 제목이 둘이거나 본문이 비어 있으면 중단한다. 하위 절도 포함하므로 공유 전에 내용을 확인한다.
+- 게임 저장소 루트에서 다음 명령을 실행한다. PowerShell의 `$HFGS`는 스킬 설치 디렉터리다.
+
+```powershell
+node "$HFGS/scripts/sources.mjs" sync combat
+node "$HFGS/scripts/sources.mjs" status
+node "$HFGS/scripts/sources.mjs" check
+```
+
+`sync`는 ID를 생략하면 로컬 Markdown만 갱신한다. `status`는 현황을 출력하고 `check`는 필수 정본이 최신이 아니거나 읽기 오류가 있으면 실패한다. 기본값은 필수다. 선택 정본이 없으면 미확인으로 남긴다. 카드는 선택 항목을 필수로 강화할 수 있다.
+
+### Google 문서 확인
+
+사용자가 연결한 문서에 읽기 권한이 있는 단기 OAuth 액세스 토큰을 표준 입력으로만 전달한다. 다음은 PowerShell SecretManagement에 토큰을 저장해 둔 경우의 예다. 토큰을 명령 인수, 작업 카드, 저장소에 적지 않는다.
+
+```powershell
+Get-Secret DriveReadToken -AsPlainText | node "$HFGS/scripts/sources.mjs" sync game --drive
+Get-Secret DriveReadToken -AsPlainText | node "$HFGS/scripts/sources.mjs" check game --drive
+```
+
+`--drive`와 정본 ID를 함께 지정한 경우에만 네트워크를 쓴다. `check`는 [Drive 버전](https://developers.google.com/workspace/drive/api/reference/rest/v3/files)을 조회한다. `sync`는 [Google 문서를 Markdown으로 내보내고](https://developers.google.com/workspace/drive/api/guides/ref-export-formats) 전후 버전이 같은 경우에만 발췌를 저장한다. [내보내기 한도는 10MB다.](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export)
+
+오프라인의 CURRENT는 마지막 확인 기준이다. 원격 확인에 실패하면 이번 조회는 실패하며 이전 확인 기록은 보존된다. 마일스톤 시작 전과 통합 전에 원격 확인을 실행한다. 같은 Git 공통 디렉터리를 쓰는 작업트리는 마지막으로 확인한 버전을 공유한다. 별도 복제본에서는 다시 확인한다. 유효 시간은 기본 24시간이며 1~8760시간 사이에서 설정할 수 있다.
+
+### 작업과 외부 검토
+
+1. 발췌본 `design/sources/<id>-<sha256>.md`와 `<id>.lock.json`을 검토한다. 프로젝트 구성원에게 공유할 수 있는지 확인하고 등록 파일과 함께 웨이브 시작 전에 커밋한다. 이전 발췌본은 자동 삭제되지 않는다. SHA-256 계산 시 UTF-8 BOM은 제거하고 CRLF는 LF로 통일한다. 작업 검증은 기존 파일 바이트 검사도 유지한다.
+2. 카드의 `execution.sources`에 `[{"ref":"combat"}]`을 넣는다. STALE은 원본 변경, EXPIRED는 확인 기한 만료다. 만료 시 먼저 원격 버전을 확인한다. 정의나 버전이 바뀌면 다시 동기화하고 새 기준으로 작업을 계획해 검증한다. EXCERPT_CHANGED라면 변조 또는 누락을 확인하고 신뢰하는 사본에서 복구한다.
+3. 외부 전송을 승인받은 경우에만 `{"ref":"combat","allow_review":true,"version":"원본 버전","sha256":"발췌 SHA-256"}`으로 바꾼다. 두 값은 `status`에서 복사한다. 원본 버전이나 발췌 해시가 달라지면 다시 승인받는다. 검토 예산과 증거 전송 동의는 별도다.
+4. 등록 파일이 있는 프로젝트의 작업 카드 리뷰는 임시 디렉터리에서 검토 묶음을 사용한다. 등록 파일, 원본, 과거 발췌본은 일반 변경 목록에서 제외한다. 필수 발췌를 제공하지 못하면 검토 범위는 PARTIAL이다. 작업 설명이나 코드에 직접 복사한 원문까지 자동으로 식별하지는 않는다.
+
 ## 작업 도중
 
 구현은 담당(`owner`)에 따라 다르다. `lead`면 [총괄이 팀을 편성](studio.md)하고 전문가 산출물을 통합한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
