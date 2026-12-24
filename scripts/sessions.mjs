@@ -14,6 +14,7 @@ import {requireMode} from './lib/persistent-host.mjs';
 import {parallelRun} from './lib/parallel.mjs';
 import {usage} from './lib/review-cycle.mjs';
 import {projectLock,ledger,audit,authority,policyFor,classify} from './lib/delegation.mjs';
+import {boardFile} from './lib/board-access.mjs';
 import {locate} from './lib/session-access.mjs';
 import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {pending} from './lib/lesson-flow.mjs';
@@ -145,6 +146,7 @@ async function operate(command,args,here,env){
  const granting=['delegation-plan','delegate'].includes(command);
  const registering=command==='register';
  if(granting||registering||command==='plan'||command==='approve'){
+  if(fs.existsSync(boardFile(dir)))throw Error('ACTIVE_WAVE_BOARD');
   if(state&&!(registering&&state.delegation&&state.completed.length===state.jobs.length&&!state.batch&&!state.questions.some(q=>!q.answer)))
    throw Error('STUDIO_ALREADY_ACTIVE');
   const spec=granting?read(args[0]):null;

@@ -33,7 +33,8 @@ export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
-import {verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
+import {checkSession} from './lib/session-access.mjs';
+import {readState,verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
 import {approvedEvidence,evidenceSummary} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt} from './lib/review-cycle.mjs';
 import {fileHash,reviewScope,followUps} from './lib/execution.mjs';
@@ -207,6 +208,7 @@ function taskReviewer(family,env,policy){
 export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
  host??=resolveHost({env}).host;
  if(taskState){
+  if(taskState.board)checkSession(taskState,homeDir(env),env,{working:true});
   if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
   if(authorModel!==taskState.host_model||author!==taskState.host||
      (taskState.plan.execution.review==='cross_family'&&!familyOf(null,authorModel)))fail('REVIEW_AUTHOR_UNVERIFIED');
@@ -472,7 +474,15 @@ async function main(){
  if(cmd==='dispose'){
   const [file,...entries]=a._;
   if(!file||!entries.length)fail('사용법: consult.mjs dispose <report.json> F1=act "F2=dismissed:이유" ...');
-  const report=dispose(JSON.parse(fs.readFileSync(file,'utf8')),entries);
+  const original=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(original.task_id){
+   const state=readState(original.task_id);
+   if(state?.board){
+    checkSession(state,homeDir(),process.env,{working:true});
+    if(original.verification_id!==state.verify?.id||original.repo!==state.repo)fail('VERIFICATION_CHANGED');
+   }
+  }
+  const report=dispose(original,entries);
   fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n');
   console.log(`처분 기록: ${entries.length}건 (${file})`);
   return 0;

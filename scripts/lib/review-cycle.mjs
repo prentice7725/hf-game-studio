@@ -1,3 +1,4 @@
+import {checkSession} from './session-access.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash,planContract,callDirectory,reserveStudioCall} from './execution.mjs';
@@ -86,6 +87,7 @@ export function limitReason(state,counts,now=Date.now()){
 // A local probe or request construction error occurs before dispatch. Once launched,
 // a CLI may have submitted remotely even if it exits with a timeout.
 export function reviewAttempt(state,home,env,run,scope){
+ if(state?.board)checkSession(state,home,env,{working:true});
  if(state?.plan.execution.hybrid?.review==='self')throw Error('SELF_REVIEW_REQUIRED');
  if(!state?.campaign&&!state?.plan.execution.hybrid&&state?.plan.execution.mode!=='STUDIO')return run(()=>{});
  const dir=callDirectory(state,home);

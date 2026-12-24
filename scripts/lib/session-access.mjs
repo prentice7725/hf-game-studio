@@ -1,3 +1,4 @@
+import {access,boardFile,boardStart,readBoard} from './board-access.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {authority} from './delegation.mjs';
@@ -14,14 +15,20 @@ export function locate(repo,home,git,hash){
  const key=hash(fs.realpathSync.native(common));
  return {key,dir:projectDir(home,key),root:fs.realpathSync.native(top)};
 }
-export function guardIndependent(repo,home,git,hash){
+export function guardIndependent(repo,home,git,hash,start){
  if(!fs.existsSync(path.join(home,'sessions-v1')))return;
- if(fs.existsSync(path.join(locate(repo,home,git,hash).dir,'state.json')))throw Error('ACTIVE_MULTI_SESSION_STUDIO');
+ const {dir,key}=locate(repo,home,git,hash);
+ if(fs.existsSync(path.join(dir,'state.json')))throw Error('ACTIVE_MULTI_SESSION_STUDIO');
+ if(fs.existsSync(boardFile(dir))){
+  if(!start)throw Error('ACTIVE_WAVE_BOARD');
+  return boardStart(readBoard(dir),key,{repo,...start});
+ }
 }
 
 // Role ownership is durable across calls but revocable on handoff. The
 // campaign digest (hence the call ledger) never changes when a seat changes.
-export function checkSession(state,home,env,{working=false}={}){
+export function checkSession(state,home,env,{working=false,integration=false}={}){
+ if(state?.board)return access(readBoard(projectDir(home,state.board.project)),state,env,integration);
  const binding=state?.campaign;
  if(!binding?.session)return;
  const thread=requireMode(env);
