@@ -5,11 +5,12 @@
   "description": "Web production starter",
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
+    "dev:check": "vite --host 127.0.0.1 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name game",
+    "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev:check -- --port {HFGS_PORT}\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name game",
     "check": "npm test && npm run build",
     "measure": "node measure.mjs",
     "desktop": "electron .",

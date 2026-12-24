@@ -11,6 +11,7 @@
 // 실패 조건: 서버가 뜨지 않음, 페이지 오류(uncaught exception), 콘솔 error, 선택자 없음, 기대 문구 없음.
 // 스크린샷은 저장소 밖(HFGS_HOME/screenshots, HFGS_SCREENSHOT_DIR로 변경)에 저장한다. 임시 폴더는 정리되면 화면 증거가 사라진다. 저장소 안에 쓰면 verify가 범위 밖 변경으로 본다.
 // Playwright가 대상 저장소나 전역에 설치되어 있어야 한다.
+import {serverEnv,prepareServer,verifyResponse,proof} from './browser-server.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,8 +108,10 @@ export async function runSteps(page,steps,{timeout,shot}){
 }
 
 // 서버 명령을 셸로 띄운다. POSIX에서는 새 프로세스 그룹으로 띄워 나중에 그룹째 종료한다.
-export function startServer(command,{cwd=process.cwd()}={}){
- const child=spawn(command,{cwd,shell:true,detached:process.platform!=='win32',stdio:['ignore','ignore','pipe']});
+export function startServer(command,{cwd=process.cwd(),env=process.env}={}){
+ const id=randomUUID();
+ const child=spawn(command,{cwd,env:serverEnv(env.HFGS_CHECK_ROOT??cwd,id,env),windowsHide:true,shell:true,detached:process.platform!=='win32',stdio:['ignore','ignore','pipe']});
+ child.serverId=id;
  let stderr='';
  child.stderr.on('data',d=>{stderr=(stderr+d).slice(-2000);});
  child.exited=new Promise(r=>child.once('exit',code=>r(code)));
@@ -123,12 +126,12 @@ export async function waitForUrl(url,child,timeout){
  child.exited.then(()=>{dead=true;});
  while(Date.now()<end){
   if(dead)throw Error(`서버가 응답 전에 종료됨: ${child.stderrTail().trim().split('\n').pop()??''}`);
-  try{
-   const res=await fetch(url,{signal:AbortSignal.timeout(2000)});
-   await res.body?.cancel();
-   return;
-  }catch{}
-  await sleep(250);
+  let res;
+  try{res=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(2000)});}
+  catch{await sleep(250);continue;}
+  await res.body?.cancel();
+  verifyResponse(res.status,res.headers.get('x-hfgs-server'),child.serverId);
+  return;
  }
  throw Error(`서버가 ${timeout}ms 안에 응답하지 않음: ${url}`);
 }
@@ -177,7 +180,11 @@ async function capture(o){
  try{
   if(!o.electron){
    const target=o.url??pathToFileURL(path.resolve(o.file)).href;
-   await page.goto(target,{waitUntil:'load',timeout:o.timeout});
+   const response=await page.goto(target,{waitUntil:'load',timeout:o.timeout});
+   if(o.serve){
+    if(!response||new URL(response.url()).origin!==new URL(target).origin)throw Error('SERVER_ORIGIN_CHANGED');
+    verifyResponse(response.status(),await response.headerValue('x-hfgs-server'),o.serverId);
+   }
   }
   if(o.readySelector){
    try{await waitForVisible(page,o.readySelector,undefined,o.timeout);}
@@ -272,8 +279,12 @@ async function main(){
  let server,problems;
  try{
   if(o.serve){
-   server=startServer(o.serve);
+   const prepared=await prepareServer(o.serve,o.url);
+   o.url=prepared.url;
+   server=startServer(prepared.command,{env:prepared.env});
+   o.serverId=server.serverId;
    await waitForUrl(o.url,server,o.serveTimeout);
+   proof(process.env.HFGS_RUN_ID);
   }
   problems=await capture(o);
  }finally{

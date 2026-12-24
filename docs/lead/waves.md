@@ -58,6 +58,56 @@
 
 따로는 통과한 작업이 합치니 깨진 것이다(의존을 빠뜨렸을 가능성이 크다). 커밋하지 않는다. 한 작업의 문제면 그 작업의 워크트리에서 고쳐 다시 verify·review를 하고 그 작업만 다시 `land` 한다(지난번에 들인 내용을 덮어쓴다). 두 작업에 걸친 문제면 사용자에게 알리고, 들인 것을 커밋한 뒤 고치는 작업을 본 트리에서 따로 하거나 한쪽을 되돌린다(`git status`에 들인 파일이 보인다). 빠뜨린 의존은 작업 파일의 `after`에 적어 둔다.
 
+## M13 병렬 브라우저 검사
+
+같은 Git 저장소의 워크트리들은 검사 실행 한도를 공유한다. 프로젝트 루트에 선택 파일 `hfgs.resources.json`을 두고 워크트리를 열기 전에 커밋한다. 기본값은 브라우저 명령 2개, 빌드 1개, Playwright 명령당 워커 1개다. 각 값은 1~128의 정수다.
+
+```json
+{
+  "maxBrowserJobs": 2,
+  "maxBuildJobs": 1,
+  "maxPlaywrightWorkers": 1,
+  "commands": {
+    "npm --prefix game run smoke": "playwright",
+    "npm --prefix game run measure": "browser",
+    "node scripts/compile.mjs": "build"
+  }
+}
+```
+
+`task`, `consult`, `wave land` 등 공통 검사 실행기를 거치는 명령에 적용한다. `screenshot.mjs`, `playwright test`, 일반적인 npm의 build·shot·e2e 명령은 자동 분류한다. 별도 래퍼는 작업 계획에 표시된 명령 전체를 `commands`에 적는다. 직접 실행한 터미널 명령에는 이 한도가 적용되지 않는다. 자원이 부족하면 해당 검사만 기다린다. 시간 초과는 `RESOURCE_WAIT_TIMEOUT`으로 차단한다. 강제 종료 후 잠금이 남으면 표시된 위치의 잠금 파일에서 PID를 읽고 해당 검사와 자식이 모두 종료된 것을 확인한 뒤 그 파일만 정리한다. 필수 검사와 통합 후 회귀 검사는 유지한다.
+
+### 스크린샷
+
+기존 프로젝트는 설치된 도구의 로컬 변경을 먼저 확인하고 `node "$HFGS/scripts/setup.mjs" "$REPO" --force`로 도구와 스킬을 갱신한다. 기존 게임의 package.json에는 필요한 스크립트를 직접 추가한다. 새 웹 템플릿에는 `"dev:check": "vite --host 127.0.0.1 --strictPort"`가 있다.
+
+```json
+{
+  "serve": "npm --prefix prototype run dev:check -- --port {HFGS_PORT}",
+  "url": "http://localhost:5173/?seed=demo",
+  "selector": "#hud"
+}
+```
+
+`{HFGS_PORT}`를 실행마다 빈 포트 번호로 바꾸고 URL의 경로와 쿼리를 유지한다. 고정 포트의 기존 스크린샷 작업끼리는 계속 순서대로 실행한다. 서버가 해당 작업에서 시작한 로컬 Node HTTP 서버인지 준비 응답과 브라우저의 페이지 응답에서 확인한다. 다른 실행의 서버, 리디렉션 및 HTTP 오류를 준비 완료로 인정하지 않는다. 서버가 포트를 선점당하면 다른 서버를 종료하지 않고 검사를 실패시킨다. 외부 서버나 Node HTTP 이외의 서버는 자동 식별 대상에서 제외된다. `--serve`로 신원을 증명할 수 없으면 차단한다.
+
+### Playwright
+
+프로젝트 루트의 `playwright.config.mjs` 예시다. 평소 별도 설정이 있다면 `process.env.HFGS_RUN_ID`가 있는 경우에만 이 설정을 선택한다.
+
+```js
+import {studioPlaywright} from './tools/hfgs/browser-server.mjs';
+
+export default {
+  testDir: './tests',
+  ...studioPlaywright('npm --prefix prototype run dev:check -- --port {HFGS_PORT}')
+};
+```
+
+테스트에서는 `page.goto('/')`처럼 상대 경로를 사용한다. 도우미는 서버와 브라우저에 같은 동적 주소를 전달하고 서버 재사용을 끈다. `globalSetup`은 서버 ID, 워커 수, 프로젝트별 baseURL을 확인한다. 도우미가 설정한 globalSetup과 webServer를 덮어쓰지 않는다. 서버 프로세스는 NODE_OPTIONS를 상속해야 한다.
+
+검사별로 준비 확인과 해당 서버의 실제 문서 응답(브라우저의 Sec-Fetch-Dest가 document인 2xx 응답)이 모두 필요하다. 증거가 없으면 `SERVER_PROOF_MISSING`으로 처리해 통과나 구현 전 실패 근거로 쓰지 않는다. 확인 단위는 명령 한 건이므로 다른 게임이나 다른 서버를 검사하려면 명령을 분리한다. API 전용 테스트처럼 문서를 열지 않는 검사는 이 웹 화면 검사와 분리한다.
+
 ## 아직 확인하지 않은 것
 
 스크립트는 테스트와 임시 저장소로 확인했다. 실제 세션에서 워커 여럿으로 마일스톤을 돌려 보지는 않았고, 워크트리마다 Godot을 따로 띄우는 것, Windows의 긴 경로, 리뷰어 CLI를 동시에 여럿 부를 때의 한도도 재지 않았다. 처음 쓸 때는 두 갈래짜리 웨이브로 시작한다.

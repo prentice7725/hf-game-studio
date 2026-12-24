@@ -5,11 +5,12 @@
   "description": "버리는 웹 프로토타입(Phaser 4). 재미를 확인하고 데이터·대사·설계 수정만 남긴다.",
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
+    "dev:check": "vite --host 127.0.0.1 --strictPort",
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name prototype"
+    "shot": "node ../tools/hfgs/screenshot.mjs --serve \"npm run dev:check -- --port {HFGS_PORT}\" --url http://localhost:5173 --selector \"#hud\" --ready-selector \"#hud[data-stage-ready=true]\" --expect-text ready --name prototype"
   },
   "dependencies": {
     "phaser": "4.2.1"

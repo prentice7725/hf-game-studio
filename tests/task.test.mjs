@@ -217,7 +217,7 @@ test('art-edit: 참조 이미지와 workflow_id가 필수이고, 참조는 검�
 test('web-prototype: 서버는 검사 도구가 직접 띄우고, 공백·# 있는 인자는 따옴표로 감싸고, Vitest는 따로 돈다',()=>{
  const p=plan(example('contract-board-ui.json'),{repo:repoWithDocs()});
  assert.equal(p.owner,'lead');
- assert.deepEqual(shown(p),['npm --prefix prototype test','node tools/hfgs/screenshot.mjs --serve "npm --prefix prototype run dev" --url "http://localhost:5173?seed=hfgs" --selector "#hud" --expect-text "금화" --name M1-T7-contract-board']);
+ assert.deepEqual(shown(p),['npm --prefix prototype test','node tools/hfgs/screenshot.mjs --serve "npm --prefix prototype run dev:check -- --port {HFGS_PORT}" --url "http://localhost:5173?seed=hfgs" --selector "#hud" --expect-text "금화" --name M1-T7-contract-board']);
  assert.deepEqual(p.acceptance_map,{AC1:[shown(p)[1]],AC3:[shown(p)[0]]});
  const g=example('contract-board-ui.json');
  delete g.screenshot.serve;
