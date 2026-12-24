@@ -35,10 +35,10 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 작업마다
 
-Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#위험도-기반-하이브리드-실행)를 따른다. 담당·호출 상한 승인 후 delegate 지시로 서브에이전트를 띄우거나 직접 구현한다. 위임 근거를 기록한다.
+Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#위험도-기반-하이브리드-실행)를 따른다. 담당·호출 상한 승인 후 직접 구현하거나 delegate에 따라 위임하고 근거를 남긴다.
 
-1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면을 바꾸는 작업은 화면 검사가 있어야 하고, 언제나 통과해야 하는 검사(타입 검사, 린트)는 `static_commands`에 적는다.
-2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다. 거절 시 안내에 따라 작업 파일이나 환경을 고친다.
+1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면 변경은 화면 검사 필수. 상시 검사(타입, 린트)는 `static_commands`에 적는다.
+2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다. 거절 시 안내를 따른다.
 3. **위임·통합.** [실행 계약 v1](docs/lead/task.md#실행-계약-v1)은 finish까지 진행한다. STUDIO는 `studio.mjs run TASK_ID`로 팀을 가동하고 필요시 retry 후 통합 근거를 `studio.mjs resolve`로 남긴다. 글은 `consult.mjs write` 후 검수한다(Google 리드는 직접 작성). `assets.mjs generate` 후보는 사용자가 고른다. 중간 점검은 `task.mjs check`, 보류는 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 검사 통과, 범위 안 변경, 검사 기준 파일 불변을 확인한다. "직접 확인"으로 나온 수용 기준은 리드가 눈으로 본다.
 5. **리뷰.** v1은 계약에 따른다. 별도 검토 시 verify가 출력한 `consult.mjs review --task <task_id>`를 돌린다. 리뷰어는 작성자의 주장 없이 diff와 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
@@ -93,7 +93,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 | 장르 템플릿·전략 비교 | [docs/lead/genres.md](docs/lead/genres.md) |
 | 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
 | 저장소 준비·마일스톤 시작·검사 도구 불일치 | [docs/lead/setup.md](docs/lead/setup.md) |
-| 작업 파일·수용 검사 작성, start·verify 거절 | [docs/lead/task.md](docs/lead/task.md) |
+| 작업 파일·수용 검사·외부 정본(M16), start·verify 거절 | [docs/lead/task.md](docs/lead/task.md) |
 | 글 작업·리뷰어 변경·호출 실패·Gemini API | [docs/lead/consult.md](docs/lead/consult.md) |
 | `art-image`·`art-edit`·`sfx` 작업을 한다 | [docs/lead/assets.md](docs/lead/assets.md) |
 | 셰이더·VFX·모션 | [docs/lead/effects.md](docs/lead/effects.md) |

@@ -333,6 +333,8 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  if(problems.length)fail(`들이지 않음(본 트리는 그대로):\n${problems.map(p=>'  '+p).join('\n')}`);
  const overlay=new Map(tasks.flatMap(t=>Object.keys(t.files).map(f=>[f,t.dir])));
  for(const t of tasks){
+  if(t.state.plan?.execution?.sources?.some(s=>s.ref)&&!sameFiles(hashFiles(root,t.state.plan.criteria_files),t.state.criteria_before))
+   fail('SOT_REVALIDATION_REQUIRED: '+t.id);
   const shared=sharedPlan(root,t.input);
   if(!shared&&!t.state.plan?.shared)continue;
   if(contractHash(shared??null)!==contractHash(t.state.plan?.shared??null)||
