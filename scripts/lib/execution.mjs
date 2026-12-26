@@ -210,13 +210,29 @@ export function followUps(review){
   .map(({id,file,line,severity,issue,suggestion})=>({id,file,line,severity,issue,suggestion}));
 }
 
+function confirmedByUser(confirmation,id){
+ return confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note)&&
+  (confirmation.verification_id===undefined||confirmation.verification_id===id);
+}
+
 // Delegate only an unambiguous human gate to the evidence loop. Never strip an
 // AC prefix from an arbitrary defect or edit the original review for recovery.
-function humanGate(entry,plan){
+function humanGate(entry,plan,review,notes){
  if(typeof entry!=='string')return false;
  const match=/^(AC\d+)(?::\s*(.+))?$/.exec(entry.trim());
  if(!match)return false;
  const [,ac,reason]=match,types=plan.execution.evidence[ac];
+ if(types?.includes('visual')&&!types.includes('human')){
+  // A visual-only criterion needs both the original lead observation and
+  // a separate user disposition. Legacy prose is for human criteria only.
+  if(entry!==ac+': HUMAN_CONFIRMATION_REQUIRED'||!confirmedByUser(review.confirmations?.[ac],review.verification_id))return false;
+  const observed=notes.filter(r=>r.ac===ac&&r.type==='visual');
+  if(observed.length!==1||observed[0].decision!=='confirmed')return false;
+  const record=observed[0];
+  try{
+   return path.isAbsolute(record.file)&&normalizeEvidence(record,plan,path.dirname(record.file)).sha256===record.sha256;
+  }catch{return false;}
+ }
  if(!types?.includes('human'))return false;
  if(!reason)return types.length===1&&!plan.acceptance_map?.[ac]?.length;
  if(/^(?:HUMAN_CONFIRMATION_REQUIRED|user (?:confirmation|approval) required|사용자(?:의)? (?:직접 )?(?:확인|승인)(?:이|가)? 필요(?:함)?)[.]?$/i.test(reason))return true;
@@ -225,13 +241,13 @@ function humanGate(entry,plan){
  return /^사용자가 (?:\d{3,4}p(?:[·/]\d{3,4}p)* )?(?:실제 게임 )?(?:(?:HUD|UI|화면|캐릭터|음향|사운드) )?(?:검증본|화면|이미지|음향|소리)(?:을|를) (?:확인|승인)했다는 증거가 없음\. 사용자의 직접 확인이 필요함\.?$/.test(reason);
 }
 
-function reviewRejected(review,plan,id){
+function reviewRejected(review,plan,id,notes){
  const blockers=review.blocking_criteria??[];
  if(!Array.isArray(blockers))return true;
  if(review.verification_id!==undefined&&review.verification_id!==id)return true;
  if(review.verdict==='pass')return blockers.length>0;
  if(review.verdict!=='decision'||!id||review.verification_id!==id||!blockers.length)return true;
- return !blockers.every(entry=>humanGate(entry,plan));
+ return !blockers.every(entry=>humanGate(entry,plan,review,notes));
 }
 
 export function decision(state,{current,review,records=[],studioError}={}){
@@ -271,8 +287,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
     if(record?.decision==='rejected'||confirmation?.status==='rejected'){failed=true;add(type,'OBSERVATION_REJECTED',ac);continue;}
     if(type==='human'){
      const observed=record?.decision==='confirmed'&&record.by==='user'&&text(record.observation);
-     const confirmed=confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note)&&
-      (confirmation.verification_id===undefined||confirmation.verification_id===v.id);
+     const confirmed=confirmedByUser(confirmation,v.id);
      if(!observed&&!confirmed)add(type,'OBSERVATION_MISSING',ac);
      continue;
     }
@@ -289,7 +304,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
    if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');
   }else if(!review){blocked=true;add('review','INDEPENDENT_REVIEW_UNAVAILABLE');}
   else{
-   if(reviewRejected(review,plan,v.id)){failed=true;add('review','REVIEW_REJECTED');}
+   if(reviewRejected(review,plan,v.id,notes)){failed=true;add('review','REVIEW_REJECTED');}
    for(const f of review.findings??[]){
     if(['blocker','critical','major'].includes(f.severity)){
      if(!['dismissed','contract_misread'].includes(f.disposition)||!text(f.reason)){
