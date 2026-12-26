@@ -14,7 +14,7 @@ import {startServer,waitForUrl,stopServer} from '../tools/screenshot.mjs';
 
 function temp(t){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs browser '));
- t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
+ t.after(()=>fs.rmSync(dir,{force:true,recursive:true,maxRetries:5,retryDelay:100}));
  return dir;
 }
 

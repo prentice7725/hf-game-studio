@@ -1,4 +1,5 @@
 // One manually coordinated wave per project. The host owns session creation.
+import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -178,6 +179,7 @@ export async function board([cmd,...args],{repo=process.cwd(),env=process.env}={
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const result=await board(process.argv.slice(2));
+  if(['approve','join','archive'].includes(process.argv[2]))maintain(process.cwd(),result.status==='ARCHIVED');
   console.log(JSON.stringify(result,null,2));
   if(result.integration?.ok===false)process.exitCode=1;
  }

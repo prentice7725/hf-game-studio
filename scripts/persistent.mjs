@@ -1,4 +1,5 @@
 // Codex drives implementation in its current thread. This runner owns transitions.
+import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -189,6 +190,8 @@ function execute(command,file,arg,options={},concurrent){
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const [cmd,file,arg]=process.argv.slice(2);
-  console.log(JSON.stringify(await runAsync(cmd,file,arg),null,2));
+  const result=await runAsync(cmd,file,arg);
+  if(cmd==='approve'||cmd==='next')maintain(process.cwd(),result.status==='DONE');
+  console.log(JSON.stringify(result,null,2));
  }catch(e){console.error(e.message);process.exitCode=1;}
 }

@@ -14,6 +14,7 @@
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
+import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -930,6 +931,7 @@ function main(){
  }
  if(cmd==='start'){
   const {plan:p,state,file:f}=start(input,{repo,warn,restart:a.restart,host});
+  maintain(repo);
   if(a.json){console.log(JSON.stringify({plan:p,state,...hybridDispatch(p)},null,2));return 0;}
   printPlan(p);
   const sb=state.static_baseline??[];
