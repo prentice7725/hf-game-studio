@@ -33,7 +33,7 @@ export function stageVisual(state,reviewer,dir){
  return file;
 }
 
-export function approvedEvidence(file,approval,state,reviewer,options,env){
+export function approvedEvidence(file,approval,state,reviewer,options,env,source){
  if(!file&&!approval)return null;
  if(!state?.verify?.id||!file||!approval)throw Error('REVIEW_EVIDENCE_APPROVAL_REQUIRED');
  const manifest=fs.realpathSync(file),root=path.dirname(manifest);
@@ -42,6 +42,13 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  const bytes=fs.readFileSync(manifest);
  if(sha(bytes)!==approval)throw Error('REVIEW_EVIDENCE_APPROVAL_MISMATCH');
  const m=JSON.parse(bytes);
+ if(source){
+  if(source.sha256!==approval||source.file!==file||source.verification_id!==m.verification_id)
+   throw Error('REVIEW_EVIDENCE_MISMATCH');
+  // Derive a new manifest in memory only. The immutable source stays on disk.
+  m.verification_id=state.verify.id;
+  approval=sha(JSON.stringify(m));
+ }
  if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
     !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
  const files=[],claudeFrames=[],codexFrames=[],metrics=[],seen=new Set();

@@ -1,3 +1,5 @@
+import {checkOnlyChange} from '../scripts/lib/review-reuse.mjs';
+import {planContract} from '../scripts/lib/execution.mjs';
 import {bindPng} from '../scripts/lib/review-png.mjs';
 import {reviewAttempt} from '../scripts/lib/review-cycle.mjs';
 import test from 'node:test';
@@ -287,4 +289,98 @@ test('M18 approved PNG integration binds replacement and addition to the same ad
  assert.throws(()=>run(),/ALREADY_DISPATCHED/);
  assert.equal(calls,1);
  assert.equal(manage(p,'history').calls.length,1);
+});
+
+test('M18.1 reuses a pinned adoption and two frames for a changed acceptance script without recycling a verdict',t=>{
+ const {home,repo,input,env,p,enable}=fixture(t);
+ const grant=enable(),opts={repo,env,host:'codex'};
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+ const frame=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const script='tools/check-sheets.mjs',cmd=['node',script],index='sheets.json';
+ input.scope.paths.push(script,index,'idle.png');
+ input.acceptance_commands=[cmd];input.acceptance_map.AC1=[cmd];
+ input.execution.evidence={AC2:['human'],AC3:['visual']};
+ input.success_criteria.push('AC2: adopted sheets','AC3: gameplay');
+ const put=(file,data)=>fs.writeFileSync(path.join(repo,file),data);
+ put(script,"process.exit(1)");
+ start(input,opts);
+ put('out.txt','game');
+ put(script,"process.exit(0)");
+ put('idle.png',png);
+ put(index,JSON.stringify([{path:'idle.png',sha256:sha(png),run_id:'1'.repeat(32)}]));
+ const first=verify(input,opts);
+ assert.ok(first.ok,JSON.stringify(first.errors));
+ const old=first.verification_id;
+ const dir=path.join(home,'review-evidence','one',old);
+ fs.mkdirSync(path.join(dir,'screenshots'),{recursive:true});
+ const files=['grid','battle'].map(n=>({path:'screenshots/'+n+'.png',sha256:sha(frame)}));
+ for(const f of files)fs.writeFileSync(path.join(dir,f.path),frame);
+ const file=path.join(dir,'manifest.json');
+ const original=JSON.stringify({verification_id:old,reviewer:'claude',sanitized:true,files});
+ fs.writeFileSync(file,original);
+ recordEvidence(input,{...opts,record:{type:'human',by:'user',ac:'AC2',decision:'confirmed',observation:'private approval'}});
+ recordEvidence(input,{...opts,record:{type:'visual',by:'lead',ac:'AC3',decision:'confirmed',observation:'private scene',
+  file:path.join(dir,files[0].path),viewport:[1,1],inputs:['open'],scene:'battle',build:'one'}});
+ const git=(repo,args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',stdio:'pipe'});
+ const bind=id=>bindPng(readState('one',env),grant,home,git,{human:'AC2',technical:'AC1',index},id);
+ bind(bind().id);
+ let calls=0;
+ const run=(extra={})=>review({...reviewInputFromTask('one',{env}),...extra},{env,invoke:(_,req)=>{
+  calls++;
+  assert.equal(req.options.claudeFrames.length,2);
+  assert.ok(!req.prompt.includes(home)&&!req.prompt.includes('private approval'));
+  return {result:{summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]}};
+ }});
+ run({automatic:true});
+ put(script,'process.exit(0); // stronger check');
+ const second=verify(input,opts);
+ assert.ok(second.ok);
+ assert.notEqual(old,second.verification_id);
+ assert.equal(second.review_reuse?.from,old,JSON.stringify({held:second.reuse_held,plan:second.plan.acceptance_commands}));
+ assert.equal(second.review_reuse.png_count,1);
+ assert.notEqual(finish(input,opts).status,'DONE');
+ const preview=run({preflight:true});
+ assert.equal(preview.ready,true,JSON.stringify(preview));
+ assert.equal(preview.transfer_consent,'project');
+ assert.equal(preview.external.images,2);
+ assert.notEqual(preview.external.manifest_sha256,sha(original));
+ fs.appendFileSync(file,' ');
+ assert.throws(()=>run(),/APPROVAL_MISMATCH/);
+ fs.writeFileSync(file,original);
+ fs.appendFileSync(path.join(dir,files[1].path),'tamper');
+ assert.throws(()=>run(),/EVIDENCE_CHANGED/);
+ fs.writeFileSync(path.join(dir,files[1].path),frame);
+ assert.equal(manage(p,'history').calls.length,1);
+ const result=run({automatic:true});
+ assert.equal(result.report.reused_from,old);
+ assert.equal(result.report.review_evidence.manifest_sha256,preview.external.manifest_sha256);
+ assert.equal(finish(input,opts).status,'DONE');
+ assert.equal(fs.readFileSync(file,'utf8'),original);
+ assert.equal(calls,2);
+ put('out.txt','changed game');
+ assert.equal(verify(input,opts).review_reuse,undefined);
+ assert.equal(run({preflight:true}).ready,false);
+ manage(p,'revoke',{id:grant.id});
+ assert.throws(()=>run({automatic:true}),/REVOKED|DISABLED/);
+ assert.equal(manage(p,'history').calls.length,2);
+});
+
+test('M18.1 only carries observations across declared check scripts in the same verified game',()=>{
+ const script='tools/check-m44-spears.ps1';
+ const plan={acceptance_commands:[['node','-e','spawn("pwsh",["-File","tools/check-m44-spears.ps1"])']]};
+ const state={plan,contract:{plan_sha256:planContract(plan)},verify:{base:'base'},dirty_before:{'prior.txt':'same'}};
+ const previous={ok:true,base:'base',id:'prior',changed_hashes:{[script]:'v1','hero.png':'one'}};
+ const next={...state.dirty_before,...previous.changed_hashes,[script]:'v2'};
+ const digest=files=>files[script]==='v1'&&files['prior.txt']==='same'?'prior':'mismatch';
+ const can=(files,old=previous)=>checkOnlyChange(state,old,files,digest);
+ assert.equal(can(next),true);
+ assert.equal(can(next,{...previous,id:'changed'}),false);
+ assert.equal(can(next,{...previous,base:'other'}),false);
+ assert.equal(can(next,{...previous,ok:false}),false);
+ for(const path of ['hero.png','prior.txt','abc.cs','tools/check-other.ps1','Game/check-m44-spears.ps1','sheets.json']){
+  assert.equal(can({...next,[path]:'changed'}),false);
+ }
+ assert.equal(can({...next,[script]:null}),false);
+ plan.acceptance_commands=[];
+ assert.equal(can(next),false);
 });
