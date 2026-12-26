@@ -1,0 +1,157 @@
+// Project grants live outside the checkout. All linked worktrees use one
+// SQLite transaction at dispatch, including on retry, not at verification.
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+import {familyOf} from './host.mjs';
+
+const require=createRequire(import.meta.url);
+const hash=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
+function check(ok,code='INVALID_REVIEW_POLICY'){
+ if(!ok)throw Object.assign(Error(code),{retryable:false});
+}
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
+const count=n=>Number.isSafeInteger(n)&&n>0;
+const families={claude:'anthropic',codex:'openai',agy:'google','gemini-api':'google'};
+export function policySpec(spec){
+ check(exact(spec,['routes','daily','monthly','per_task','screenshots','metrics','on_verify','paid_api']));
+ const {routes,daily=100,monthly=2000,per_task=3,screenshots=false,metrics=false,on_verify=false,paid_api=null}=spec;
+ check([daily,monthly,per_task].every(count)&&[screenshots,metrics,on_verify].every(v=>typeof v==='boolean'));
+ check(Array.isArray(routes)&&routes.length&&new Set(routes.map(r=>r?.reviewer+'@'+r?.model)).size===routes.length);
+ for(const r of routes){
+  check(exact(r,['reviewer','model'])&&Object.hasOwn(families,r.reviewer)&&typeof r.model==='string'&&
+   /^[a-z][a-z0-9._-]*\d[a-z0-9._-]*$/.test(r.model)&&!r.model.includes('latest')&&
+   familyOf(null,r.model)===families[r.reviewer]);
+ }
+ if(routes.some(r=>r.reviewer==='gemini-api'))
+  check(exact(paid_api,['daily','monthly'])&&count(paid_api.daily)&&count(paid_api.monthly)&&paid_api.daily<=daily&&paid_api.monthly<=monthly,'PAID_API_APPROVAL_REQUIRED');
+ else check(paid_api===null);
+ return {routes,daily,monthly,per_task,screenshots,metrics,on_verify,paid_api};
+}
+export function project(home,repo){
+ const git=args=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:'pipe',windowsHide:true}).trimEnd();
+ check(fs.realpathSync.native(git(['rev-parse','--show-toplevel']))===fs.realpathSync.native(repo),'REVIEW_PROJECT_ROOT_REQUIRED');
+ const common=fs.realpathSync.native(git(['rev-parse','--path-format=absolute','--git-common-dir']));
+ const key=hash(common);
+ const remote=git(['remote']).split(/\r?\n/).includes('origin')?hash(git(['remote','get-url','origin'])):null;
+ const dir=path.resolve(home,'review-policies-v1',key);
+ return {key,common,remote,dir};
+}
+function transact(p,write,run){
+ const file=path.join(p.dir,'ledger.sqlite');
+ for(const name of [path.dirname(p.dir),p.dir,file]){
+  const stat=fs.lstatSync(name,{throwIfNoEntry:false});
+  check(!stat||!stat.isSymbolicLink()&&(name!==file||stat.isFile()&&stat.nlink===1),'UNSAFE_REVIEW_LEDGER');
+ }
+ if(!write&&!fs.existsSync(file))return run(null,null);
+ if(write)fs.mkdirSync(p.dir,{recursive:true,mode:0o700});
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(file,{timeout:15000,readOnly:!write});
+ try{
+  if(write){
+   db.exec("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, kind TEXT, at TEXT, payload TEXT); CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, grant_id TEXT, at TEXT, task TEXT, verification TEXT, reviewer TEXT, model TEXT, manifest TEXT, bundle TEXT, status TEXT)");
+   db.exec('BEGIN IMMEDIATE');
+  }else db.exec('BEGIN');
+  const last=db.prepare('SELECT * FROM events ORDER BY seq DESC LIMIT 1').get();
+  const active=last?.kind==='grant'?JSON.parse(last.payload):null;
+  if(active){
+   const {id,...body}=active;
+   check(hash(body)===id&&active.key===p.key&&active.common===p.common,'REVIEW_POLICY_CHANGED');
+  }
+  const result=run(db,active,last?.seq??0);
+  db.exec('COMMIT');
+  return result;
+ }finally{db.close();}
+}
+function budget(db,spec,task,now){
+ const rows=db.prepare("SELECT task,at,reviewer FROM calls WHERE status!='cancelled' AND (at>=? OR task=?)").all(now.slice(0,7),task??null);
+ const used=(list,period)=>list.filter(row=>row.at.startsWith(period)).length;
+ const remaining=(limit,list)=>({daily:Math.max(0,limit.daily-used(list,now.slice(0,10))),monthly:Math.max(0,limit.monthly-used(list,now.slice(0,7)))});
+ return {...remaining(spec,rows),...(task?{task:Math.max(0,spec.per_task-rows.filter(r=>r.task===task).length)}:{}),
+  ...(spec.paid_api?{paid_api:remaining(spec.paid_api,rows.filter(r=>r.reviewer==='gemini-api'))}:{})};
+}
+export function manage(p,cmd,{spec,id}={}){
+ check(['plan','grant','revoke','history','status'].includes(cmd));
+ const at=new Date().toISOString();
+ return transact(p,['grant','revoke'].includes(cmd),(db,active,previous=0)=>{
+  if(cmd==='status')return {active,origin_changed:!!active&&active.remote!==p.remote,remaining:active?budget(db,active.spec,null,at):null,project:p.key};
+  if(cmd==='history')return {events:db?.prepare('SELECT * FROM events ORDER BY seq').all().map(r=>({...r,payload:JSON.parse(r.payload)}))??[],
+   calls:db?.prepare('SELECT * FROM calls ORDER BY rowid').all()??[]};
+  let entry;
+  if(cmd==='revoke'){
+   check(active&&id===active.id,'REVIEW_GRANT_MISMATCH');
+   entry={id};
+  }else{
+   const body={version:1,key:p.key,common:p.common,remote:p.remote,previous,access:'verified_bundle',spec:policySpec(spec)};
+   entry={...body,id:hash(body)};
+   if(cmd==='plan')return entry;
+   check(!active,'REVOKE_EXISTING_REVIEW_GRANT_FIRST');
+   check(id===entry.id,'REVIEW_APPROVAL_MISMATCH');
+  }
+  db.prepare('INSERT INTO events(kind,at,payload) VALUES(?,?,?)').run(cmd,at,JSON.stringify(entry));
+  return {status:cmd==='grant'?'GRANTED':'REVOKED',id};
+ });
+}
+export function currentGrant(home,repo,{requireExplicit=false}={}){
+ if(!fs.existsSync(path.join(home,'review-policies-v1')))return null;
+ const p=project(home,repo);
+ return transact(p,false,(_,active,previous)=>{
+  if(!active){
+   check(!requireExplicit||!previous,'PROJECT_REVIEW_REVOKED');
+   return null;
+  }
+  check(active.remote===p.remote,'REVIEW_ORIGIN_CHANGED');
+  return {...active,dir:p.dir};
+ });
+}
+export function routeFor(grant,state,reviewer,model,env,legacy){
+ const author=familyOf(null,state.host_model);
+ const visual=Object.values(state.plan.execution.evidence??{}).some(types=>types.includes('visual'));
+ const route=grant.spec.routes.find(r=>
+  (!reviewer||reviewer==='auto'||r.reviewer===reviewer)&&(!model||model===r.model)&&
+  (!legacy||legacy.reviewer===r.reviewer&&legacy.model===r.model)&&
+  (state.plan.execution.review==='independent'||families[r.reviewer]!==author)&&
+  (r.reviewer!=='agy'||env.HFGS_AGY_BUNDLE_VERIFIED_VERSION&&(!visual||env.HFGS_AGY_VISION_VERIFIED_VERSION)));
+ check(route,'PROJECT_REVIEW_ROUTE_NOT_APPROVED');
+ return route;
+}
+export function permittedEvidence(grant,evidence){
+ if(!evidence)return;
+ check(!evidence.frames.length||grant.spec.screenshots,'PROJECT_SCREENSHOTS_NOT_APPROVED');
+ check(!evidence.metrics.length||grant.spec.metrics,'PROJECT_METRICS_NOT_APPROVED');
+}
+export function available(grant,state,route,automatic=false){
+ return transact(grant,false,(db,active)=>checkBudget(db,active,grant,state,route,automatic,new Date().toISOString()));
+}
+function checkBudget(db,active,grant,state,route,automatic,at){
+ check(active&&active.id===grant.id,'PROJECT_REVIEW_REVOKED');
+ check(active.spec.routes.some(r=>r.reviewer===route.reviewer&&r.model===route.model),'PROJECT_REVIEW_ROUTE_NOT_APPROVED');
+ const left=budget(db,active.spec,state.task_id,at);
+ check(left.daily&&left.monthly&&left.task,'PROJECT_REVIEW_BUDGET_EXHAUSTED');
+ if(route.reviewer==='gemini-api')check(left.paid_api?.daily&&left.paid_api.monthly,'PROJECT_PAID_BUDGET_EXHAUSTED');
+ if(automatic){
+  check(active.spec.on_verify,'REVIEW_AUTORUN_DISABLED');
+  check(!db.prepare("SELECT 1 FROM calls WHERE task=? AND verification=? AND status IN ('dispatched','completed')").get(state.task_id,state.verify.id),'REVIEW_ALREADY_DISPATCHED');
+ }
+ return left;
+}
+export function dispatch(grant,state,route,evidence,bundle,automatic,reserve){
+ const id=randomUUID();
+ let rollback;
+ try{
+  transact(grant,true,(db,active)=>{
+   const at=new Date().toISOString();
+   checkBudget(db,active,grant,state,route,automatic,at);
+   permittedEvidence(active,evidence);
+   db.prepare("INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,'dispatched')").run(id,active.id,at,state.task_id,state.verify.id,route.reviewer,route.model,evidence?.manifest_sha256??null,hash(bundle));
+   rollback=reserve();
+  });
+ }catch(e){rollback?.();throw e;}
+ const finish=status=>transact(grant,true,db=>{
+  const result=db.prepare("UPDATE calls SET status=? WHERE id=? AND status='dispatched'").run(status,id);
+  if(result.changes&&status==='cancelled')rollback?.();
+ });
+ return {finish,cancel:()=>finish('cancelled')};
+}

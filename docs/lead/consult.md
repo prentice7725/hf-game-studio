@@ -6,9 +6,43 @@
 
 다른 계열 모델을 읽기 전용 전문가로 부른다. 전문가는 파일을 고치지 않고 결과를 JSON으로 돌려주며, 파일은 리드가 쓴다. 호출 전후로 작업 트리(추적되지 않은 파일 내용 포함)를 비교해 바뀌었으면 답을 버린다. 보고서는 `~/.hf-game-studio/reviews/`(HFGS_HOME으로 변경)에 남는다.
 
+## M18 프로젝트 외부 리뷰 전결
+
+새 세션은 게임 저장소 루트에서 `node "$HFGS/scripts/review-policy.mjs" status`로 전결과 남은 횟수를 먼저 확인한다. 같은 Git 공통 디렉터리와 스튜디오 홈을 공유하는 작업트리·세션에 적용한다. 새 복제본은 별도 프로젝트다. origin 변경 시 전결을 중단한다. 전결이 유효하고 범위 안이면 리뷰나 자료 전송 동의를 매번 묻지 않는다.
+
+### 처음 한 번 승인받기
+
+```powershell
+$policy = "$HFGS/examples/review-policy.json"
+node "$HFGS/scripts/review-policy.mjs" plan $policy
+```
+
+프로젝트, 수신 경로와 정확한 모델 ID, 전송 범위, 자동 실행 여부와 예산을 함께 보여 준다. 변경할 때는 예시를 저장소 밖에 복사해 편집한다. 사용자에게 명시적으로 승인받은 뒤에만 아래 명령을 실행한다. 계획 ID 자체는 사용자 동의가 아니다.
+
+```powershell
+node "$HFGS/scripts/review-policy.mjs" grant $policy <승인된-ID>
+node "$HFGS/scripts/review-policy.mjs" status
+node "$HFGS/scripts/review-policy.mjs" history
+node "$HFGS/scripts/review-policy.mjs" revoke <현재-ID>
+```
+
+- 예시는 Claude Code와 Codex, 검증된 변경 묶음, 정제된 PNG와 숫자·불리언 지표, 자동 실행을 포함한다. 기본 상한은 프로젝트 전체 UTC 하루 100회, 달력 월 2,000회, 동일 작업 ID 누적 3회다. 실제 사용료를 제한하는 금액 단위는 아니다. CLI 구독 및 결제 방식은 해당 계정에서 확인한다.
+- `routes`에서 작성 모델 계열과 카드의 검토 조건을 만족하는 첫 경로를 사용한다. 모델이나 수신처를 지정하면 목록과 일치해야 한다. 실패 시 승인하지 않은 모델로 전환하지 않는다. Gemini용 agy는 설치 버전의 격리·시각 자료 지원과 모델 목록을 검증한 경우에만 사용한다. 강도가 붙은 모델은 실제 호출 ID를 적는다.
+- Gemini API는 예시에서 제외된다. 별도 동의를 받은 경우에만 `gemini-api` 경로에 실제 모델 ID를 지정하고 `"paid_api":{"daily":10,"monthly":100}`처럼 전용 한도를 추가한다. 프로젝트 총량과 API 한도를 모두 적용한다. 키는 정책에 쓰지 않는다.
+- `screenshots`, `metrics`, `on_verify`는 생략 시 모두 꺼진다. 정책 변경은 철회 후 새 계획에 동의받는다. 다음 호출 직전에 철회 여부를 다시 확인한다. 진행 중인 요청을 취소하거나 이미 쓴 예산을 되돌리지 않는다. 이력에는 전결·철회, 모델, 작업, 검증 ID, 전송 목록과 검토 묶음 해시, 결과 상태를 기록한다.
+- 검토를 실행하기 직전에 공용 장부에서 한 자리를 예약한다. 준비 실패는 차감하지 않고, 발송 후 실패 또는 재시도는 각각 센다. 전결을 갱신해도 일·월·작업 사용량은 유지된다. 카드, 캠페인, 기존 전결이 정한 더 좁은 상한과 수신 조건도 유지한다. 한도를 넘으면 자동 증액하지 않는다.
+
+### 자동 실행과 증거
+
+1. 실행 계약의 STANDARD·HYBRID·STUDIO·EXPERIMENT 및 퍼시스턴스·병렬·멀티 세션·공유 작업표에서 같은 `consult.mjs review --task` 경로를 사용한다. self 검토, 작가·전문가 팀 호출, 에셋 생성, 커밋과 푸시는 이 권한에 포함되지 않는다. 전결 중에는 실행 계약 없는 임의 diff 리뷰를 보내지 않는다.
+2. `on_verify`가 켜져 있으면 CLI의 성공한 `task.mjs verify`와 `task.mjs evidence`가 외부 리뷰를 시도한다. `project_review`가 REVIEWED 또는 EXISTING이면 저장된 보고서를 읽는다. HELD이면 부족한 증거나 한도를 확인한다. 기술 검증 성공과 리뷰 완료는 별개다. 동일 검증본은 자동 중복 호출하지 않는다. 코드 수정 후 새 검증본을 만들면 남은 한도에서 다시 검토한다.
+3. 시각 관찰 PNG에 개인정보·사용자 입력·저장 데이터가 없음을 확인한 경우에만 관찰 JSON에 `"sanitized":true`를 적는다. 현재 검증본에서 리드가 확인한 해당 PNG로 임시 목록을 만들고 파일·메타데이터·해시를 검사한다. 화면 내용의 개인정보를 자동으로 판독하지는 않는다. 사용자 화면 승인과 human 증거는 별도로 받아야 한다.
+4. 여러 화면과 지표는 기존 정제된 목록을 `$HFGS_HOME/review-evidence/<task_id>/<verification_id>/manifest.json`에 두거나 `--evidence FILE`로 지정한다. 명시한 목록, 표준 위치, 시각 관찰 순서로 선택한다. 목록의 수신처·검증 ID·파일 해시가 일치해야 하며 전송 직전 다시 대조한다. 전결 범위 안에서는 `--approve-evidence`를 반복 입력하지 않는다. 명시한 승인 해시는 여전히 강제한다.
+5. 전결 리뷰는 임시 디렉터리와 검증된 묶음만 사용한다. 필수 파일 누락, 비공개 경로, 정본 발췌 미승인, 증거 누락 또는 해시 불일치는 보류한다. 원본 로그·자유 입력·저장 파일을 전송 자료로 넣지 않는다. 작업표의 역할 권한과 전결 철회는 별도로 유지한다. 호스트 앱 자체의 권한 확인은 그대로 적용된다.
+
 ## 리뷰
 
-verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 무관). 저장소·기준 커밋·수용 기준·정적 검사·수용 검사는 verify가 남긴 작업 기록에서 읽는다. 리뷰어(기본 Codex)는 작성자의 요약·주장 없이 diff, 바뀐 파일, 스크립트가 직접 돌린 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify → review. Argon이 쓴 글은 `--author agy --author-model gemini-4-argon-high`로 적는다(Claude가 다른 계열이므로 리드가 직접 보거나 `--reviewer codex`). 사람이 확인할 기준(소리, 보이는 모양)이 있으면 판정이 `decision`으로 끝난다. 사용자가 실행해 확인하면 같은 dispose에 `"AC5=confirmed:들어 봄"`(아니면 `"AC5=rejected:이유"`)을 남긴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 consult가 답을 버린다). 다음 작업은 이 작업의 커밋을 사용자에게 물은 뒤 start한다. 커밋하지 않은 앞 작업의 변경은 다음 리뷰 diff에 섞여, 리뷰어가 남의 변경으로 판단한다(예: 규칙만 고친 작업의 `no_visual_check`를 다음 작업의 화면 변경 때문에 틀렸다고 봄).
+자동 리뷰가 없을 때 verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 무관). 저장소·기준 커밋·수용 기준·정적 검사·수용 검사는 verify가 남긴 작업 기록에서 읽는다. 리뷰어(기본 Codex)는 작성자의 요약·주장 없이 diff, 바뀐 파일, 스크립트가 직접 돌린 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify → review. Argon이 쓴 글은 `--author agy --author-model gemini-4-argon-high`로 적는다(Claude가 다른 계열이므로 리드가 직접 보거나 `--reviewer codex`). 사람이 확인할 기준(소리, 보이는 모양)이 있으면 판정이 `decision`으로 끝난다. 사용자가 실행해 확인하면 같은 dispose에 `"AC5=confirmed:들어 봄"`(아니면 `"AC5=rejected:이유"`)을 남긴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 consult가 답을 버린다). 다음 작업은 이 작업의 커밋을 사용자에게 물은 뒤 start한다. 커밋하지 않은 앞 작업의 변경은 다음 리뷰 diff에 섞여, 리뷰어가 남의 변경으로 판단한다(예: 규칙만 고친 작업의 `no_visual_check`를 다음 작업의 화면 변경 때문에 틀렸다고 봄).
 
 시각 관찰만 요구한 기준에 검토자가 `AC3: HUMAN_CONFIRMATION_REQUIRED`처럼 정확한 코드로 사용자 확인을 요청했다면, 같은 검증본의 해당 기준에 리드의 유효한 PNG 관찰과 사용자의 명시적 확인 처분이 모두 있어야 한다. 두 기록이 이미 있으면 원본 보고서를 유지하고 `task.mjs finish`부터 다시 실행한다. 기술적 차단이나 미해결 중대 지적은 별도로 해결한다.
 
@@ -65,7 +99,7 @@ verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 �
 
 ### 전송 전에 확인
 
-`task.mjs verify`가 실행 계약의 외부 리뷰에 대해 출력하는 `preflight_command`로 먼저 점검한다. 자동 선택을 썼다면 실제로 표시된 수신처와 모델을 확인하고 동일한 수신처로 전송 동의를 받는다. 이 단계는 모델을 호출하거나 호출 예산을 차감하지 않는다.
+`task.mjs verify`가 실행 계약의 외부 리뷰에 대해 출력하는 `preflight_command`로 먼저 점검한다. M18 전결이 없고 자동 선택을 썼다면 실제로 표시된 수신처와 모델을 확인하고 동일한 수신처로 전송 동의를 받는다. 이 단계는 모델을 호출하거나 호출 예산을 차감하지 않는다.
 
 ```sh
 node "$HFGS/scripts/consult.mjs" preflight --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json
@@ -73,7 +107,7 @@ node "$HFGS/scripts/consult.mjs" preflight --task M0-28 --reviewer gemini-api --
 
 - `local`은 검증 ID가 일치하는 관찰과 사용자 결정이다. 사용자 확인 원문, 로컬 경로와 검사 로그를 검토 증거로 보내지 않는다. `external`에서 자동 검사 수와 통과 수, 첨부 이미지 수, 총 파일 수와 바이트, 목록 해시를 확인한다.
 - 필수 `visual`은 기록한 PNG와 SHA-256이 일치하는 첨부가 필요하다. 필수 `human`은 사용자가 확인한 관찰, `playtest`는 변경되지 않은 관찰 파일이 있어야 한다. 확인되지 않은 항목은 `missing`에 표시된다.
-- 화면 채택과 외부 전송 동의는 별개다. 목록의 해시를 계산하는 것만으로 동의가 기록되지 않는다. 승인 전에는 `TRANSFER_APPROVAL_REQUIRED`와 종료 코드 1이 정상이다. 사용자가 승인한 해시만 `--approve-evidence`에 넣는다. 사전 확인을 건너뛰어도 실제 리뷰가 전송 직전에 다시 검사한다.
+- 화면 채택과 외부 전송 동의는 별개다. 목록의 해시를 계산하는 것만으로 동의가 기록되지 않는다. 전결이나 개별 승인 전에는 `TRANSFER_APPROVAL_REQUIRED`와 종료 코드 1이 정상이다. 사용자가 승인한 해시만 `--approve-evidence`에 넣는다. 사전 확인을 건너뛰어도 실제 리뷰가 전송 직전에 다시 검사한다.
 
 ```sh
 node "$HFGS/scripts/consult.mjs" review --task M0-28 --reviewer gemini-api --evidence /external/review-evidence/manifest.json --approve-evidence <승인된-매니페스트-SHA256>

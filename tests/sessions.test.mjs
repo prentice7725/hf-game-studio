@@ -509,3 +509,31 @@ test('M12 serializes competing registration, preserves human approval and refuse
  fs.writeFileSync(file,JSON.stringify(rows));
  await assert.rejects(run(4,'next'),/DELEGATION_HISTORY_CHANGED/);
 });
+
+test('M18 supplies verified review permission to M12 without replacing local authority or phase caps',async t=>{
+ const {project,manage}=await import('../scripts/lib/review-policy.mjs');
+ const {review,reviewInputFromTask}=await import('../scripts/consult.mjs');
+ const {run,tasks,save,spec,grant,single,campaign,policy,home,env,repo}=delegatedFixture(t);
+ campaign.budget.calls=1;campaign.phases[0].calls=1;
+ const task={...tasks.art,execution:{version:1,review:'independent',evidence:{}}};
+ save('art',task);single('art');await grant();
+ await assert.rejects(run(2,'register',spec),/EXTERNAL_BUDGET/);
+ const projectInfo=project(home,repo);
+ const rule={routes:[{reviewer:'claude',model:'claude-opus-5-6'}]};
+ const {id}=manage(projectInfo,'plan',{spec:rule});
+ manage(projectInfo,'grant',{spec:rule,id});
+ await run(2,'register',spec);
+ await run(3,'join','아트');
+ await run(3,'next');
+ const current=readState('art',env(3));
+ fs.writeFileSync(path.join(current.repo,'art.txt'),'done');
+ assert.ok(verify(task,{repo:current.repo,env:env(3)}).ok);
+ const input=reviewInputFromTask('art',{env:env(3)});
+ const call=()=>review(input,{env:env(3),invoke:()=>({session_id:'mock',result:{summary:'ok',confidence:'high',verdict:'pass',findings:[],blocking_criteria:[]}})});
+ assert.equal(call().report.project_grant,id);
+ assert.throws(call,/BUDGET_EXHAUSTED/);
+ assert.equal(manage(projectInfo,'history').calls.length,1);
+ manage(projectInfo,'revoke',{id});
+ assert.throws(call,/REVIEWER_REQUIRED|REVOKED/);
+ assert.equal(policy.review,undefined);
+});

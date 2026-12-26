@@ -36,9 +36,10 @@ import {assertFresh,registryFile} from './lib/source-registry.mjs';
 import {buildReviewBundle} from './lib/review-bundle.mjs';
 import {checkSession} from './lib/session-access.mjs';
 import {readState,verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
-import {approvedEvidence,evidenceSummary} from './lib/review-evidence.mjs';
+import {approvedEvidence,evidenceSummary,stageVisual} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt} from './lib/review-cycle.mjs';
-import {fileHash,reviewScope,followUps} from './lib/execution.mjs';
+import {currentGrant,routeFor,available,permittedEvidence,dispatch} from './lib/review-policy.mjs';
+import {matchingReview,planContract,fileHash,reviewScope,followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
 import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -206,11 +207,38 @@ function taskReviewer(family,env,policy){
  return pickReviewer(family,available);
 }
 
-export function review({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env}={}){
+export function review(input,deps={}){
+ let staging;
+ try{
+  return runReview(input,deps,()=>staging=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-review-frames-')));
+ }finally{
+  if(staging)fs.rmSync(staging,{recursive:true,force:true,maxRetries:3});
+ }
+}
+function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,automatic=false,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
  host??=resolveHost({env}).host;
+ const home=homeDir(env);
+ const grant=currentGrant(home,repo,{requireExplicit:!!taskState&&(!reviewer||reviewer==='auto')});
+ if(grant&&!taskState)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
+ if(automatic&&!grant?.spec.on_verify)fail('REVIEW_AUTORUN_DISABLED');
+ let route,remaining;
  if(taskState){
   assertFresh(repo,taskState.plan.execution.sources);
   if(taskState.board)checkSession(taskState,homeDir(env),env,{working:true});
+  if(grant){
+   if(!taskState.verify?.ok||!taskState.verify.id||taskState.held||taskState.plan.execution.review==='self'||
+      taskState.contract?.plan_sha256!==planContract(taskState.plan)||taskState.repo!==repo)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
+   const session=taskState.campaign?.session&&checkSession(taskState,home,env,{working:true});
+   route=routeFor(grant,taskState,reviewer,model,env,session?.policy?.review);
+   ({reviewer,model}=route);
+   if(automatic&&matchingReview(taskState,reportsDir(env)))fail('REVIEW_ALREADY_COMPLETED');
+   remaining=available(grant,taskState,route,automatic);
+   const standard=path.join(home,'review-evidence',taskState.task_id,taskState.verify.id,'manifest.json');
+   if(!evidenceFile&&fs.existsSync(standard))evidenceFile=standard;
+   if(!evidenceFile&&!evidenceApproval&&grant.spec.screenshots&&Object.values(taskState.plan.execution.evidence??{}).some(types=>types.includes('visual')))
+    evidenceFile=stageVisual(taskState,reviewer,stage());
+   if(evidenceFile)evidenceApproval??=fileHash(evidenceFile);
+  }
   if(!reviewer)fail('REVIEWER_REQUIRED: 실행 계약에서 승인한 별도 검토 경로를 명시할 것');
   if(authorModel!==taskState.host_model||author!==taskState.host||
      (taskState.plan.execution.review==='cross_family'&&!familyOf(null,authorModel)))fail('REVIEW_AUTHOR_UNVERIFIED');
@@ -245,6 +273,11 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(taskState&&reviewer==='agy'&&env.HFGS_AGY_BUNDLE_VERIFIED_VERSION){
   options.payloadMode='temp-dir';options.verifiedVersion=env.HFGS_AGY_BUNDLE_VERIFIED_VERSION;
  }
+ if(grant){
+  options.delegated=true;
+  if(reviewer==='claude')options.visionOnly=true;
+  if(reviewer==='agy'&&adapter.selectModel(options).model!==model)fail('PROJECT_REVIEW_MODEL_NOT_PINNED');
+ }
  if(unsupportedModel(model))fail('지원하지 않는 리뷰 모델');
  const reviewerModel=model??adapter.DEFAULT_MODEL??null;
  const reviewerFamily=taskState?(familyOf(null,reviewerModel)??'unknown'):familyOf(reviewer,reviewerModel);
@@ -257,7 +290,9 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  if(preflight&&!taskState)fail('PREFLIGHT_REQUIRES_VERIFIED_TASK');
  const hash=preflight&&evidenceFile&&!evidenceApproval?fileHash(evidenceFile):evidenceApproval;
  const evidence=approvedEvidence(evidenceFile,hash,taskState,reviewer,options,env);
- const readiness=()=>evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval);
+ if(grant)permittedEvidence(grant,evidence);
+ const readiness=()=>({...evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval),
+  ...(grant?{project_grant:grant.id,remaining}:{})});
  if(preflight)return readiness();
  function requireReady(){
   if(!taskState)return;
@@ -274,14 +309,19 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
  const {diff,changed,untracked}=commands.length&&!reused?changes(repo,base,git):before;
  // Keep local screenshot paths, raw logs and free-form inputs out of external checks.
  const sharedChecks=taskState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
- const isolated=taskState&&fs.existsSync(path.join(repo,registryFile));
+ if(grant&&Object.keys(taskState.verify.changed_hashes).some(name=>
+  /(^|\/)(?:saves?|savegames?|userdata|user-data|profiles?|private|secrets?|credentials|logs?)(?:\/|\.|$)|\.(?:sav|log|sqlite|db)$/i.test(name)))
+  fail('PROJECT_REVIEW_PRIVATE_INPUT');
+ const isolated=!!grant||taskState&&fs.existsSync(path.join(repo,registryFile));
  const bundle=isolated||adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks:sharedChecks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null;
+ if(grant&&bundle.manifest.coverage!=='FULL')fail('PROJECT_REVIEW_INCOMPLETE_BUNDLE');
  const sources=taskState?.plan.execution.sources??[];
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
  const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
  const prompt=evidence?JSON.stringify({...JSON.parse(basePrompt),review_evidence:evidence}):basePrompt;
- const r=retrying(()=>reviewAttempt(taskState,homeDir(env),env,reserve=>guarded(repo,()=>{
+ const r=retrying(()=>reviewAttempt(taskState,home,env,reserve=>guarded(repo,()=>{
+  let ticket;
   const beforeDispatch=()=>{
    requireReady();
    if(taskState&&(taskState.campaign?.session||evidence||isolated)){
@@ -289,24 +329,35 @@ export function review({repo,base,reviewer,author,authorModel,criteria=[],checks
     if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
     approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env);
    }
-   return reserve();
+   if(!grant)return reserve();
+   if(currentGrant(home,repo)?.id!==grant.id)fail('PROJECT_REVIEW_REVOKED');
+   const live=readState(taskState.task_id,env);
+   if(!live||live.held||!live.verify?.ok||live.verify.id!==taskState.verify.id||
+      live.repo!==repo||planContract(live.plan)!==taskState.contract.plan_sha256||
+      JSON.stringify(live.observations)!==JSON.stringify(taskState.observations))fail('PROJECT_REVIEW_STATE_CHANGED');
+   ticket=dispatch(grant,taskState,route,evidence,bundle.manifest,automatic,reserve);
+   return ticket.cancel;
   };
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-  if(invoke!==invokeCli)beforeDispatch();
-  const isolatedDir=isolated?fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-source-review-')):null;
-  let response;
   try{
-   if(isolatedDir&&reviewer==='codex')gitOut(isolatedDir,['init','-q']);
-   response=invoke(adapter,{repo:isolatedDir??repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
-  }finally{if(isolatedDir)fs.rmSync(isolatedDir,{recursive:true,force:true});}
-  const actual=response.model_version?familyOf(null,response.model_version):null;
-  if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
-  if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
-  return response;
- },{git}),taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined));
+   if(invoke!==invokeCli)beforeDispatch();
+   const isolatedDir=isolated?fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-source-review-')):null;
+   let response;
+   try{
+    if(isolatedDir&&reviewer==='codex')gitOut(isolatedDir,['init','-q']);
+    response=invoke(adapter,{repo:isolatedDir??repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+   }finally{if(isolatedDir)fs.rmSync(isolatedDir,{recursive:true,force:true});}
+   const actual=response.model_version?familyOf(null,response.model_version):null;
+   if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
+   if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
+   if(grant&&response.model_version&&response.model_version!==model)fail('PROJECT_REVIEW_MODEL_MISMATCH');
+   ticket?.finish('completed');
+   return response;
+  }catch(e){ticket?.finish('failed');throw e;}
+ },{git}),taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
- const report={kind:'review',...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+ const report={kind:'review',...(grant?{project_grant:grant.id}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  report.backlog=followUps(report);
@@ -455,22 +506,29 @@ async function main(){
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='review'||cmd==='write'))console.error('경고: '+hostWarning(resolved));
  const timeoutMs=cmd==='review'||cmd==='write'?timeoutMsFrom(a.timeout_minutes):undefined;
- if(cmd==='review'||cmd==='preflight'){
+ if(cmd==='review'||cmd==='preflight'||cmd==='auto-review'){
+  if(cmd==='auto-review'&&!a.task)fail('TASK_REQUIRED');
   let input;
   if(a.task!==undefined){
    if(a.base||a.repo||a.criteria.length||a.criteria_file||a.check.length)fail('--task는 저장소·기준 커밋·수용 기준·검사를 작업 기록에서 읽으므로 --repo·--base·--criteria·--check와 함께 쓰지 않음');
    input=reviewInputFromTask(a.task);
+   if(cmd==='auto-review'&&(!input.taskState||a.verification_id!==input.taskState.verify.id||
+      !a.project_grant||a.project_grant!==currentGrant(homeDir(),input.repo)?.id))fail('PROJECT_REVIEW_BINDING_CHANGED');
   }else{
    if(!a.base)fail('--task <task_id>나 --base <ref>가 필요(예: main)');
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const outcome=review({...input,preflight:cmd==='preflight',evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  const outcome=review({...input,automatic:cmd==='auto-review',preflight:cmd==='preflight',evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
   if(cmd==='preflight'){
    console.log(JSON.stringify(outcome,null,2));
    return outcome.ready?0:1;
   }
   const {report,file,warnings}=outcome;
+  if(cmd==='auto-review'){
+   console.log(JSON.stringify({status:'REVIEWED',verdict:report.verdict,file}));
+   return 0;
+  }
   print(report,file,warnings);
   return report.verdict==='pass'?0:1;
  }

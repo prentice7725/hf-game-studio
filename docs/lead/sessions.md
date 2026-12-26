@@ -135,7 +135,7 @@ node "$HFGS/scripts/sessions.mjs" register $STUDIO
 
 ### 외부 검토와 이력
 
-기본은 외부 호출 0회다. 교차 검토가 필요한 카드는 검토를 생략하지 않고 보류한다. 사용자가 별도 전결한 경우에만 delegation.json에 예를 들어 `"review": {"reviewer":"claude","model":"claude-opus-5-6","access":"repository","calls":6}`을 추가한다. Claude Code와 Codex는 저장소 읽기 범위인 repository, Gemini API는 승인된 검토 번들을 사용하는 bundle을 명시한다. 검토할 때 해당 리뷰어와 모델을 직접 지정한다. 이미지와 지표는 [자료 전송 승인](consult.md)을 추가로 받아야 한다. STUDIO 전문가 호출은 전결에서 제외한다.
+M12와 독립적으로 [M18 외부 리뷰 전결](consult.md#m18-프로젝트-외부-리뷰-전결)을 승인할 수 있다. M12에 수신처가 없으면 새 작업표 등록 시 M18 전결 ID를 연결한다. M12에 수신처가 있으면 양쪽 조건을 모두 충족해야 한다. M18 사용량은 review-policy.mjs status에서 본다. 두 권한 모두 없으면 외부 호출은 0회다. 교차 검토가 필요한 카드는 검토를 생략하지 않고 보류한다. 사용자가 별도 전결한 경우에만 delegation.json에 예를 들어 `"review": {"reviewer":"claude","model":"claude-opus-5-6","access":"repository","calls":6}`을 추가한다. Claude Code와 Codex는 저장소 읽기 범위인 repository, Gemini API는 승인된 검토 번들을 사용하는 bundle을 명시한다. 검토할 때 해당 리뷰어와 모델을 직접 지정한다. M18에서 허용하지 않은 이미지와 지표는 [자료 전송 승인](consult.md)을 추가로 받아야 한다. STUDIO 전문가 호출은 전결에서 제외한다.
 
 - `history`는 승인·등록·예외·철회 이력, 카드별 상태 전환, 검증 ID, 통합 커밋, 호출 결과를 보여 준다. `reserved`는 현재 전결에서 등록한 카드에 배정한 호출 합계, `remaining`은 다음 계획에 배정할 수 있는 횟수다. 실제 호출은 각 작업의 `spent`에서 확인한다. 보관한 계획의 미사용 배정량도 자동 반환하지 않는다. 증액은 기존 별도 승인 절차를 따른다.
 - 사용자가 철회를 요청하면 `node "$HFGS/scripts/sessions.mjs" revoke $ID`를 실행한다. 다음 작업부터 자동 배정·검증 기록·호출·통합이 차단된다. 이미 실행한 명령이나 제출한 외부 요청을 되돌리지는 않는다. 기존 작업트리와 증거는 보존한다.

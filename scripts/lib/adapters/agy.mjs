@@ -58,8 +58,9 @@ export function checkModel(cli,model,{spawn=spawnSync,env=process.env}={}){
 export const probe=(options={})=>{
  const choice=selectModel(options);
  const cli=probeCli('Antigravity',binary(),[...requiredFlags,...(choice.effort_flag?['--effort']:[])],['--print-timeout','--new-project'],{auth});
- const mcp=enabledMcpServers(cli);
- return {...cli,model_check:checkModel(cli,choice.model),
+ const mcp=enabledMcpServers(cli),model_check=checkModel(cli,choice.model);
+ if(options.delegated&&(model_check.status!=='listed'||mcp.length))throw Error('AGY_DELEGATION_UNVERIFIED');
+ return {...cli,model_check,
   warnings:mcp.length?[`agy에 MCP 서버가 켜져 있음(${mcp.join(', ')}). agy에는 실행 단위로 끄는 플래그가 없어 지시문으로만 막는다. 쓰기 도구가 있는 서버(asset_pipeline 등)는 agy mcp disable로 꺼 두는 편이 안전함`]:[]};
 };
 
