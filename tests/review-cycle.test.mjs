@@ -15,6 +15,7 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 function fixture(t){
  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-cycle-')));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const env={HFGS_HOME:home}; // Keep mock repositories independent of real project grants.
  const repo=path.join(home,'repo');
  fs.mkdirSync(repo);
  fs.writeFileSync(path.join(repo,'main.js'),'done');
@@ -28,23 +29,23 @@ function fixture(t){
  const state={repo,head,started_at:new Date().toISOString(),task_id:'one',host:'codex',host_model:'gpt-6',dirty_before:{},plan,contract:{plan_sha256:planContract(plan)},
   verify:{base:head,at:new Date().toISOString(),ok:true,check_results:[{command:commands[0],exit_code:0,output_tail:'passed'}],changed_hashes:{'main.js':'hash'}}};
  state.verify.id=verificationIdentity(repo,state,git);
- state.verify.receipt=receipt(state,checkContext(repo,{}));
- return {home,repo,state,git,commands};
+ state.verify.receipt=receipt(state,checkContext(repo,env));
+ return {env,home,repo,state,git,commands};
 }
 
 test('review reuses a fresh receipt only for the same checks, inputs and verified checkout',t=>{
- const {home,repo,state,git,commands}=fixture(t);
+ const {env,home,repo,state,git,commands}=fixture(t);
  let calls=0;
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
- const run=()=>review(input,{env:{},git,dir:home,spawn:()=>{calls++;return {status:0};},
+ const run=()=>review(input,{env,git,dir:home,spawn:()=>{calls++;return {status:0};},
   invoke:()=>({result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}})});
  assert.equal(run().report.checks_reused,true);
  assert.equal(calls,0);
- assert.equal(reusable(state,commands,{NODE_ENV:'test'}),false);
- assert.equal(reusable(state,commands,{},Date.now()+3600001),false);
- assert.equal(reusable(state,['other'],{}),false);
+ assert.equal(reusable(state,commands,{...env,NODE_ENV:'test'}),false);
+ assert.equal(reusable(state,commands,env,Date.now()+3600001),false);
+ assert.equal(reusable(state,['other'],env),false);
  state.verify.check_results[0].output_tail='tampered';
- assert.equal(reusable(state,commands,{}),false);
+ assert.equal(reusable(state,commands,env),false);
  state.verify.check_results[0].output_tail='passed';
  fs.writeFileSync(path.join(repo,'package-lock.json'),'{}');
  assert.equal(run().report.checks_reused,false);
@@ -84,7 +85,7 @@ test('serious findings require action or grounded dismissal, minor needs triage,
 });
 
 test('review evidence pins recipient, manifest, files and verification; free text is rejected',t=>{
- const {state,home,repo,git,commands}=fixture(t);
+ const {env,state,home,repo,git,commands}=fixture(t);
  const dir=path.join(home,'screenshots');fs.mkdirSync(dir);
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
  fs.writeFileSync(path.join(dir,'one.png'),png);
@@ -101,7 +102,7 @@ test('review evidence pins recipient, manifest, files and verification; free tex
  assert.equal(options.media.length,1);
  const result=review({taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: game'],
   author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'gemini-api',model:'gemini-test',
-  evidenceFile:file,evidenceApproval:hash},{env:{},git,dir:home,spawn:assert.fail,invoke:(_,{prompt,options})=>{
+  evidenceFile:file,evidenceApproval:hash},{env,git,dir:home,spawn:assert.fail,invoke:(_,{prompt,options})=>{
    assert.equal(JSON.parse(prompt).review_evidence.metrics[0].values.fps,60);
    assert.equal(options.approvedInputs.files[0].sha256,sha(png));
    assert.equal(prompt.includes(home),false);
@@ -127,12 +128,12 @@ test('completion policy never expands scope and checkpoints at explicit limits',
 });
 
 test('nested project installation changes invalidate the receipt without walking installed packages',t=>{
- const {state,repo,commands}=fixture(t);
+ const {env,state,repo,commands}=fixture(t);
  const modules=path.join(repo,'prototype','node_modules');
  fs.mkdirSync(path.join(modules,'dependency'),{recursive:true});
  const marker=path.join(modules,'.package-lock.json');
- const cached=()=>reusable(state,commands,{});
- const verify=()=>{state.verify.receipt=receipt(state,checkContext(repo,{}));};
+ const cached=()=>reusable(state,commands,env);
+ const verify=()=>{state.verify.receipt=receipt(state,checkContext(repo,env));};
  fs.writeFileSync(marker,'{}');
  assert.equal(cached(),false);
  verify();
@@ -150,7 +151,7 @@ test('nested project installation changes invalidate the receipt without walking
 });
 
 test('Claude review sends only approved frame bytes on stdin and validates the streamed result',t=>{
- const {state,home,repo,git,commands}=fixture(t);
+ const {env,state,home,repo,git,commands}=fixture(t);
  const dir=path.join(home,'screenshots');fs.mkdirSync(dir);
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
  const image=path.join(dir,'desk.png');
@@ -160,7 +161,7 @@ test('Claude review sends only approved frame bytes on stdin and validates the s
   files:[{path:'screenshots/desk.png',sha256:sha(png)}]}));
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: desk'],author:'codex',
   host:'codex',authorModel:'gpt-6',reviewer:'claude',evidenceFile:file,evidenceApproval:sha(fs.readFileSync(file))};
- const {report}=review(input,{git,env:{},dir:home,spawn:assert.fail,invoke:(adapter,req)=>{
+ const {report}=review(input,{git,env,dir:home,spawn:assert.fail,invoke:(adapter,req)=>{
   fs.writeFileSync(image,'changed after approval');
   const request=adapter.command(req);
   assert.ok(request.args.includes('--no-session-persistence'));
@@ -178,16 +179,16 @@ test('Claude review sends only approved frame bytes on stdin and validates the s
  }});
  assert.equal(report.review_evidence.frames[0].sha256,sha(png));
  assert.ok(!JSON.stringify(report).includes(png.toString('base64')));
- assert.throws(()=>review(input,{git,env:{},dir:home,invoke:assert.fail}),/EVIDENCE_CHANGED/);
+ assert.throws(()=>review(input,{git,env,dir:home,invoke:assert.fail}),/EVIDENCE_CHANGED/);
 });
 
 test('preflight separates local decisions from approved images and blocks incomplete review before dispatch',t=>{
- const {state,home,repo,git,commands}=fixture(t);
+ const {env,state,home,repo,git,commands}=fixture(t);
  state.plan.execution.evidence={AC1:['visual','human']};
  state.verify.check_results[0].output_tail='PRIVATE '+home;
  state.contract.plan_sha256=planContract(state.plan);
  state.verify.id=verificationIdentity(repo,state,git);
- state.verify.receipt=receipt(state,checkContext(repo,{}));
+ state.verify.receipt=receipt(state,checkContext(repo,env));
  const dir=path.join(home,'screenshots');fs.mkdirSync(dir);
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
  const image=path.join(dir,'one.png'),file=path.join(home,'manifest.json');
@@ -196,7 +197,7 @@ test('preflight separates local decisions from approved images and blocks incomp
   files:[{path:'screenshots/one.png',sha256:sha(png)}]}));
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: game'],
   author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
- const run=extra=>review({...input,...extra},{env:{},git,dir:home,spawn:assert.fail,invoke:assert.fail});
+ const run=extra=>review({...input,...extra},{env,git,dir:home,spawn:assert.fail,invoke:assert.fail});
  const preview=()=>run({preflight:true,evidenceFile:file});
  const first=preview();
  assert.equal(first.ready,false);
@@ -213,7 +214,7 @@ test('preflight separates local decisions from approved images and blocks incomp
  const ready=run({...approved,preflight:true});
  assert.ok(ready.ready);
  assert.ok(!JSON.stringify(ready).includes(home)&&!JSON.stringify(ready).includes('PRIVATE'));
- review({...input,...approved},{env:{},git,dir:home,spawn:assert.fail,invoke:(_,{prompt})=>{
+ review({...input,...approved},{env,git,dir:home,spawn:assert.fail,invoke:(_,{prompt})=>{
   assert.ok(!prompt.includes('PRIVATE'));
   assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,exit_code:0}]);
   return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};

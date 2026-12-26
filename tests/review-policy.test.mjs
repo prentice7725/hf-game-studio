@@ -1,3 +1,4 @@
+import {bindPng} from '../scripts/lib/review-png.mjs';
 import {reviewAttempt} from '../scripts/lib/review-cycle.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -217,4 +218,73 @@ test('M18 Codex refuses an MCP bypass before probing and packages only passed fr
  const {files,args}=adapter.command(req);
  assert.equal(files[1].content,bytes);
  assert.equal(args[args.indexOf('--image')+1],files[1].path);
+});
+
+test('M18 approved PNG integration binds replacement and addition to the same adoption without sending originals',t=>{
+ const {repo,env,input,p,enable,home,git}=fixture(t);
+ const grant=enable(),opts={repo,env,host:'codex'};
+ const index='sheets.json',names=['old.png','new.png'];
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const other=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+ const put=(name,data)=>fs.writeFileSync(path.join(repo,name),data);
+ put(names[0],other);git('add','old.png');git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','old');
+ input.scope.paths.push(index,...names);
+ input.execution.evidence={AC2:['human']};
+ input.success_criteria.push('AC2: adopt sheets');
+ start(input,opts);
+ put('out.txt','ready');
+ put(index,JSON.stringify(names.map((n,i)=>({id:n.slice(0,-4),hash:sha(png),credits:{run:String(i+1).repeat(32),approval:'approved'}}))));
+ for(const name of names)put(name,png);
+ const v=verify(input,opts);
+ assert.ok(v.ok,JSON.stringify(v.errors));
+ const selection={human:'AC2',technical:'AC1',index};
+ const read=()=>readState('one',env);
+ const gitRead=(repo,args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',stdio:'pipe'});
+ const bind=(s,id)=>bindPng(s,grant,home,gitRead,selection,id);
+ assert.throws(()=>bind(read()),/adoption-required/);
+ recordEvidence(input,{...opts,record:{ac:'AC2',by:'user',type:'human',decision:'confirmed',observation:'PRIVATE APPROVAL'}});
+ const args=reviewInputFromTask('one',{env}),original=read();
+ let calls=0;
+ const invoke=(_,req)=>{
+  calls++;
+  const data=JSON.parse(req.prompt);
+  assert.ok(!req.prompt.includes('PRIVATE APPROVAL')&&!req.prompt.includes(png.toString('base64')));
+  assert.equal(req.options.claudeFrames,undefined);
+  const assets=data.files.filter(x=>x.approved_png).map(x=>x.approved_png);
+  assert.deepEqual(assets.map(x=>x.change),['added','replaced']);
+  assert.ok(assets.every(x=>x.sha256===sha(png)&&x.width===1&&x.height===1&&!x.original_sent&&x.verification_id===v.verification_id));
+  return {result:{summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]}};
+ };
+ const run=(extra={})=>review({...args,...extra},{env,invoke});
+ const preview=()=>run({preflight:true});
+ const before=preview();
+ assert.equal(before.ready,false);
+ assert.equal(before.evidence_ready,true);
+ assert.equal(before.excluded_counts['png-adoption-unbound'],2);
+ assert.match(finish(input,opts).next,/bind-png/);
+ assert.throws(()=>run(),/INCOMPLETE_BUNDLE/);
+ const {id}=bind(original);
+ assert.throws(()=>bind(original,'wrong'),/BINDING_CHANGED/);
+ assert.equal(bind(original,id).status,'BOUND');
+ assert.deepEqual(read(),original);
+ for(const change of [s=>s.observations[0].decision='rejected',s=>s.observations[0].verification_id='old',
+  s=>s.verify.check_results[0].exit_code=1,s=>s.verify.changed_hashes['new.png']='mismatch']){
+  const s=read();change(s);
+  assert.equal(run({taskState:s,preflight:true}).ready,false);
+  assert.throws(()=>run({taskState:s}),/INCOMPLETE_BUNDLE/);
+ }
+ assert.equal(preview().png_metadata,2);
+ put('new.png',other);
+ assert.throws(preview,/VERIFICATION_CHANGED/);
+ assert.throws(()=>run(),/VERIFICATION_CHANGED/);
+ put('new.png',png);
+ assert.equal(manage(p,'history').calls.length,0);
+ assert.equal(preview().ready,true);
+ const result=run({automatic:true});
+ assert.equal(result.report.coverage,'FULL');
+ assert.equal(finish(input,opts).status,'DONE');
+ assert.throws(()=>run({automatic:true}),/ALREADY_COMPLETED/);
+ assert.throws(()=>run(),/ALREADY_DISPATCHED/);
+ assert.equal(calls,1);
+ assert.equal(manage(p,'history').calls.length,1);
 });

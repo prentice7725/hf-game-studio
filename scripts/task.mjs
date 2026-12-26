@@ -14,6 +14,7 @@
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
+import {projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
@@ -873,7 +874,17 @@ export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.en
     assertIntegrated(state);
    }catch(e){studioError=e.message;}
   }
-  return decision(state,{current,review,records:state.observations,studioError});
+  const result=decision(state,{current,review,records:state.observations,studioError});
+  if(current&&state.verify.ok&&result.missing.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')){
+   try{
+    const home=homeDir(env),grant=currentGrant(home,repo);
+    if(grant){
+     result.review_bundle=bundleSummary(projectBundle(state,grant,home,git,env));
+     if(!result.review_bundle.bundle_ready)result.next=bundleError(result.review_bundle);
+    }
+   }catch{result.review_bundle={bundle_ready:null,next_actions:['consult.mjs preflight']};}
+  }
+  return result;
  }catch(e){return {task_id:input.task_id,verify_ok:false,done:false,status:'BLOCKED',missing:[{type:'contract',reason:e.message}],next:e.message};}
 }
 
