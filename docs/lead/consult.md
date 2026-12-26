@@ -40,6 +40,26 @@ node "$HFGS/scripts/review-policy.mjs" revoke <현재-ID>
 4. 여러 화면과 지표는 기존 정제된 목록을 `$HFGS_HOME/review-evidence/<task_id>/<verification_id>/manifest.json`에 두거나 `--evidence FILE`로 지정한다. 명시한 목록, 표준 위치, 시각 관찰 순서로 선택한다. 목록의 수신처·검증 ID·파일 해시가 일치해야 하며 전송 직전 다시 대조한다. 전결 범위 안에서는 `--approve-evidence`를 반복 입력하지 않는다. 명시한 승인 해시는 여전히 강제한다.
 5. 전결 리뷰는 임시 디렉터리와 검증된 묶음만 사용한다. 필수 파일 누락, 비공개 경로, 정본 발췌 미승인, 증거 누락 또는 해시 불일치는 보류한다. 원본 로그·자유 입력·저장 파일을 전송 자료로 넣지 않는다. 작업표의 역할 권한과 전결 철회는 별도로 유지한다. 호스트 앱 자체의 권한 확인은 그대로 적용된다.
 
+### 이미 채택된 PNG의 통합 검토 재개
+
+M18의 `verified_bundle`로 **기술 통합**을 검토할 때만 사용한다. 원화 품질이나 픽셀 자체를 판단해야 한다면 이 절차로 대체하지 않는다. 별도 허용된 원화 검토 절차가 마련될 때까지 보류한다. 화면 전송 권한으로 원화를 보내지 않는다. 동일 해시의 원본을 화면 목록에 넣어도 차단한다.
+
+1. 원래 작업 트리에서 해당 검증 ID와 일치하는 파일을 준비한다. 같은 경로라도 검증본마다 해시가 다를 수 있다. `preflight`에서 `evidence_ready`, `bundle_ready`, `excluded_counts`, `next_actions`를 확인한다. 둘 다 준비되어야 `ready`가 참이다. 확인 자체가 실패하면 오류를 해결하기 전까지 전송하지 않는다.
+2. 필수 PNG에 `png-adoption-unbound`가 표시되면 기존 검증본의 사용자 채택 기준과 기술 검사 기준을 지정한다. 검증된 JSON 배열에는 각 파일의 저장소 상대 경로 `path`, `sha256`, 32자리 소문자 16진수 `run_id`가 필요하다. 같은 폴더의 시트 목록은 `id`에 `.png`를 붙여 경로로 쓰며 `hash`와 `credits.run`도 읽는다. 목록의 승인 문구로는 채택을 인정하지 않는다.
+3. 리드가 **기존 사용자 승인 범위가 표시된 모든 파일과 실행 ID에 해당하는지** 채택 당시 기록과 대조한다. 무관한 화면 승인이나 일부 파일만 승인한 경우 연결하지 않는다. 아래 예의 AC 번호와 경로는 실제 기록에 맞춘다.
+
+```powershell
+$consult = "$HFGS/scripts/consult.mjs"
+$binding = @("bind-png", "--task", $taskId, "--index", "Game.Godot/Swordsman/sheets.json", "--human", "AC4", "--technical", "AC1")
+node $consult @binding
+# 검토한 목록의 id를 $bindingId에 넣어 한 번만 연결한다.
+node $consult @binding --confirm-integration $bindingId
+node $consult preflight --task $taskId
+```
+
+4. 연결 기록은 스튜디오 홈의 `review-png-v1`에 별도로 보관한다. 검증 ID, 기존 사용자 기록, 전결, 기술 검사 결과는 변경하지 않는다. 확인과 연결은 외부 호출이나 차감 없이 진행된다. 기존 검토가 없고 사전 검사가 통과하면 `node $consult review --task $taskId`로 재개한다. 수동 화면 목록을 사용한 경우 사전 검사와 검토에 같은 `--evidence`를 지정한다. 판정과 지적을 처리하고 `task.mjs finish`를 실행한다.
+5. 검토 묶음에는 PNG별 경로, 추가·교체, 바이트 수, 크기·색 형식, SHA-256, 실행 ID, 채택·기술 검사 기준 및 연결 해시가 들어간다. 원본 PNG와 로컬 확인 기록 원문은 첨부하지 않는다. 검토자가 보는 범위는 `integration-only`다. 검증본이 바뀌면 이전 연결을 재사용하지 않는다.
+
 ## 리뷰
 
 자동 리뷰가 없을 때 verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 무관). 저장소·기준 커밋·수용 기준·정적 검사·수용 검사는 verify가 남긴 작업 기록에서 읽는다. 리뷰어(기본 Codex)는 작성자의 요약·주장 없이 diff, 바뀐 파일, 스크립트가 직접 돌린 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify → review. Argon이 쓴 글은 `--author agy --author-model gemini-4-argon-high`로 적는다(Claude가 다른 계열이므로 리드가 직접 보거나 `--reviewer codex`). 사람이 확인할 기준(소리, 보이는 모양)이 있으면 판정이 `decision`으로 끝난다. 사용자가 실행해 확인하면 같은 dispose에 `"AC5=confirmed:들어 봄"`(아니면 `"AC5=rejected:이유"`)을 남긴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 consult가 답을 버린다). 다음 작업은 이 작업의 커밋을 사용자에게 물은 뒤 start한다. 커밋하지 않은 앞 작업의 변경은 다음 리뷰 diff에 섞여, 리뷰어가 남의 변경으로 판단한다(예: 규칙만 고친 작업의 `no_visual_check`를 다음 작업의 화면 변경 때문에 틀렸다고 봄).

@@ -131,8 +131,9 @@ function checkBudget(db,active,grant,state,route,automatic,at){
  const left=budget(db,active.spec,state.task_id,at);
  check(left.daily&&left.monthly&&left.task,'PROJECT_REVIEW_BUDGET_EXHAUSTED');
  if(route.reviewer==='gemini-api')check(left.paid_api?.daily&&left.paid_api.monthly,'PROJECT_PAID_BUDGET_EXHAUSTED');
- if(automatic){
-  check(active.spec.on_verify,'REVIEW_AUTORUN_DISABLED');
+ if(automatic)check(active.spec.on_verify,'REVIEW_AUTORUN_DISABLED');
+ // A resumed integration may use the manual CLI after an automatic attempt.
+ if(automatic||Object.keys(state.verify.changed_hashes??{}).some(name=>/\.png$/i.test(name))){
   check(!db.prepare("SELECT 1 FROM calls WHERE task=? AND verification=? AND status IN ('dispatched','completed')").get(state.task_id,state.verify.id),'REVIEW_ALREADY_DISPATCHED');
  }
  return left;
