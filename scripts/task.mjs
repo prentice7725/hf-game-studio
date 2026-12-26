@@ -15,6 +15,7 @@
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
 import {projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
+import {checkOnlyChange,reuseReview} from './lib/review-reuse.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
@@ -799,18 +800,31 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const at=new Date(),since=at.getTime()-Date.parse(state.started_at);
  const usage={checks_ms:checksDuration([...static_results,...results]),since_start_ms:Number.isFinite(since)&&since>=0?since:null};
  // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
+ const previous=state.verify?.ok?state.verify:state.last_review_verification;
  state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
  if(state.contract){
   state.verify.check_results=[...static_results,...results];
   // Bind to exactly the files checked above. Evidence and finish always take a fresh snapshot.
   state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
+  if(!ok&&previous?.id)state.last_review_verification=previous;
+  if(ok){
+   delete state.last_review_verification;
+   if(previous?.id===state.verify.id&&previous.review_reuse)state.verify.review_reuse=previous.review_reuse;
+   else if(reuse&&previous?.id&&prior===state.verify.id&&
+     checkOnlyChange(state,previous,nowHash,files=>verificationDigest(state,snapshot.head,files,criteriaNow))){
+    try{reuseReview(state,previous,homeDir(env),git,env);}
+    catch(e){state.verify.reuse_held=/^[A-Z_]+$/.test(e.message)?e.message:'REVIEW_REUSE_UNAVAILABLE';}
+   }
+  }
   if(ok&&reuse&&context&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
  }
  const preflight=review&&state.contract&&ok?{
+  ...(state.verify.review_reuse?{review_reuse:{from:state.verify.review_reuse.from,observations:state.verify.review_reuse.observations,png_count:state.verify.review_reuse.png_count??0}}:{}),
+  ...(state.verify.reuse_held?{reuse_held:state.verify.reuse_held}:{}),
   preflight_command:review.replace(' review --task ',' preflight --task ')+(p.execution.hybrid?'':' --reviewer auto'),
   preflight:evidenceSummary(state,null,null,null)
  }:{};
- Object.assign(state.verify,preflight);
+ if(preflight.preflight)Object.assign(state.verify,{preflight_command:preflight.preflight_command,preflight:preflight.preflight});
  writeState(state,env);
  return {...preflight,plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};
 }

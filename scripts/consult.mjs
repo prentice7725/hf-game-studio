@@ -220,9 +220,10 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  host??=resolveHost({env}).host;
  const home=homeDir(env);
  const grant=currentGrant(home,repo,{requireExplicit:!!taskState&&(!reviewer||reviewer==='auto')});
+ if(taskState?.verify.review_reuse&&!grant)fail('PROJECT_REVIEW_REVOKED');
  if(grant&&!taskState)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
  if(automatic&&!grant?.spec.on_verify)fail('REVIEW_AUTORUN_DISABLED');
- let route,remaining;
+ let route,remaining,source,localManifest;
  if(taskState){
   assertFresh(repo,taskState.plan.execution.sources);
   if(taskState.board)checkSession(taskState,homeDir(env),env,{working:true});
@@ -230,12 +231,24 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(!taskState.verify?.ok||!taskState.verify.id||taskState.held||taskState.plan.execution.review==='self'||
       taskState.contract?.plan_sha256!==planContract(taskState.plan)||taskState.repo!==repo)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
    const session=taskState.campaign?.session&&checkSession(taskState,home,env,{working:true});
+   const reused=taskState.verify.review_reuse;
+   if(reused&&(!reviewer||reviewer==='auto')&&!model){
+    reviewer=reused.reviewer;
+    model=reused.model;
+   }
    route=routeFor(grant,taskState,reviewer,model,env,session?.policy?.review);
    ({reviewer,model}=route);
    if(automatic&&matchingReview(taskState,reportsDir(env)))fail('REVIEW_ALREADY_COMPLETED');
    remaining=available(grant,taskState,route,automatic);
+   if(reused&&(reused.grant!==grant.id||reused.reviewer!==reviewer||reused.model!==model))fail('REVIEW_REUSE_ROUTE_CHANGED');
    const standard=path.join(home,'review-evidence',taskState.task_id,taskState.verify.id,'manifest.json');
    if(!evidenceFile&&fs.existsSync(standard))evidenceFile=standard;
+   if(evidenceFile)localManifest=path.resolve(evidenceFile);
+   if(!evidenceFile&&!evidenceApproval&&reused?.source){
+    source=reused.source;
+    evidenceFile=source.file;
+    evidenceApproval=source.sha256;
+   }
    if(!evidenceFile&&!evidenceApproval&&grant.spec.screenshots&&Object.values(taskState.plan.execution.evidence??{}).some(types=>types.includes('visual')))
     evidenceFile=stageVisual(taskState,reviewer,stage());
    if(evidenceFile)evidenceApproval??=fileHash(evidenceFile);
@@ -290,7 +303,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  if(authorFamily===reviewerFamily&&taskState?.plan.execution.review!=='independent')fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
  if(preflight&&!taskState)fail('PREFLIGHT_REQUIRES_VERIFIED_TASK');
  const hash=preflight&&evidenceFile&&!evidenceApproval?fileHash(evidenceFile):evidenceApproval;
- const evidence=approvedEvidence(evidenceFile,hash,taskState,reviewer,options,env);
+ const evidence=approvedEvidence(evidenceFile,hash,taskState,reviewer,options,env,source);
  if(grant)permittedEvidence(grant,evidence);
  const prepare=state=>projectBundle(state,grant,home,git,env,evidence);
  const verified=grant?prepare(taskState):null;
@@ -300,7 +313,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   const info=bundleSummary(verified);
   const evidence_ready=summary.ready;
   if(!info.bundle_ready)summary.missing.push(bundleError(info));
-  return {...summary,...info,evidence_ready,ready:evidence_ready&&info.bundle_ready,project_grant:grant.id,remaining};
+  return {...summary,...info,evidence_ready,ready:evidence_ready&&info.bundle_ready,project_grant:grant.id,remaining,transfer_consent:'project',reused_from:taskState.verify.review_reuse?.from};
  };
  if(preflight)return readiness();
  function requireReady(){
@@ -333,12 +346,13 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(taskState&&(taskState.campaign?.session||evidence||isolated)){
     assertFresh(repo,taskState.plan.execution.sources);
     if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-    approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env);
+    approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env,source);
    }
    if(!grant)return reserve();
    if(currentGrant(home,repo)?.id!==grant.id)fail('PROJECT_REVIEW_REVOKED');
    const live=readState(taskState.task_id,env);
    if(!live||live.held||!live.verify?.ok||live.verify.id!==taskState.verify.id||
+      JSON.stringify(live.verify.review_reuse)!==JSON.stringify(taskState.verify.review_reuse)||
       live.repo!==repo||planContract(live.plan)!==taskState.contract.plan_sha256||
       JSON.stringify(live.observations)!==JSON.stringify(taskState.observations))fail('PROJECT_REVIEW_STATE_CHANGED');
    const fresh=prepare(live),info=bundleSummary(fresh);
@@ -366,7 +380,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  },{git}),taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
- const report={kind:'review',...(grant?{project_grant:grant.id}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+ const report={kind:'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  report.backlog=followUps(report);

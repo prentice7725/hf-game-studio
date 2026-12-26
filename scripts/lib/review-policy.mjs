@@ -122,6 +122,13 @@ export function permittedEvidence(grant,evidence){
  check(!evidence.frames.length||grant.spec.screenshots,'PROJECT_SCREENSHOTS_NOT_APPROVED');
  check(!evidence.metrics.length||grant.spec.metrics,'PROJECT_METRICS_NOT_APPROVED');
 }
+// Authenticate the previous local report against the shared dispatch ledger.
+export function completedTransfer(grant,report){
+ return transact(grant,false,(db,active)=>active?.id===grant.id&&!!db.prepare(
+  "SELECT 1 FROM calls WHERE grant_id=? AND task=? AND verification=? AND reviewer=? AND model=? AND manifest IS ? AND bundle=? AND status='completed'"
+ ).get(grant.id,report.task_id,report.verification_id,report.adapter,report.model,
+  report.review_evidence?.manifest_sha256??null,hash(report.bundle_manifest)));
+}
 export function available(grant,state,route,automatic=false){
  return transact(grant,false,(db,active)=>checkBudget(db,active,grant,state,route,automatic,new Date().toISOString()));
 }

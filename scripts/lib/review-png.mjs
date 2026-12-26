@@ -99,7 +99,7 @@ export function approvedPng(state,grant,home,git){
   const record=JSON.parse(regular(dir,path.basename(file),4096));
   const body=proof(state,grant,git,record);
   ensure(hash(body)===record.id,'png-binding-changed');
-  return {assets:new Map(body.assets.map(a=>[a.file,{...a,scope:body.purpose,original_sent:false,
+  return {selection:record,assets:new Map(body.assets.map(a=>[a.file,{...a,scope:body.purpose,original_sent:false,
    verification_id:body.verification_id,binding_sha256:record.id,adoption:{by:'user',ac:body.human,status:'confirmed'},
    technical:{ac:body.technical,status:'pass'}}]))};
  }catch(e){return {reason:/^(png-[a-z-]+|invalid-png|private-input|file-size-limit|non-regular-file|missing-file)$/.test(e.message)?e.message:'png-binding-invalid'};}
