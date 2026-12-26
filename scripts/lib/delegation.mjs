@@ -75,7 +75,7 @@ export function policyFor(spec,{approval,phases},key,previous){
  return {policy,id:contractHash(policy)};
 }
 
-export function classify({approval,phases},{active,reserved},key,git){
+export function classify({approval,phases},{active,reserved},key,git,reviewGrant){
  if(!active)throw Error('PROJECT_DELEGATION_REQUIRED');
  const {policy:p,id}=active;
  const {summary,assignments,context,library,base}=approval;
@@ -94,10 +94,11 @@ export function classify({approval,phases},{active,reserved},key,git){
      !safePath(p.repo,file)||!allowed.some(rule=>rule.endsWith('/')?file.startsWith(rule):file===rule)))
    held[name]='ROLE_OR_PATH';
   else if(task.execution.mode==='STUDIO'||!p.profiles.some(t=>t.role===role&&same(t,profile(row,role,p.repo))))held[name]='CONTRACT';
+  else if(row.calls&&!p.review&&reviewGrant)continue;
   else if(row.calls&&(reserved+calls+row.calls>(p.review?.calls??0)))held[name]='EXTERNAL_BUDGET';
   else calls+=row.calls;
  }
- return {id,held,calls};
+ return {id,held,calls,...(!p.review&&reviewGrant?{review_grant:reviewGrant}:{})};
 }
 
 // Used both by the scheduler and by short-lived task and review processes.

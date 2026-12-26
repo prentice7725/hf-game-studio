@@ -10,7 +10,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent의 M11·M12는 `sessions.mjs status`로 확인하고 전결 계획은 `register`한다. 배정된 워크트리만 쓴다. 저장 공간 정리는 같은 문서의 M17 참고.
+Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent의 M11·M12는 `sessions.mjs status`로 확인하고 전결 계획은 `register`한다. 배정된 워크트리만 쓴다. 정리는 M17 참고.
 
 Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 순차 실행은 단계 전환과 리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에서 남은 작업을 기록한다.
 
@@ -41,7 +41,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다. 거절 시 안내를 따른다.
 3. **위임·통합.** [실행 계약 v1](docs/lead/task.md#실행-계약-v1)은 finish까지 진행한다. STUDIO는 `studio.mjs run TASK_ID`로 팀을 가동하고 필요시 retry 후 통합 근거를 `studio.mjs resolve`로 남긴다. 글은 `consult.mjs write` 후 검수한다(Google 리드는 직접 작성). `assets.mjs generate` 후보는 사용자가 고른다. 중간 점검은 `task.mjs check`, 보류는 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 검사 통과, 범위 안 변경, 검사 기준 파일 불변을 확인한다. "직접 확인"으로 나온 수용 기준은 리드가 눈으로 본다.
-5. **리뷰.** v1은 계약에 따른다. 별도 검토 시 verify가 출력한 `consult.mjs review --task <task_id>`를 돌린다. 리뷰어는 작성자의 주장 없이 diff와 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
+5. **리뷰.** M18 전결은 `review-policy.mjs status`로 확인한다. 범위 안이면 재질문·중복 호출 없이 `project_review`를 보고, 미실행 시 계약에 따라 `consult.mjs review --task <task_id>`를 쓴다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify와 review를 한다.
 6. **사람 확인.** 소리와 보이는 모양은 사용자가 확인하고, 결과를 dispose에 `"AC5=confirmed:확인 내용"`(아니면 `"AC5=rejected:이유"`)으로 남긴다.
 
 `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다.

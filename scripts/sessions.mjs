@@ -9,6 +9,7 @@ import {campaign} from './persistent.mjs';
 import {homeDir,readState,verificationIdentity} from './task.mjs';
 import {gitOut} from './wave.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
+import {currentGrant} from './lib/review-policy.mjs';
 import {approvedEvidence} from './lib/review-evidence.mjs';
 import {contractHash,fileHash,callDirectory,reviewScope,approvedCalls,assertContract} from './lib/execution.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
@@ -167,7 +168,7 @@ async function operate(command,args,here,env){
   }
   if(command==='plan')return {config,...approval,digest:proposed.digest};
   if(registering){
-   const scope=classify(proposed,store(),key,gitOut);
+   const scope=classify(proposed,store(),key,gitOut,currentGrant(homeDir(env),root)?.id);
    if(Object.keys(scope.held).length===phases.length)throw Error('DELEGATION_NO_ELIGIBLE_TASKS: '+JSON.stringify(scope.held));
    approval.delegation={...scope,registration:randomUUID()};
   }

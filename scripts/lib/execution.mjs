@@ -113,13 +113,14 @@ export function approvedCalls(job){
  return limit;
 }
 // O_EXCL reserves a call before invoking a provider. Failed/aborted calls consume a slot.
-export function reserveStudioCall(state,home,env=process.env,kind="studio",scope){
+export function reserveStudioCall(state,home,env=process.env,kind="studio",scope,projectGrant){
  let session;
  if(state.campaign?.session)session=checkSession(state,home,env,{working:true});
  else if(state.campaign&&requireMode(env)!==state.campaign.thread)throw Error('CAMPAIGN_THREAD_CHANGED');
  if(session?.policy){
   const route=session.policy.review;
-  if(kind!=='review'||!scope||!route||route.reviewer!==scope.reviewer||route.model!==scope.model)
+  const delegated=session.board.delegation?.review_grant;
+  if(kind!=='review'||!scope||(route?route.reviewer!==scope.reviewer||route.model!==scope.model:!delegated||delegated!==projectGrant))
    throw Error('DELEGATED_REVIEW_NOT_APPROVED');
  }
  const limit=state.campaign?.calls??state.plan.execution?.budget?.calls;
@@ -193,7 +194,7 @@ export function normalizeEvidence(record,plan,repo){
  const file=path.resolve(repo,record.file),sha256=fileHash(file);
  if(type==='visual'){const dimensions=readPng(fs.readFileSync(file));if(!dimensions.width||!dimensions.height)throw Error('PNG 화면 증거 필요');}
  return {type,ac,by,decision:record.decision,observation:record.observation,build:record.build,scene:record.scene,inputs:record.inputs,
-  file,sha256,...(type==='visual'?{viewport:record.viewport}:{expected:record.expected,actual:record.actual})};
+  file,sha256,...(type==='visual'?{viewport:record.viewport,...(record.sanitized===true?{sanitized:true}:{})}:{expected:record.expected,actual:record.actual})};
 }
 export function matchingReview(state,dir){
  if(!fs.existsSync(dir))return undefined;

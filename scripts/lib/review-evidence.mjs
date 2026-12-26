@@ -6,6 +6,33 @@ import {inspectScreenshotPng} from '../../tools/check-assets.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const metric=/^(fps|fps_p95|frame_ms|load_ms|memory_mb|passed|failed|skipped|AC[0-9]+)$/;
+// Only observations explicitly marked as sanitized may produce a manifest.
+// Reuse the normal evidence parser and its metadata/size checks for every CLI.
+export function stageVisual(state,reviewer,dir){
+ const current=state.observations?.filter(r=>r.verification_id===state.verify.id&&r.type==='visual'&&
+  state.plan.execution.evidence?.[r.ac]?.includes('visual')&&r.by==='lead'&&r.decision==='confirmed'&&r.sanitized===true)??[];
+ if(!current.length)return;
+ const files=[],seen=new Set();
+ const root=path.join(dir,'screenshots');
+ fs.mkdirSync(root);
+ let bytes=0;
+ for(const r of current){
+  if(seen.has(r.sha256))continue;
+  seen.add(r.sha256);
+  const stat=fs.lstatSync(r.file);
+  bytes+=stat.size;
+  if(files.length>=12||!stat.isFile()||bytes>15000000)throw Error('INVALID_EVIDENCE_PNG');
+  const data=fs.readFileSync(r.file);
+  if(sha(data)!==r.sha256)throw Error('EVIDENCE_CHANGED');
+  const name='screenshots/frame-'+(files.length+1)+'.png';
+  fs.writeFileSync(path.join(dir,name),data,{flag:'wx',mode:0o600});
+  files.push({path:name,sha256:r.sha256});
+ }
+ const file=path.join(dir,'manifest.json');
+ fs.writeFileSync(file,JSON.stringify({verification_id:state.verify.id,sanitized:true,reviewer,files}),{flag:'wx',mode:0o600});
+ return file;
+}
+
 export function approvedEvidence(file,approval,state,reviewer,options,env){
  if(!file&&!approval)return null;
  if(!state?.verify?.id||!file||!approval)throw Error('REVIEW_EVIDENCE_APPROVAL_REQUIRED');
@@ -17,7 +44,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  const m=JSON.parse(bytes);
  if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
     !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
- const files=[],claudeFrames=[],metrics=[],seen=new Set();
+ const files=[],claudeFrames=[],codexFrames=[],metrics=[],seen=new Set();
  let total=0,bytes_total=0;
  for(const item of m.files){
   const name=protectedFile(root,item.path);
@@ -39,6 +66,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
     if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
    }
    const id='frame-'+(files.length+1);
+   if(reviewer==='codex'&&options.delegated)codexFrames.push(data);
    if(reviewer==='claude'){
     if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
     claudeFrames.push({id,data});
@@ -53,7 +81,8 @@ export function approvedEvidence(file,approval,state,reviewer,options,env){
  }
  if(files.length){
   const media=files.map(({id,label})=>({id,label})),approvedInputs={root,files};
-  if(reviewer==='claude')options.claudeFrames=claudeFrames;
+  if(reviewer==='codex'&&options.delegated)options.codexFrames=codexFrames;
+  else if(reviewer==='claude')options.claudeFrames=claudeFrames;
   else if(reviewer==='gemini-api')Object.assign(options,{media,approvedInputs});
   else if(reviewer==='agy'&&options.payloadMode==='temp-dir'&&env.HFGS_AGY_VISION_VERIFIED_VERSION&&files.length<=3)
    Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});

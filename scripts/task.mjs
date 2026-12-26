@@ -14,6 +14,7 @@
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
+import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -917,6 +918,32 @@ function parseArgs(args){
  return o;
 }
 
+// Only CLI commands start new reviews. finish, preflight and status remain read-only.
+function autoReview(repo,id,env=process.env){
+ if(!fs.existsSync(path.join(homeDir(env),'review-policies-v1')))return;
+ try{
+  const state=readState(id,env);
+  if(!state?.contract||!state.verify?.ok||state.plan.execution.review==='self'||state.held)return;
+  const grant=currentGrant(homeDir(env),repo);
+  if(!grant?.spec.on_verify)return;
+  const prior=matchingReview(state,path.join(homeDir(env),'reviews'));
+  if(prior)return {status:'EXISTING',verdict:prior.verdict};
+  const args=[path.join(HERE,'consult.mjs'),'auto-review','--task',id,'--project-grant',grant.id,'--verification-id',state.verify.id];
+  const child=spawnSync(process.execPath,args,{encoding:'utf8',env,windowsHide:true,maxBuffer:1024*1024});
+  if(child.status!==0)return {status:'HELD',reason:(child.stderr||child.error?.code||'REVIEW_FAILED').trim().slice(-500)};
+  return JSON.parse(child.stdout);
+ }catch(e){return {status:'HELD',reason:e.message};}
+}
+function withReview(data,repo,id){
+ const auto=autoReview(repo,id);
+ if(auto){
+  data.project_review=auto;
+  console.error('[project review] '+JSON.stringify(auto));
+  if(auto.status!=='HELD')data.review_command=null;
+ }
+ return data;
+}
+
 function main(){
  const [cmd,file]=process.argv.slice(2),a=parseArgs(process.argv.slice(4));
  if(!['plan','start','check','verify','hold','evidence','finish'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|evidence|finish> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
@@ -956,7 +983,8 @@ function main(){
  }
  if(cmd==='evidence'){
   if(!a.record)fail('evidence에는 --record JSON 파일 필요');
-  console.log(JSON.stringify(recordEvidence(input,{repo,record:JSON.parse(fs.readFileSync(a.record,'utf8'))}),null,2));
+  const item=recordEvidence(input,{repo,record:JSON.parse(fs.readFileSync(a.record,'utf8'))});
+  console.log(JSON.stringify(withReview(item,repo,input.task_id),null,2));
   return 0;
  }
  if(cmd==='finish'){
@@ -965,6 +993,7 @@ function main(){
   return {DONE:0,FAILED:1,BLOCKED:2,PENDING:3}[result.status];
  }
  const r=verify(input,{repo,warn,base:a.base,host});
+ if(r.ok&&r.review_command)withReview(r,repo,input.task_id);
  if(a.json){console.log(JSON.stringify(r,null,2));return r.ok?0:1;}
  printResults(r.static_results,'정적 검사');printResults(r.results,'수용 검사');
  console.log('수용 기준:');for(const x of r.ac)console.log(`  ${x.status==='pass'?'PASS  ':x.status==='fail'?'FAIL  ':'직접 확인'} ${x.criterion}`);
