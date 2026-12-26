@@ -273,3 +273,44 @@ test('DECISION resolves only explicit human gates on the current verification',t
  dispose(report,['AC4=confirmed:approved audio']);
  assert.equal(finish(both).status,'DONE');
 });
+
+test('DECISION requires both a current visual observation and explicit confirmation for the exact visual gate',t=>{
+ const {state,home}=fixture(t);
+ const id=state.verify.id,file=path.join(home,'swords.png');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ fs.writeFileSync(file,png);
+ state.plan.execution.evidence={AC3:['visual'],AC4:['human']};
+ const visual={ac:'AC3',type:'visual',by:'lead',verification_id:id,decision:'confirmed',observation:'pose visible',
+  build:'test',scene:'duel',inputs:['start'],viewport:[1,1],file,sha256:sha(png)};
+ const human={ac:'AC4',type:'human',by:'user',verification_id:id,decision:'confirmed',observation:'approved'};
+ const gate='AC3: HUMAN_CONFIRMATION_REQUIRED';
+ const report={kind:'review',verification_id:id,verdict:'decision',blocking_criteria:[gate,'AC4: HUMAN_CONFIRMATION_REQUIRED'],
+  criteria:['AC3: pose','AC4: approval'],findings:[{id:'F1',severity:'minor',disposition:'noted'}]};
+ dispose(report,['AC3=confirmed:accepted pose','AC4=confirmed:approved']);
+ const original=structuredClone(report);
+ const check=(changes={},records=[visual,human])=>decision(state,{current:true,review:{...report,...changes},records});
+ assert.equal(check().status,'DONE');
+ assert.equal(check({},[{...visual,verification_id:'old',decision:'rejected'},visual,human]).status,'DONE');
+ assert.deepEqual(report,original);
+ const confirmation=report.confirmations.AC3;
+ const confirm=fields=>({confirmations:{...report.confirmations,AC3:{...confirmation,...fields}}});
+ assert.equal(check(confirm({verification_id:id})).status,'DONE');
+ for(const bad of [{by:'lead'},{status:'rejected'},{note:' '},{verification_id:'other'}])
+  assert.equal(check(confirm(bad)).status,'FAILED');
+ for(const bad of [{verification_id:'old'},{ac:'AC4'},{by:'user'},{decision:'rejected'},{decision:'pending'},
+   {sha256:'other'},{file:undefined},{observation:''},{viewport:[]}])
+  assert.equal(check({},[{...visual,...bad},human]).status,'FAILED');
+ assert.equal(check({},[human]).status,'FAILED');
+ for(const change of [{verdict:'redo'},{verification_id:'old'},{confirmations:{AC4:confirmation}},
+  {blocking_criteria:[gate,'AC3: clipping']},{blocking_criteria:[gate,'AC2: technical']},
+  ...['AC3','AC3: user approval required',gate+'.',gate+' and clipping',gate.toLowerCase()].map(s=>({blocking_criteria:[s]})),
+  ...['major','critical','blocker'].map(severity=>({findings:[{id:'F2',severity}]}))])
+  assert.equal(check(change).status,'FAILED',JSON.stringify(change));
+ assert.equal(check({verdict:'pass',blocking_criteria:[],confirmations:{}}).status,'DONE');
+ fs.writeFileSync(file,'not a PNG');
+ assert.equal(check().status,'FAILED');
+ assert.equal(check({},[{...visual,sha256:sha('not a PNG')},human]).status,'FAILED');
+ fs.unlinkSync(file);
+ assert.equal(check().status,'FAILED');
+ assert.deepEqual(report,original);
+});
