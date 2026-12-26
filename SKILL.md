@@ -10,7 +10,7 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기와 읽기 전용 검증은 초기화·작업 생성 없이 수행한다.
 
-Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent의 M11·M12는 `sessions.mjs status`로 확인하고 전결 계획은 `register`한다. 배정된 워크트리만 쓴다.
+Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent의 M11·M12는 `sessions.mjs status`로 확인하고 전결 계획은 `register`한다. 배정된 워크트리만 쓴다. 저장 공간 정리는 같은 문서의 M17 참고.
 
 Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 순차 실행은 단계 전환과 리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에서 남은 작업을 기록한다.
 

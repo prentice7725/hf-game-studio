@@ -1,5 +1,6 @@
 // One approved board per Git common directory. Each call is short-lived:
 // the director process is never the owner of a running service.
+import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -340,6 +341,10 @@ export async function sessions([command,...args],{repo=process.cwd(),env=process
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
- try{console.log(JSON.stringify(await sessions(process.argv.slice(2)),null,2));}
+ try{
+  const result=await sessions(process.argv.slice(2));
+  if(['register','join','archive'].includes(process.argv[2]))maintain(process.cwd(),result.status==='ARCHIVED');
+  console.log(JSON.stringify(result,null,2));
+ }
  catch(e){console.error(e.message);process.exitCode=1;}
 }
