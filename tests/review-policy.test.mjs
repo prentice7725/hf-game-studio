@@ -1,5 +1,6 @@
+import {cardBudget,approveCardBudget} from '../scripts/lib/supplement-budget.mjs';
 import {checkOnlyChange} from '../scripts/lib/review-reuse.mjs';
-import {planContract} from '../scripts/lib/execution.mjs';
+import {planContract,callDirectory,reserveStudioCall} from '../scripts/lib/execution.mjs';
 import {bindPng} from '../scripts/lib/review-png.mjs';
 import {reviewAttempt} from '../scripts/lib/review-cycle.mjs';
 import test from 'node:test';
@@ -11,7 +12,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {project,manage,currentGrant,routeFor,dispatch,policySpec,permittedEvidence} from '../scripts/lib/review-policy.mjs';
 import {STUDIO_ROOT,start,finish,verify,readState,recordEvidence} from '../scripts/task.mjs';
-import {reviewInputFromTask,review} from '../scripts/consult.mjs';
+import {supplementBudget,reviewInputFromTask,review} from '../scripts/consult.mjs';
 const claude={reviewer:'claude',model:'claude-opus-5-6'};
 const codex={reviewer:'codex',model:'gpt-6.1-sol'};
 const api={reviewer:'gemini-api',model:'gemini-4-test'};
@@ -385,7 +386,7 @@ test('M18.1 only carries observations across declared check scripts in the same 
  assert.equal(can(next),false);
 });
 
-test('M18.2 linked pair-only supplement preserves the first decision and requires exact approval and remaining budget',t=>{
+for(const extend of [false,true])test(extend?'M18.3 one approved standalone supplement, no transfer or contract expansion':'M18.2 linked pair-only supplement preserves the first decision and requires exact approval and remaining budget',t=>{
  const {home,repo,input,env,p,enable}=fixture(t);
  enable();
  const opts={repo,env,host:'codex'};
@@ -426,6 +427,7 @@ test('M18.2 linked pair-only supplement preserves the first decision and require
   return {result:{summary:'ok',confidence:'high',verdict:calls===1?'decision':'pass',
    blocking_criteria:calls===1?['AC2: PAIR_EVIDENCE_REQUIRED P1']:[],findings:[]}};
  }});
+ if(extend)reviewAttempt(args.taskState,home,env,reserve=>{reserve();});
  const first=run({evidenceApproval:save()});
  const original=fs.readFileSync(first.file,'utf8');
  const held=finish(input,opts);
@@ -433,6 +435,30 @@ test('M18.2 linked pair-only supplement preserves the first decision and require
  const parent=held.supplement.parent;
  files[0].role='adopted';
  const evidenceApproval=save({supplement_of:parent});
+ const budget=(command,id)=>supplementBudget(command,'one',parent,id,env);
+ const dirCalls=callDirectory(args.taskState,home);
+ const receipt=n=>fs.readFileSync(path.join(dirCalls,String(n)),'utf8');
+ const history=extend?[receipt(1),receipt(2)]:[];
+ if(extend){
+  assert.equal(held.supplement.card_remaining,0);
+  assert.throws(()=>run({parent,evidenceApproval}),/BUDGET_EXHAUSTED/);
+  const request=budget('budget-request');
+  assert.equal(request.request.extra,1);
+  assert.equal(request.transfer_approved,false);
+  assert.throws(()=>budget('budget-approve','bad'),/BUDGET_MISMATCH/);
+  assert.throws(()=>supplementBudget('budget-approve','one','a'.repeat(64),request.id,env),/PARENT_MISMATCH/);
+  assert.equal(budget('budget-status').card_remaining,0);
+  const approved=budget('budget-approve',request.id);
+  assert.equal(approved.card_remaining,1);
+  assert.equal(approved.transfer_approved,false);
+  assert.throws(()=>budget('budget-approve',request.id),/ALREADY_APPROVED/);
+  assert.throws(()=>reserveStudioCall(args.taskState,home,env,'review'),/BUDGET_EXHAUSTED/);
+  assert.deepEqual(readState('one',env),args.taskState);
+  assert.deepEqual([receipt(1),receipt(2)],history);
+  assert.equal(finish(input,opts).supplement.card_remaining,1);
+  assert.equal(run({parent,preflight:true}).card_remaining,1);
+  assert.equal(calls,1);
+ }else assert.throws(()=>budget('budget-request'),/EXTENSION_UNAVAILABLE/);
  assert.throws(()=>run({parent}),/APPROVAL_REQUIRED/);
  assert.throws(()=>run({parent,evidenceApproval:'bad'}),/APPROVAL_MISMATCH/);
  assert.equal(run({parent,preflight:true}).ready,false);
@@ -440,6 +466,17 @@ test('M18.2 linked pair-only supplement preserves the first decision and require
  assert.equal(calls,1);
  const second=run({parent,evidenceApproval});
  assert.equal(second.report.kind,'review-supplement');
+ if(extend){
+  const status=budget('budget-status');
+  assert.equal(status.card_remaining,0);
+  assert.equal(status.card_spent,3);
+  assert.equal(second.report.budget_approval,status.approval);
+  assert.equal(JSON.parse(receipt(3)).grant,status.approval);
+  assert.equal(JSON.parse(receipt(3)).manifest_sha256,evidenceApproval);
+  assert.equal(finish(input,opts).supplement.card_remaining,0);
+  assert.deepEqual([receipt(1),receipt(2)],history);
+  assert.throws(()=>budget('budget-request'),/ALREADY_APPROVED/);
+ }
  assert.equal(fs.readFileSync(first.file,'utf8'),original);
  assert.equal(finish(input,opts).status,'DONE');
  assert.throws(()=>run({parent,evidenceApproval}),/BUDGET_EXHAUSTED|ALREADY_DISPATCHED/);
@@ -447,4 +484,31 @@ test('M18.2 linked pair-only supplement preserves the first decision and require
  assert.equal(manage(p,'history').calls.length,2);
  fs.writeFileSync(second.file,JSON.stringify({...second.report,summary:'edited'}));
  assert.equal(finish(input,opts).status,'BLOCKED');
+});
+
+test('M18.3 approval binds verification, grant, model and exact prior receipts',t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-topup-')));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const state={task_id:'one',repo:'fixture',started_at:'epoch',plan:{execution:{budget:{calls:2}}},contract:{plan_sha256:'plan'},verify:{id:'v',base:'base'}};
+ const scope={...claude,parent:'original',needs:[{ac:'AC3'}]};
+ const file=path.join(dir,'1');
+ fs.writeFileSync(file,JSON.stringify({status:'failed'}));
+ fs.writeFileSync(path.join(dir,'2'),JSON.stringify({status:'completed'}));
+ const read=()=>cardBudget(state,dir,'grant',scope);
+ const initial=read();
+ approveCardBudget(dir,initial,initial.id);
+ assert.equal(read().card_remaining,1);
+ assert.throws(()=>approveCardBudget(dir,initial,initial.id),/ALREADY_APPROVED/);
+ for(const changed of [
+  cardBudget({...state,verify:{...state.verify,id:'different'}},dir,'grant',scope),
+  cardBudget(state,dir,'new-grant',scope),
+  cardBudget(state,dir,'grant',{...scope,model:'other'})
+ ]){
+  assert.equal(changed.card_remaining,0);
+  assert.equal(changed.conflict,true);
+ }
+ fs.writeFileSync(file,JSON.stringify({status:'completed'}));
+ assert.equal(read().card_remaining,0);
+ fs.unlinkSync(file);
+ assert.throws(read,/INVALID_CARD_HISTORY/);
 });
