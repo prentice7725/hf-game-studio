@@ -1,5 +1,5 @@
 import {cardBudget} from './supplement-budget.mjs';
-import {pairRequest} from './review-pairs.mjs';
+import {pairRequest,screenIdentity} from './review-pairs.mjs';
 import {supplementReceipt} from './review-policy.mjs';
 import {resolveRef,privateSourcePath} from './source-registry.mjs';
 import {hybridRoute} from './hybrid.mjs';
@@ -255,6 +255,15 @@ function humanGate(entry,plan,review,notes){
   }catch{return false;}
  }
  if(!types?.includes('human'))return false;
+ // A verbatim screen-identity criterion is not a generic approval request.
+ if(types.length===1&&!plan.acceptance_map?.[ac]?.length&&review.blocking_criteria.length===1&&
+    /^사용자가 선택한 (?:[A-Za-z0-9._-]+ )?화면 후보와 동일성을 확인한다[.]$/.test(reason)){
+  const exact=list=>Array.isArray(list)&&list.filter(c=>typeof c==='string'&&c.startsWith(ac+':')).length===1&&list.includes(entry);
+  const users=notes.filter(r=>r.type==='human'&&r.ac===ac);
+  return exact(plan.success_criteria)&&exact(review.criteria)&&users.length===1&&
+   users[0].by==='user'&&users[0].decision==='confirmed'&&text(users[0].observation)&&
+   confirmedByUser(review.confirmations?.[ac],review.verification_id)&&screenIdentity(review);
+ }
  if(!reason)return types.length===1&&!plan.acceptance_map?.[ac]?.length;
  if(/^(?:HUMAN_CONFIRMATION_REQUIRED|user (?:confirmation|approval) required|사용자(?:의)? (?:직접 )?(?:확인|승인)(?:이|가)? 필요(?:함)?)[.]?$/i.test(reason))return true;
  // Older reviews described missing evidence in prose. Accept only a complete
