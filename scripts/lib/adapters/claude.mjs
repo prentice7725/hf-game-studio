@@ -27,9 +27,9 @@ export function command({prompt,schema,options={}}){
  if(!frames)return {args,session,stdin:prompt};
  args.push('--input-format','stream-json','--verbose','--no-session-persistence');
  const content=[];
- for(const {id,data} of frames){
+ for(const {id,label,data} of frames){
   if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
-  content.push({type:'text',text:id},{type:'image',source:{type:'base64',media_type:'image/png',data:data.toString('base64')}});
+  content.push({type:'text',text:label??id},{type:'image',source:{type:'base64',media_type:'image/png',data:data.toString('base64')}});
  }
  content.push({type:'text',text:prompt});
  const message={type:'user',session_id:session,parent_tool_use_id:null,message:{role:'user',content}};

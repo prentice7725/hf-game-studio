@@ -129,10 +129,10 @@ export function completedTransfer(grant,report){
  ).get(grant.id,report.task_id,report.verification_id,report.adapter,report.model,
   report.review_evidence?.manifest_sha256??null,hash(report.bundle_manifest)));
 }
-export function available(grant,state,route,automatic=false){
- return transact(grant,false,(db,active)=>checkBudget(db,active,grant,state,route,automatic,new Date().toISOString()));
+export function available(grant,state,route,automatic=false,parent){
+ return transact(grant,false,(db,active)=>checkBudget(db,active,grant,state,route,automatic,new Date().toISOString(),parent));
 }
-function checkBudget(db,active,grant,state,route,automatic,at){
+function checkBudget(db,active,grant,state,route,automatic,at,parent){
  check(active&&active.id===grant.id,'PROJECT_REVIEW_REVOKED');
  check(active.spec.routes.some(r=>r.reviewer===route.reviewer&&r.model===route.model),'PROJECT_REVIEW_ROUTE_NOT_APPROVED');
  const left=budget(db,active.spec,state.task_id,at);
@@ -140,7 +140,11 @@ function checkBudget(db,active,grant,state,route,automatic,at){
  if(route.reviewer==='gemini-api')check(left.paid_api?.daily&&left.paid_api.monthly,'PROJECT_PAID_BUDGET_EXHAUSTED');
  if(automatic)check(active.spec.on_verify,'REVIEW_AUTORUN_DISABLED');
  // A resumed integration may use the manual CLI after an automatic attempt.
- if(automatic||Object.keys(state.verify.changed_hashes??{}).some(name=>/\.png$/i.test(name))){
+ if(parent){
+  check(!automatic&&/^[a-f0-9]{64}$/.test(parent),'INVALID_SUPPLEMENT');
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplements'").get())
+   check(!db.prepare("SELECT 1 FROM supplements s JOIN calls c ON c.id=s.call_id WHERE s.parent=? AND c.status!='cancelled'").get(parent),'SUPPLEMENT_ALREADY_DISPATCHED');
+ }else if(automatic||Object.keys(state.verify.changed_hashes??{}).some(name=>/\.png$/i.test(name))){
   check(!db.prepare("SELECT 1 FROM calls WHERE task=? AND verification=? AND status IN ('dispatched','completed')").get(state.task_id,state.verify.id),'REVIEW_ALREADY_DISPATCHED');
  }
  return left;
@@ -151,15 +155,38 @@ export function dispatch(grant,state,route,evidence,bundle,automatic,reserve){
  try{
   transact(grant,true,(db,active)=>{
    const at=new Date().toISOString();
-   checkBudget(db,active,grant,state,route,automatic,at);
+   checkBudget(db,active,grant,state,route,automatic,at,bundle.parent);
    permittedEvidence(active,evidence);
    db.prepare("INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,'dispatched')").run(id,active.id,at,state.task_id,state.verify.id,route.reviewer,route.model,evidence?.manifest_sha256??null,hash(bundle));
+   if(bundle.parent){
+    db.exec('CREATE TABLE IF NOT EXISTS supplements(call_id TEXT PRIMARY KEY,parent TEXT NOT NULL,outcome TEXT)');
+    db.prepare('INSERT INTO supplements VALUES(?,?,NULL)').run(id,bundle.parent);
+   }
    rollback=reserve();
   });
  }catch(e){rollback?.();throw e;}
- const finish=status=>transact(grant,true,db=>{
+ const finish=(status,outcome)=>transact(grant,true,db=>{
   const result=db.prepare("UPDATE calls SET status=? WHERE id=? AND status='dispatched'").run(status,id);
+  if(result.changes&&bundle.parent&&status==='completed')
+   db.prepare('UPDATE supplements SET outcome=? WHERE call_id=?').run(outcomeHash(outcome),id);
   if(result.changes&&status==='cancelled')rollback?.();
  });
  return {finish,cancel:()=>finish('cancelled')};
+}
+
+// Supplements are separate calls and never replace a full report. Bind the
+// outcome and exact approved manifest to the original decision in the ledger.
+const outcomeHash=({verdict,blocking_criteria,findings,summary,confidence})=>
+ hash([verdict,blocking_criteria,findings.map(({id,...f})=>f),summary,confidence]);
+export function supplementReceipt(home,state,report){
+ if(report.bundle_manifest?.parent!==report.parent||hash(report.bundle_manifest.frames??[])!==hash(report.review_evidence?.frames??[]))return false;
+ const p=project(home,state.repo);
+ return transact(p,false,db=>{
+  if(!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplements'").get())return false;
+  return !!db.prepare(`SELECT 1 FROM calls c JOIN supplements s ON c.id=s.call_id
+   WHERE c.grant_id=? AND c.task=? AND c.verification=? AND c.reviewer=? AND c.model=? AND c.manifest=?
+   AND c.status='completed' AND s.parent=? AND s.outcome=? AND c.bundle=?`).get(report.project_grant,state.task_id,
+   state.verify.id,report.adapter,report.model,report.review_evidence.manifest_sha256,report.parent,
+   outcomeHash(report),hash(report.bundle_manifest));
+ });
 }

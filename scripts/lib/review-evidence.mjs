@@ -1,3 +1,4 @@
+import {frameTags,frameLabel,validatePairs} from './review-pairs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -17,8 +18,9 @@ export function stageVisual(state,reviewer,dir){
  fs.mkdirSync(root);
  let bytes=0;
  for(const r of current){
-  if(seen.has(r.sha256))continue;
-  seen.add(r.sha256);
+  // Preserve independent captures even when every pixel matches.
+  if(seen.has(r.file))continue;
+  seen.add(r.file);
   const stat=fs.lstatSync(r.file);
   bytes+=stat.size;
   if(files.length>=12||!stat.isFile()||bytes>15000000)throw Error('INVALID_EVIDENCE_PNG');
@@ -42,6 +44,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
  const bytes=fs.readFileSync(manifest);
  if(sha(bytes)!==approval)throw Error('REVIEW_EVIDENCE_APPROVAL_MISMATCH');
  const m=JSON.parse(bytes);
+ if(m.supplement_of!==options.supplementOf)throw Error('SUPPLEMENT_PARENT_MISMATCH');
  if(source){
   if(source.sha256!==approval||source.file!==file||source.verification_id!==m.verification_id)
    throw Error('REVIEW_EVIDENCE_MISMATCH');
@@ -72,13 +75,13 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
     pos+=12+data.readUInt32BE(pos);
     if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
    }
-   const id='frame-'+(files.length+1);
+   const id='frame-'+(files.length+1),tags=frameTags(item,state,data),label=frameLabel(id,tags);
    if(reviewer==='codex'&&options.delegated)codexFrames.push(data);
    if(reviewer==='claude'){
     if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
-    claudeFrames.push({id,data});
+    claudeFrames.push({id,label,data});
    }
-   files.push({id,label:id,path:name,mimeType:'image/png',sha256:item.sha256});
+   files.push({id,label,...tags,path:name,mimeType:'image/png',sha256:item.sha256});
   }else{
    const values=JSON.parse(data);
    if(!values||Array.isArray(values)||typeof values!=='object'||!Object.keys(values).length||
@@ -86,6 +89,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
    metrics.push({type:name,values});
   }
  }
+ validatePairs(files);
  if(files.length){
   const media=files.map(({id,label})=>({id,label})),approvedInputs={root,files};
   if(reviewer==='codex'&&options.delegated)options.codexFrames=codexFrames;
@@ -95,13 +99,13 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
    Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});
   else throw Error('REVIEW_VISION_UNAVAILABLE');
  }
- return {manifest_sha256:approval,file_count:m.files.length,bytes_total,frames:files.map(({id,sha256})=>({id,sha256})),metrics};
+ return {manifest_sha256:approval,file_count:m.files.length,bytes_total,frames:files.map(({path,label,mimeType,...frame})=>frame),metrics};
 }
 
 // Only return counts, identifiers and decisions. Local notes and file paths
 // stay out of both the preflight output and the provider prompt.
-export function evidenceSummary(state,reviewer,model,evidence,approved=false){
- const missing=[],local=[],linked=new Set(evidence?.frames.map(f=>f.sha256));
+export function evidenceSummary(state,reviewer,model,evidence,approved=false,supplement=false){
+ const missing=[],local=[];
  const checks=state.verify.check_results??[];
  const passed=checks.filter(c=>c.exit_code===0).length;
  if(!state.verify.ok||state.held||passed!==checks.length)missing.push('VERIFY_REQUIRED');
@@ -113,14 +117,14 @@ export function evidenceSummary(state,reviewer,model,evidence,approved=false){
    try{if(item&&(!item.file||fileHash(item.file)!==item.sha256))status='changed';}
    catch{status='changed';}
   }
-  const attached=type==='visual'&&status==='confirmed'&&linked.has(item.sha256);
+  const attached=type==='visual'&&status==='confirmed'&&!!evidence?.frames.some(f=>f.sha256===item.sha256&&(!f.pair||f.role==='current'&&f.ac.includes(ac)));
   local.push({ac,type,status,attached});
   if(status!=='confirmed')missing.push(ac+' '+type+' '+status+' — task.mjs evidence');
-  else if(type==='visual'&&!attached)missing.push(ac+' visual — attach matching PNG via --evidence');
+  else if(!supplement&&type==='visual'&&!attached)missing.push(ac+' visual — attach matching PNG via --evidence');
  }
  if(evidence&&!approved)missing.push('TRANSFER_APPROVAL_REQUIRED');
  return {verification_id:state.verify.id,reviewer,model,local,
   external:{checks:checks.length,passed,images:evidence?.frames.length??0,files:evidence?.file_count??0,
-   bytes:evidence?.bytes_total??0,manifest_sha256:evidence?.manifest_sha256??null,transfer_approved:approved},
+   frames:evidence?.frames??[],bytes:evidence?.bytes_total??0,manifest_sha256:evidence?.manifest_sha256??null,transfer_approved:approved},
   missing,ready:!missing.length};
 }

@@ -1,3 +1,5 @@
+import {pairRequest} from './review-pairs.mjs';
+import {supplementReceipt} from './review-policy.mjs';
 import {resolveRef,privateSourcePath} from './source-registry.mjs';
 import {hybridRoute} from './hybrid.mjs';
 import {checkSession} from './session-access.mjs';
@@ -198,12 +200,22 @@ export function normalizeEvidence(record,plan,repo){
 }
 export function matchingReview(state,dir){
  if(!fs.existsSync(dir))return undefined;
- return fs.readdirSync(dir).filter(name=>name.endsWith('.json')).flatMap(name=>{
+ const reports=fs.readdirSync(dir).filter(name=>name.endsWith('.json')).flatMap(name=>{
   try{return [JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'))];}catch{return [];}
- }).filter(r=>r.kind==='review'&&r.task_id===state.task_id&&r.verification_id===state.verify.id&&
+ });
+ const review=reports.filter(r=>r.kind==='review'&&r.task_id===state.task_id&&r.verification_id===state.verify.id&&
   r.repo===state.repo&&r.base===state.verify.base&&r.coverage==='FULL'&&r.author_family&&r.reviewer_family&&(state.plan.execution.review!=='cross_family'||r.author_family!==r.reviewer_family))
  .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))).at(-1);
+ const request=pairRequest(review,state.plan);
+ if(request){
+  const extra=reports.find(r=>r.kind==='review-supplement'&&r.parent===request.parent&&r.task_id===review.task_id&&
+   r.repo===review.repo&&r.base===review.base&&r.verification_id===review.verification_id&&
+   r.project_grant===review.project_grant&&r.model===review.model&&r.adapter===review.adapter);
+  if(extra&&supplementReceipt(path.dirname(dir),state,extra))validated.set(review,extra);
+ }
+ return review;
 }
+const validated=new WeakMap();
 export function followUps(review){
  return (review?.findings??[]).filter(f=>['minor','nit'].includes(f.severity)&&
   !['act','dismissed','contract_misread'].includes(f.disposition)&&
@@ -305,7 +317,16 @@ export function decision(state,{current,review,records=[],studioError}={}){
    if(!notes.some(r=>r.type==='self_review'))add('review','SELF_REVIEW_MISSING');
   }else if(!review){blocked=true;add('review','INDEPENDENT_REVIEW_UNAVAILABLE');}
   else{
-   if(reviewRejected(review,plan,v.id,notes)){failed=true;add('review','REVIEW_REJECTED');}
+   const request=review.verification_id===v.id&&pairRequest(review,plan);
+   const extra=validated.get(review);
+   if(request&&!extra){
+    blocked=true;
+    add('review','PAIR_EVIDENCE_REQUIRED');
+   }else if(request&&extra){
+    if(extra.verdict!=='pass'||extra.blocking_criteria.length||extra.findings.length){
+     failed=true;add('review','SUPPLEMENT_REJECTED');
+    }
+   }else if(reviewRejected(review,plan,v.id,notes)){failed=true;add('review','REVIEW_REJECTED');}
    for(const f of review.findings??[]){
     if(['blocker','critical','major'].includes(f.severity)){
      if(!['dismissed','contract_misread'].includes(f.disposition)||!text(f.reason)){
@@ -320,5 +341,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
   }
  }
  const status=failed?'FAILED':blocked?'BLOCKED':missing.length?'PENDING':'DONE';
- return {task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,backlog:followUps(review),next:missing[0]?.reason??null};
+ const request=review&&review.verification_id===v?.id&&pairRequest(review,plan);
+ const supplement=request?{...request,verdict:validated.get(review)?.verdict??null}:undefined;
+ return {...(supplement?{supplement}:{}),task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,backlog:followUps(review),next:missing[0]?.reason??null};
 }

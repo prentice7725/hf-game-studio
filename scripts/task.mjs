@@ -33,7 +33,7 @@ import {unsupportedModel,resolveHost,hostFamily,hostWarning,HOSTS,hostModel,asse
 import {planTeam} from './lib/team.mjs';
 import {criticalPaths,hybridDispatch} from './lib/hybrid.mjs';
 import {evidenceSummary} from './lib/review-evidence.mjs';
-import {checkContext,receipt} from './lib/review-cycle.mjs';
+import {checkContext,receipt,usage as reviewUsage} from './lib/review-cycle.mjs';
 import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
 import {onObservation} from './lib/lesson-flow.mjs';
@@ -889,6 +889,10 @@ export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.en
    }catch(e){studioError=e.message;}
   }
   const result=decision(state,{current,review,records:state.observations,studioError});
+  if(result.supplement&&!state.campaign?.session){
+   const limit=state.campaign?.calls??state.plan.execution.budget?.calls;
+   if(Number.isSafeInteger(limit))result.supplement.card_remaining=Math.max(0,limit-reviewUsage(state,homeDir(env)).spent);
+  }
   if(current&&state.verify.ok&&result.missing.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')){
    try{
     const home=homeDir(env),grant=currentGrant(home,repo);
