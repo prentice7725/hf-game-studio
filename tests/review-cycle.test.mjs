@@ -315,3 +315,64 @@ test('DECISION requires both a current visual observation and explicit confirmat
  assert.equal(check().status,'FAILED');
  assert.deepEqual(report,original);
 });
+
+test('DECISION accepts only a single verbatim human screen identity with verified local originals',t=>{
+ const {state,home}=fixture(t),id=state.verify.id;
+ const line='AC4: 사용자가 선택한 M4.5c 화면 후보와 동일성을 확인한다.';
+ state.plan.success_criteria=[line];
+ state.plan.execution.evidence={AC4:['human']};
+ const root=path.join(home,'formal','proof'),manifest=path.join(root,'manifest.json'),csv=path.join(root,'originals.csv');
+ fs.mkdirSync(path.join(root,'screenshots'),{recursive:true});
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const rows=['"frame","source","sha256"'],sources=[];
+ const files=['approved','revised'].map((role,i)=>{
+  const name='screenshots/'+role+'-1x1-f10.png';
+  const source=path.join(home,i?'revised':'candidate','capture.png');
+  fs.mkdirSync(path.dirname(source));
+  fs.writeFileSync(source,png);
+  fs.writeFileSync(path.join(root,name),png);
+  sources.push(source);
+  rows.push('"'+name+'","'+source+'","'+sha(png)+'"');
+  return {path:name,sha256:sha(png)};
+ });
+ const data=JSON.stringify({sanitized:true,verification_id:id,reviewer:'claude',files});
+ fs.writeFileSync(manifest,data);
+ fs.writeFileSync(csv,rows.join('\r\n'));
+ const human={type:'human',ac:'AC4',verification_id:id,by:'user',decision:'confirmed',observation:'approved both'};
+ const evidence={manifest_sha256:sha(data),frames:files.map((f,i)=>({id:'frame-'+(i+1),sha256:f.sha256})),
+  file_count:2,bytes_total:png.length*2,metrics:[]};
+ const report={verdict:'decision',verification_id:id,criteria:[line],blocking_criteria:[line],adapter:'claude',
+  local_manifest:manifest,review_evidence:evidence,confirmations:{AC4:{status:'confirmed',by:'user',note:'accepted'}},
+  findings:[{id:'F1',severity:'major',disposition:'dismissed',reason:'matched originals'}]};
+ const original=structuredClone(report);
+ const check=(changes={},records=[human])=>decision(state,{current:true,review:{...report,...changes},records}).status;
+ assert.equal(check(),'DONE');
+ assert.deepEqual(report,original);
+ for(const changes of [{verdict:'redo'},{verification_id:'old'},{criteria:[]},{confirmations:{}},
+  {confirmations:{AC4:{...report.confirmations.AC4,status:'rejected'}}},
+  {confirmations:{AC4:{...report.confirmations.AC4,verification_id:'old'}}},
+  {blocking_criteria:[line,'AC4: HUMAN_CONFIRMATION_REQUIRED']},{blocking_criteria:[line+' 결함']},
+  {findings:[{severity:'major',id:'F1'}]},{review_evidence:{...evidence,frames:evidence.frames.toReversed()}}])
+  assert.equal(check(changes),'FAILED',JSON.stringify(changes));
+ for(const records of [[],[{...human,verification_id:'old'}],[{...human,decision:'rejected'}],[{...human,by:'lead'}]])
+  assert.equal(check({},records),'FAILED');
+ state.plan.success_criteria=[line+' 확인'];
+ assert.equal(check(),'FAILED');
+ state.plan.success_criteria=[line];
+ state.plan.acceptance_map={AC4:['test']};
+ assert.equal(check(),'FAILED');
+ state.plan.acceptance_map={};
+ state.plan.execution.evidence.AC4=['human','visual'];
+ assert.equal(check(),'FAILED');
+ state.plan.execution.evidence.AC4=['human'];
+ for(const [file,content] of [[manifest,data+' '],[csv,rows.join('\n').replace(sources[0],sources[1])],
+  [sources[0],'changed'],[sources[1],'changed'],[path.join(root,files[1].path),'changed']]){
+  const before=fs.readFileSync(file);
+  fs.writeFileSync(file,content);
+  assert.equal(check(),'FAILED',file);
+  fs.writeFileSync(file,before);
+ }
+ assert.equal(check(),'DONE');
+ fs.unlinkSync(csv);
+ assert.equal(check(),'FAILED');
+});

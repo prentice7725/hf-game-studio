@@ -1,4 +1,58 @@
 import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {inspectScreenshotPng} from '../../tools/check-assets.mjs';
+
+// Legacy, untagged screen exports. The CSV is a locator only. The review's
+// manifest digest and ordered frame receipts pin both roles and every byte.
+function localBytes(file,max){
+ if(/^[/\\]{2}/.test(file))throw Error('INVALID_LOCAL_PROOF');
+ const stat=fs.lstatSync(file);
+ if(!stat.isFile()||stat.nlink!==1||stat.size>max||fs.realpathSync(file)!==file)throw Error('INVALID_LOCAL_PROOF');
+ return fs.readFileSync(file);
+}
+const hash=data=>createHash('sha256').update(data).digest('hex');
+export function screenIdentity(review){
+ try{
+  const file=review.local_manifest,receipt=review.review_evidence;
+  if(!path.isAbsolute(file)||path.basename(file)!=='manifest.json')return false;
+  const root=path.dirname(file),base=path.dirname(path.dirname(root));
+  const raw=localBytes(file,65536);
+  if(hash(raw)!==receipt.manifest_sha256)return false;
+  const manifest=JSON.parse(raw),items=manifest.files;
+  if(manifest.verification_id!==review.verification_id||manifest.reviewer!==review.adapter||
+     manifest.sanitized!==true||manifest.supplement_of!==undefined||!Array.isArray(items)||
+     !items.length||items.length>12||items.length%2||receipt.file_count!==items.length||
+     receipt.frames.length!==items.length||receipt.metrics.length)return false;
+  const rows=localBytes(path.join(root,'originals.csv'),65536).toString('utf8').trimEnd().split(/\r?\n/);
+  if(rows.shift()!=='"frame","source","sha256"'||rows.length!==items.length)return false;
+  const seen=new Set();
+  let total=0;
+  for(const [i,item] of items.entries()){
+   const frame=receipt.frames[i];
+   const row=/^"([^"]+)","([^"]+)","([a-f0-9]{64})"$/.exec(rows[i]);
+   const name=/^screenshots\/(approved|revised)-(\d+)x(\d+)-f(\d+)\.png$/.exec(item.path);
+   if(!row||!name||Object.keys(item).some(k=>!['path','sha256'].includes(k))||
+      frame.id!=='frame-'+(i+1)||frame.sha256!==item.sha256||row[1]!==item.path||row[3]!==item.sha256||
+      seen.has(item.path)||!path.isAbsolute(row[2]))return false;
+   const revised=i%2===1;
+   if(name[1]!==(revised?'revised':'approved')||revised&&(
+      items[i-1].path.replace('/approved-','/revised-')!==item.path||items[i-1].sha256!==item.sha256))return false;
+   const source=path.normalize(row[2]),rel=path.relative(base,source),relative=rel.split(path.sep);
+   if(path.isAbsolute(rel)||rel.includes(':')||source.startsWith(root+path.sep)||relative.includes('..')||
+      !relative.includes(revised?'revised':'candidate')||relative.includes(revised?'candidate':'revised')||
+      !source.endsWith('.png')||seen.has(source))return false;
+   seen.add(item.path);
+   seen.add(source);
+   const data=localBytes(path.join(root,item.path),15000000);
+   total+=data.length;
+   if(total>15000000||hash(data)!==item.sha256||inspectScreenshotPng(data).status==='SKIPPED'||
+      data.readUInt32BE(16)!==Number(name[2])||data.readUInt32BE(20)!==Number(name[3])||
+      !data.equals(localBytes(source,data.length)))return false;
+  }
+  return total===receipt.bytes_total;
+ }catch{return false;}
+}
 
 const requirePair=(ok,code='INVALID_REVIEW_PAIR')=>{if(!ok)throw Error(code);};
 const keys=['pair','role','scene','viewport','ac'];
