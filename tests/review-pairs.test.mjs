@@ -79,7 +79,7 @@ test('Only requested pairs may be supplemented, preserving the original current 
  assert.throws(()=>checkSupplement(report,request,{...evidence,metrics:[{}]}),/PAIR_IMAGES_ONLY/);
  assert.throws(()=>checkSupplement(report,request,{...evidence,frames:[{...frames[0],role:'reference'},frames[1]]}),/OUTSIDE_REQUEST/);
 });
-test('Legacy missing originals remain blocked, and human approval cannot clear a mixed defect, redo or unresolved major',()=>{
+test('Condotta M4.4h legacy missing originals remain blocked, and human approval cannot clear a mixed defect, redo or unresolved major',()=>{
  const blockers=['AC3: 승인된 C안 원본 픽셀이 제공되지 않아 전환 화면과의 대조를 확인할 수 없습니다.',
   'AC4: 채택된 C안과 전환 안내의 유지 여부도 같은 원본 확인이 필요합니다.'];
  const state={task_id:'one',plan,verify:{ok:true,id,check_results:[]}};

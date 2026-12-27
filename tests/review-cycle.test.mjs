@@ -216,6 +216,7 @@ test('preflight separates local decisions from approved images and blocks incomp
  assert.ok(!JSON.stringify(ready).includes(home)&&!JSON.stringify(ready).includes('PRIVATE'));
  review({...input,...approved},{env,git,dir:home,spawn:assert.fail,invoke:(_,{prompt})=>{
   assert.ok(!prompt.includes('PRIVATE'));
+  assert.deepEqual(JSON.parse(prompt).local_decisions,[{ac:'AC1',status:'confirmed'}]);
   assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,exit_code:0}]);
   return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};
  }});
@@ -223,7 +224,7 @@ test('preflight separates local decisions from approved images and blocks incomp
  assert.throws(()=>run(approved),/EVIDENCE_CHANGED/);
 });
 
-test('DECISION resolves only explicit human gates on the current verification',t=>{
+test('Condotta M3.7.1a DECISION resolves only explicit human gates on the current verification',t=>{
  const {state}=fixture(t);
  const id=state.verify.id;
  state.plan.execution.evidence={AC3:['human']};
@@ -275,7 +276,7 @@ test('DECISION resolves only explicit human gates on the current verification',t
  assert.equal(finish(both).status,'DONE');
 });
 
-test('DECISION requires both a current visual observation and explicit confirmation for the exact visual gate',t=>{
+test('Condotta M4.3 DECISION requires both a current visual observation and explicit confirmation for the exact visual gate',t=>{
  const {state,home}=fixture(t);
  const id=state.verify.id,file=path.join(home,'swords.png');
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
@@ -291,6 +292,10 @@ test('DECISION requires both a current visual observation and explicit confirmat
  const original=structuredClone(report);
  const check=(changes={},records=[visual,human])=>decision(state,{current:true,review:{...report,...changes},records});
  assert.equal(check().status,'DONE');
+ const typed={review_format:2,blocking_criteria:['AC3','AC4'].map(criterion=>({criterion,category:'HUMAN_CONFIRMATION',pair:0,description:'verify'}))};
+ assert.equal(check(typed).status,'DONE');
+ assert.notEqual(check(typed,[human]).status,'DONE');
+ assert.notEqual(check({...typed,confirmations:{AC4:report.confirmations.AC4}}).status,'DONE');
  assert.equal(check({},[{...visual,verification_id:'old',decision:'rejected'},visual,human]).status,'DONE');
  assert.deepEqual(report,original);
  const confirmation=report.confirmations.AC3;
@@ -316,7 +321,7 @@ test('DECISION requires both a current visual observation and explicit confirmat
  assert.deepEqual(report,original);
 });
 
-test('DECISION accepts only a single verbatim human screen identity with verified local originals',t=>{
+test('Condotta M4.5c DECISION accepts only a single verbatim human screen identity with verified local originals',t=>{
  const {state,home}=fixture(t),id=state.verify.id;
  const line='AC4: 사용자가 선택한 M4.5c 화면 후보와 동일성을 확인한다.';
  state.plan.success_criteria=[line];

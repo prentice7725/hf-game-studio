@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {blockerSchema,reviewRules,authorities,validBlocker} from './lib/approval-engine.mjs';
+import {projectApprovals} from './lib/approval-ledger.mjs';
 // 다른 계열 모델을 읽기 전용 전문가로 부른다(v2 3단계). 파일은 고치지 않고 결과를 JSON으로만 돌려받는다.
 //
 //   review  변경을 다른 계열 모델에게 리뷰받는다. 작성자의 요약·주장은 주지 않고 diff, 바뀐 파일, 검사 결과만 준다.
@@ -74,14 +76,13 @@ function gitOut(repo,args){
 }
 
 const finding={type:'object',properties:{file:{type:'string'},line:{type:'integer',minimum:0},severity:{type:'string',enum:['blocker','major','minor','nit']},issue:{type:'string'},suggestion:{type:'string'}},required:['file','line','severity','issue','suggestion'],additionalProperties:false};
-export const REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},verdict:{type:'string',enum:['pass','redo','decision']},blocking_criteria:{type:'array',items:{type:'string'}},findings:{type:'array',items:finding},confidence:{type:'string',enum:['low','medium','high']}},required:['summary','verdict','blocking_criteria','findings','confidence'],additionalProperties:false};
+export const REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},verdict:{type:'string',enum:['pass','redo','decision']},blocking_criteria:{type:'array',items:blockerSchema},findings:{type:'array',items:finding},confidence:{type:'string',enum:['low','medium','high']}},required:['summary','verdict','blocking_criteria','findings','confidence'],additionalProperties:false};
 const REVIEW_ORDERS=[
  'You are an independent reviewer from a different model family than the author. Find what is wrong or missing in this change against the success criteria.',
  'You get no summary, test claims or risk notes from the author on purpose. Judge only from the diff, the files you read yourself and the check results the controller ran.',
  'Open every changed file before you judge it. Untracked new files are listed by path and are not in the diff: read them directly.',
  'verdict: pass only if every success criterion is met by code you read and nothing in scope regresses; redo when the change must be fixed; decision only when a human must choose or confirm a criterion.',
- 'For anything but pass, blocking_criteria lists each unmet criterion id (e.g. AC2) or a short concrete defect. Every finding needs a repository-relative file and a 1-based line (0 only when not tied to a line).',
- 'For decision, when the only missing evidence for a criterion is user confirmation, use exactly "AC3: HUMAN_CONFIRMATION_REQUIRED" (substitute the actual criterion ID). List technical defects separately and use redo for required fixes.',
+ reviewRules,
  'severity: blocker breaks a success criterion, major is a real bug or risk, minor is worth fixing, nit is style. Ground a redo in a specific blocker or major finding at a real line.',
  // hyperfusion 0.31.0·0.33.0에서 옮김: 리뷰어가 구현만 보고 테스트가 기준을 실제로 검사하는지는 보지 않았고, {text:null}과 키 없음의 차이도 놓쳤다.
  'Check the tests and checks this change adds or relies on against every success criterion: report a criterion no test exercises, an assertion that is always true, and a test that would still pass with a wrong implementation. A passing controller check proves only what that check asserts.',
@@ -370,7 +371,9 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const prepare=state=>projectBundle(state,grant,home,git,env,evidence);
  const verified=grant?prepare(taskState):null;
  const readiness=()=>{
-  const summary=evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval,!!parent);
+  const review=matchingReview(taskState,reportsDir(env));
+  const summary=evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval,!!parent,
+   {review,approvals:projectApprovals(taskState,home)});
   if(parent)summary.supplement_of=parent;
   if(card)Object.assign(summary,{card_remaining:card.card_remaining,card_spent:card.card_spent,card_limit:card.card_limit,approval:card.approval});
   if(!verified)return summary;
@@ -385,8 +388,9 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   const summary=readiness();
   if(summary.bundle_ready===false)fail(bundleError(summary));
   if(!summary.ready)fail('REVIEW_EVIDENCE_REQUIRED: '+summary.missing.join(', '));
+  return summary;
  }
- requireReady();
+ const initialReadiness=requireReady();
  const before=grant?{}:changes(repo,base,git);
  if(!grant&&!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
  const reused=reusable(taskState,commands,env);
@@ -402,11 +406,15 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
  const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
- const pairTask='Map frames in order by id, pair, role, scene, viewport and ac. Reference is an alternative only. Compare current to adopted. Check whether the adopted content, labels and interaction guidance remain visible in current. If comparison evidence is missing, use decision and exactly "AC3: PAIR_EVIDENCE_REQUIRED P1" for the affected AC and pair. Use HUMAN_CONFIRMATION_REQUIRED only for user decisions, and redo for technical defects.';
+ const pairTask='Map frames in order by id, pair, role, scene, viewport and ac. Reference is an alternative only. Compare current to adopted. Check whether the adopted content, labels and interaction guidance remain visible in current. If comparison evidence is missing use decision and EVIDENCE_MISSING for the affected AC and pair.';
  const scoped=parent?{parent,needs:request.needs,manifest_sha256:evidence.manifest_sha256,frames:evidence.frames}:null;
- const prompt=parent?JSON.stringify({task:'Reassess only the requested comparisons. Return pass only if every comparison is resolved. '+pairTask,
+ const rawPrompt=parent?JSON.stringify({task:'Reassess only the requested comparisons. Return pass only if every comparison is resolved. '+pairTask,
   parent,needs:request.needs,review_evidence:evidence,result_schema:REVIEW_SCHEMA}):evidence?.frames.some(f=>f.pair)?
   JSON.stringify({...JSON.parse(basePrompt),comparison:pairTask,review_evidence:evidence}):evidence?JSON.stringify({...JSON.parse(basePrompt),review_evidence:evidence}):basePrompt;
+ // Local notes, file selections, paths and receipts stay private.
+ const prompt=JSON.stringify({...JSON.parse(rawPrompt),decision_rules:reviewRules,
+  ...(taskState&&!parent?{authorities:authorities(taskState.plan),
+   local_decisions:initialReadiness.local.filter(r=>r.type==='human').map(({ac,status})=>({ac,status}))}:{})});
  // A supplemental approval covers one attempt, including transient failures.
  const invokeOnce=parent?(run=>run()):retrying;
  const r=invokeOnce(()=>reviewAttempt(taskState,home,env,reserve=>guarded(repo,()=>{
@@ -418,6 +426,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
     if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
     approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env,source);
    }
+   if(taskState?.plan.execution.approvals&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
    if(!grant)return reserve();
    if(currentGrant(home,repo)?.id!==grant.id)fail('PROJECT_REVIEW_REVOKED');
    const live=readState(taskState.task_id,env);
@@ -445,6 +454,8 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
    if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
    if(grant&&response.model_version&&response.model_version!==model)fail('PROJECT_REVIEW_MODEL_MISMATCH');
+   const blockers=response.result?.blocking_criteria;
+   if(!Array.isArray(blockers)||!blockers.every(validBlocker))fail('INVALID_REVIEW_BLOCKERS');
    ticket?.finish('completed',response.result);
    return response;
   }catch(e){ticket?.finish('failed');throw e;}
@@ -452,7 +463,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
- const report={kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+ const report={review_format:2,kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
@@ -574,6 +585,8 @@ function print(report,file,warnings=[]){
  if(['review','review-supplement'].includes(report.kind)){
   console.log(`판정: ${report.verdict}${report.advisory?' (근거 있는 blocker·major 지적이 없어 권고로만 봄)':''}, 확신: ${report.confidence}`);
   console.log(report.summary);
+  for(const b of report.blocking_criteria??[])if(validBlocker(b))
+   console.log(b.criterion+' ['+b.category+(b.pair?' P'+b.pair:'')+'] '+b.description);
   for(const f of report.findings)console.log(`${f.id} [${f.severity}] ${f.file}:${f.line} ${f.issue}\n   → ${f.suggestion}`);
  }else{
   console.log(report.content);

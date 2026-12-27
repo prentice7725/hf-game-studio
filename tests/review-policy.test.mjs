@@ -425,7 +425,7 @@ for(const extend of [false,true])test(extend?'M18.3 one approved standalone supp
    assert.equal(parsed.review_evidence.frames[0].role,'adopted');
   }
   return {result:{summary:'ok',confidence:'high',verdict:calls===1?'decision':'pass',
-   blocking_criteria:calls===1?['AC2: PAIR_EVIDENCE_REQUIRED P1']:[],findings:[]}};
+   blocking_criteria:calls===1?[{criterion:'AC2',category:'EVIDENCE_MISSING',pair:1,description:'need comparison'}]:[],findings:[]}};
  }});
  if(extend)reviewAttempt(args.taskState,home,env,reserve=>{reserve();});
  const first=run({evidenceApproval:save()});
