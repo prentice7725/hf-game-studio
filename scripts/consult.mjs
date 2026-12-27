@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {inCodex} from './lib/host.mjs';
+import {reviewCertificate} from './lib/review-certificate.mjs';
 import {blockerSchema,reviewRules,authorities,validBlocker} from './lib/approval-engine.mjs';
 import {projectApprovals} from './lib/approval-ledger.mjs';
 // 다른 계열 모델을 읽기 전용 전문가로 부른다(v2 3단계). 파일은 고치지 않고 결과를 JSON으로만 돌려받는다.
@@ -257,14 +259,16 @@ export function supplementBudget(cmd,task,parent,id,env=process.env){
  return {...read(),status:'APPROVED',transfer_approved:false};
 }
 
-function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,parent,automatic=false,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
+function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,parent,automatic=false,preflight=false,certificateId},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
  host??=resolveHost({env}).host;
  const home=homeDir(env);
  const grant=currentGrant(home,repo,{requireExplicit:!!taskState&&(!reviewer||reviewer==='auto')});
+ const explicitManifest=evidenceApproval;
+ if(certificateId!==undefined&&(!grant||!taskState||preflight||!/^[a-f0-9]{64}$/.test(certificateId)))fail('INVALID_REVIEW_CERTIFICATE');
  if(taskState?.verify.review_reuse&&!grant)fail('PROJECT_REVIEW_REVOKED');
  if(grant&&!taskState)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
  if(automatic&&!grant?.spec.on_verify)fail('REVIEW_AUTORUN_DISABLED');
- let route,remaining,source,localManifest,original,request,card;
+ let route,remaining,source,localManifest,original,request,card,session;
  if(parent){
   if(!taskState||!grant||automatic||!evidenceFile||(!preflight&&!evidenceApproval))fail('SUPPLEMENT_APPROVAL_REQUIRED');
   ({original,request}=supplementContext(taskState,home,grant,parent));
@@ -279,7 +283,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   if(grant){
    if(!taskState.verify?.ok||!taskState.verify.id||taskState.held||taskState.plan.execution.review==='self'||
       taskState.contract?.plan_sha256!==planContract(taskState.plan)||taskState.repo!==repo)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
-   const session=taskState.campaign?.session&&checkSession(taskState,home,env,{working:true});
+   session=taskState.campaign?.session&&checkSession(taskState,home,env,{working:true});
    const reused=taskState.verify.review_reuse;
    if(reused&&(!reviewer||reviewer==='auto')&&!model){
     reviewer=reused.reviewer;
@@ -380,7 +384,18 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   const info=bundleSummary(verified);
   const evidence_ready=summary.ready;
   if(!info.bundle_ready)summary.missing.push(bundleError(info));
-  return {...summary,...info,evidence_ready,ready:evidence_ready&&info.bundle_ready,project_grant:grant.id,remaining,transfer_consent:parent?'explicit':'project',reused_from:taskState.verify.review_reuse?.from};
+  const result={...summary,...info,evidence_ready,ready:evidence_ready&&info.bundle_ready,project_grant:grant.id,remaining,transfer_consent:parent?'explicit':'project',reused_from:taskState.verify.review_reuse?.from};
+  if(result.ready){
+   const counts=usage(taskState,home);
+   const limit=session?approvedCalls(session.job):taskState.campaign?.calls??taskState.plan.execution.budget?.calls;
+   const budget=card??(limit?{card_limit:limit,card_spent:counts.spent,card_remaining:Math.max(0,limit-counts.spent)}:null);
+   if(budget)Object.assign(result,{card_limit:budget.card_limit,card_spent:budget.card_spent,card_remaining:budget.card_remaining});
+   const reason=limitReason(taskState,counts)??(budget?.card_remaining===0?'STUDIO_BUDGET_EXHAUSTED':null);
+   if(reason){result.ready=false;result.missing.push(reason);return result;}
+   result.approval_certificate=reviewCertificate({state:taskState,grant,route,evidence,bundle:verified,
+    remaining,card:budget,parent,automatic,approval:explicitManifest,local:summary.local});
+  }
+  return result;
  };
  if(preflight)return readiness();
  function requireReady(){
@@ -388,6 +403,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   const summary=readiness();
   if(summary.bundle_ready===false)fail(bundleError(summary));
   if(!summary.ready)fail('REVIEW_EVIDENCE_REQUIRED: '+summary.missing.join(', '));
+  if(certificateId!==undefined&&summary.approval_certificate?.id!==certificateId)fail('REVIEW_CERTIFICATE_MISMATCH');
   return summary;
  }
  const initialReadiness=requireReady();
@@ -416,7 +432,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   ...(taskState&&!parent?{authorities:authorities(taskState.plan),
    local_decisions:initialReadiness.local.filter(r=>r.type==='human').map(({ac,status})=>({ac,status}))}:{})});
  // A supplemental approval covers one attempt, including transient failures.
- const invokeOnce=parent?(run=>run()):retrying;
+ const invokeOnce=parent||certificateId?(run=>run()):retrying;
  const r=invokeOnce(()=>reviewAttempt(taskState,home,env,reserve=>guarded(repo,()=>{
   let ticket;
   const beforeDispatch=()=>{
@@ -438,7 +454,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(!info.bundle_ready)fail(bundleError(info));
    if(JSON.stringify(fresh)!==JSON.stringify(verified))fail('PROJECT_REVIEW_BUNDLE_CHANGED');
    if(parent&&JSON.stringify(matchingReview(live,reportsDir(env)))!==JSON.stringify(original))fail('SUPPLEMENT_PARENT_MISMATCH');
-   ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve);
+   ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve,certificateId?initialReadiness.approval_certificate:undefined);
    return ticket.cancel;
   };
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
@@ -463,7 +479,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
- const report={review_format:2,kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+ const report={review_format:2,...(certificateId?{approval_certificate_id:certificateId}:{}),kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
@@ -645,7 +661,15 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const outcome=review({...input,parent:a.supplement_of,automatic:cmd==='auto-review',preflight:cmd==='preflight',evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  const prepareOnly=cmd!=='preflight'&&a.certificate===undefined&&input.taskState&&host==='codex'&&inCodex(process.env)&&currentGrant(homeDir(),input.repo);
+  const outcome=review({...input,certificateId:a.certificate,parent:a.supplement_of,automatic:cmd==='auto-review',preflight:cmd==='preflight'||!!prepareOnly,evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
+  if(prepareOnly){
+   const cert=outcome.approval_certificate;
+   const prepared=cert?{status:'AWAITING_HOST_REVIEW',approval_certificate:cert,
+    resume_args:[cmd,...rest,'--certificate',cert.id]}:{status:'HELD',reason:outcome.missing.join(', '),remaining:outcome.remaining,card_remaining:outcome.card_remaining};
+   console.log(JSON.stringify(prepared));
+   return cmd==='auto-review'?0:2;
+  }
   if(cmd==='preflight'){
    console.log(JSON.stringify(outcome,null,2));
    return outcome.ready?0:1;

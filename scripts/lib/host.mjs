@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const thread=/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const inCodex=env=>thread.test(env.CODEX_THREAD_ID??'');
+export const inCodex=env=>thread.test(env.CODEX_THREAD_ID??'');
 
 // UUIDv7의 생성일과 인접 날짜만 본다. 시간대가 달라도 다른 대화의 로그를 열지 않는다.
 function sessionModel(env){
