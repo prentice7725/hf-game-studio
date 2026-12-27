@@ -139,7 +139,7 @@ node $consult preflight --task $taskId
 - 첫 화면은 채택본 `adopted` 또는 비교용 대안 `reference`, 두 번째는 현재 촬영본 `current`다. 대안을 채택본으로 취급하지 않는다. 각 쌍은 1~999 사이의 고유 번호를 쓰고 장면·실제 PNG 해상도·기준이 일치해야 한다. `ac`는 visual 또는 human 기준 한 개나 최대 8개의 배열이다.
 - `scene`은 battle, transition, hud, menu, results, dialogue, gameplay, dense, late, handoff 중 하나다. 두 촬영이 같은 바이트여도 서로 다른 파일로 기록한다. 같은 파일을 두 번 등록할 수 없다. 외부에는 프레임 번호, 해시와 제한된 분류만 표시한다. 자유 문구나 원본 경로를 라벨에 적지 않는다.
 - `AC3: PAIR_EVIDENCE_REQUIRED P1`은 비교 증거 누락, `AC3: HUMAN_CONFIRMATION_REQUIRED`는 사용자 판단 요청이다. 결함과 섞인 문장이나 임의의 서술은 보완 대상으로 자동 분류하지 않는다. 구형 보고서에서는 알려진 C안 AC3·AC4 문구 두 개가 정확히 함께 있는 경우에만 쌍 번호를 미지정으로 둔다.
-- `finish`가 `PAIR_EVIDENCE_REQUIRED`를 반환하면 `supplement.parent`, `needs`, 표시된 경우 `card_remaining`을 확인한다. 남은 한도가 없으면 중단한다. 기존 사용자 확인, 원 판정 수정, 전체 검토 반복으로 대체하지 않는다.
+- `finish`가 `PAIR_EVIDENCE_REQUIRED`를 반환하면 `supplement.parent`, `needs`, 표시된 경우 `card_remaining`을 확인한다. 남은 한도가 없으면 발송을 중단한다. 단독 작업은 아래 M18.3 절차로 보완 예산을 요청할 수 있다. 기존 사용자 확인, 원 판정 수정, 전체 검토 반복으로 대체하지 않는다.
 
 **보완은 자동 발송하지 않는다.** 유효한 M18 전결과 원래의 검증 ID·모델·프로젝트·카드 예산을 유지한다. 별도 목록 최상위에 `"supplement_of":"<parent 전체 해시>"`를 추가하고 요청받은 채택본과 현재 촬영본만 넣는다. 기존 쌍 번호가 있으면 현재 화면의 해시와 장면·해상도를 그대로 유지한다. 원본 에셋, 지표 JSON, 다른 쌍과 코드 묶음은 보내지 않는다.
 
@@ -153,6 +153,23 @@ node "$HFGS/scripts/task.mjs" finish $taskFile --repo $repo --json
 ```
 
 사전 검사에서 보완 동의 전에는 `TRANSFER_APPROVAL_REQUIRED`가 정상이다. 보완은 별도 파일과 발송 장부에 기록하며 자동 재시도하지 않는다. 동일 원판정에는 한 번만 발송할 수 있다. 차단 문구와 지적이 없는 보완 PASS만 화면 누락을 해소한다. 기존 지적 처분·기술 검사·사용자 확인 요건은 그대로 적용된다.
+
+### M18.3 단독 작업의 보완 예산 1회
+
+작업표와 캠페인이 없는 단독 작업에서 카드 한도를 모두 사용했고 프로젝트 전결에 잔여 한도가 있을 때만 적용한다. 원 계약과 검증본, 원판정, 기존 호출 기록을 유지한다. `$parent`에는 `finish`의 `supplement.parent` 전체 해시를 쓴다.
+
+```powershell
+$target = @("--task", $taskId, "--supplement-of", $parent)
+node $consult budget-request @target
+# 검증 ID, 원판정, 대상 AC, 수신 모델, 기존 사용량과 추가 1회를 사용자가 확인하고 승인한 뒤에만 실행한다.
+# $requestId는 사용자가 승인한 요청의 id 전체 값이다.
+node $consult budget-approve @target --approve-budget $requestId
+node $consult budget-status @target
+```
+
+요청과 조회는 예산을 변경하지 않는다. 승인은 기존 호출 디렉터리의 `pair-supplement.json`에 한 번만 기록한다. `card_limit`은 원래 한도이고 `card_spent`는 보완을 포함한 사용량이다. `card_remaining`에 반영된 추가 1회는 같은 검증본과 원판정의 지정된 화면 쌍에만 쓴다. 일반 검토와 다른 검증본에 사용할 수 없으며 프로젝트 한도도 늘어나지 않는다.
+
+**예산 승인 후에도 발송에는 별도 동의가 필요하다.** M18.2 절차에 따라 새 보완 목록으로 사전 검사를 하고 사용자에게 실제 목록과 1회 발송 동의를 받은 뒤 승인한 목록의 SHA-256을 `--approve-evidence`에 넣는다. 로컬 대조 자료나 기존 전송 동의로 대체하지 않는다. 발송 후 실패해도 추가 1회는 소진된다.
 
 ### 전송 전에 확인
 

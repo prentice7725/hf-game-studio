@@ -1,3 +1,4 @@
+import {cardBudget} from './supplement-budget.mjs';
 import {pairRequest} from './review-pairs.mjs';
 import {supplementReceipt} from './review-policy.mjs';
 import {resolveRef,privateSourcePath} from './source-registry.mjs';
@@ -130,11 +131,18 @@ export function reserveStudioCall(state,home,env=process.env,kind="studio",scope
  if(!limit)return null;
  const directory=callDirectory(state,home);
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
- const max=session&&kind==='review'&&scope?approvedCalls(session.job):limit;
+ // Recheck the exact slot inside the review lock, immediately before O_EXCL.
+ const extension=kind==='review'&&scope?.standalone&&scope.manifest_sha256&&projectGrant&&
+  cardBudget(state,directory,projectGrant,scope.standalone);
+ if(extension&&(extension.card_remaining!==1||!extension.approval||extension.approval!==scope.approval||
+    scope.reviewer!==extension.request.reviewer||scope.model!==extension.request.model))
+  throw Error('SUPPLEMENT_BUDGET_MISMATCH');
+ const max=extension?limit+1:session&&kind==='review'&&scope?approvedCalls(session.job):limit;
  let unmatched=false;
- for(let index=1;index<=max;index++){
+ for(let index=extension?max:1;index<=max;index++){
   let grant;
-  if(index>limit){
+  if(extension)grant={id:extension.approval};
+  else if(index>limit){
    grant=session.job.grants.find(({request:r})=>index>r.previous&&index<=r.previous+r.extra);
    if(fs.existsSync(path.join(directory,String(index))))continue;
    if(contractHash(grant.request.scope)!==contractHash(scope)){unmatched=true;continue;}
@@ -142,7 +150,7 @@ export function reserveStudioCall(state,home,env=process.env,kind="studio",scope
    assertContract(state,JSON.parse(fs.readFileSync(phase.task,'utf8').replace(/^\uFEFF/,'')),state.plan);
   }
   try{
-   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,kind,grant:grant?.id,status:"dispatched",at:new Date().toISOString()}),{flag:'wx',mode:0o600});
+   fs.writeFileSync(path.join(directory,String(index)),JSON.stringify({pid:process.pid,kind,grant:grant?.id,...(extension?{parent:scope.standalone.parent,manifest_sha256:scope.manifest_sha256}:{}),status:"dispatched",at:new Date().toISOString()}),{flag:'wx',mode:0o600});
    return index;
   }catch(e){if(e.code!=='EEXIST')throw e;}
  }

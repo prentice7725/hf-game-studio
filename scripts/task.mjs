@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {cardBudget} from './lib/supplement-budget.mjs';
 // v2 작업 컨트롤러. Claude(리드)가 직접 구현하고, 전문가 모델은 consult.mjs로 읽기 전용으로 부른다.
 // hyperfusion에서 남긴 장치는 둘이다: red-first(시작 전에 수용 검사가 실패하는지 확인)와
 // 검사 기준 파일(스키마·매니페스트·용어집·참조 이미지)은 작업 범위 밖에 두고 바뀌지 않았는지 확인하는 것.
@@ -34,7 +35,7 @@ import {planTeam} from './lib/team.mjs';
 import {criticalPaths,hybridDispatch} from './lib/hybrid.mjs';
 import {evidenceSummary} from './lib/review-evidence.mjs';
 import {checkContext,receipt,usage as reviewUsage} from './lib/review-cycle.mjs';
-import {executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
+import {callDirectory,executionPlan,unclassified,policyFile,protectedFile,contractHash,planContract,assertContract,normalizeEvidence,decision,matchingReview} from './lib/execution.mjs';
 import {assertIntegrated,loadReport,jobs} from './lib/studio-report.mjs';
 import {onObservation} from './lib/lesson-flow.mjs';
 import {libraryPath} from './lib/reference-graph.mjs';
@@ -891,7 +892,17 @@ export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.en
   const result=decision(state,{current,review,records:state.observations,studioError});
   if(result.supplement&&!state.campaign?.session){
    const limit=state.campaign?.calls??state.plan.execution.budget?.calls;
-   if(Number.isSafeInteger(limit))result.supplement.card_remaining=Math.max(0,limit-reviewUsage(state,homeDir(env)).spent);
+   if(Number.isSafeInteger(limit)){
+    const home=homeDir(env);
+    if(state.campaign||state.board)result.supplement.card_remaining=Math.max(0,limit-reviewUsage(state,home).spent);
+    else{
+     const grant=current&&currentGrant(home,repo);
+     const scope={...result.supplement,reviewer:review.adapter,model:review.model};
+     const budget=cardBudget(state,callDirectory(state,home),grant?.id===review.project_grant?grant?.id:null,scope);
+     const {card_limit,card_spent,card_remaining,approval}=budget;
+     Object.assign(result.supplement,{card_limit,card_spent,card_remaining,approval});
+    }
+   }
   }
   if(current&&state.verify.ok&&result.missing.some(m=>m.reason==='INDEPENDENT_REVIEW_UNAVAILABLE')){
    try{

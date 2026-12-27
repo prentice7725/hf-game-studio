@@ -41,7 +41,8 @@ import {approvedEvidence,evidenceSummary,stageVisual} from './lib/review-evidenc
 import {reusable,reviewAttempt,usage,limitReason} from './lib/review-cycle.mjs';
 import {checkSupplement,pairRequest} from './lib/review-pairs.mjs';
 import {currentGrant,completedTransfer,routeFor,available,permittedEvidence,dispatch} from './lib/review-policy.mjs';
-import {approvedCalls,matchingReview,planContract,fileHash,reviewScope,followUps} from './lib/execution.mjs';
+import {cardBudget,approveCardBudget} from './lib/supplement-budget.mjs';
+import {callDirectory,contractHash,approvedCalls,matchingReview,planContract,fileHash,reviewScope,followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
 import {unsupportedModel,familyOf,hostFamily,pickReviewer,resolveHost,hostWarning,HOST_MODEL_ENV,hostModel,HOSTS} from './lib/host.mjs';
 export {familyOf};
@@ -217,6 +218,44 @@ export function review(input,deps={}){
   if(staging)fs.rmSync(staging,{recursive:true,force:true,maxRetries:3});
  }
 }
+function supplementContext(state,home,grant,parent){
+ const original=matchingReview(state,path.join(home,'reviews'));
+ const request=pairRequest(original,state.plan);
+ if(!request||parent!==request.parent||original.project_grant!==grant.id||!completedTransfer(grant,original))
+  fail('SUPPLEMENT_PARENT_MISMATCH');
+ if(request.needs.some(n=>original.confirmations?.[n.ac]?.status==='rejected'))fail('SUPPLEMENT_USER_REJECTED');
+ if(original.findings.some(f=>['blocker','major','critical'].includes(f.severity)&&
+   (!['dismissed','contract_misread'].includes(f.disposition)||!f.reason?.trim())))fail('SUPPLEMENT_TECHNICAL_BLOCKER');
+ return {original,request:{...request,reviewer:original.adapter,model:original.model}};
+}
+
+// This command never constructs a provider request or approves a manifest.
+export function supplementBudget(cmd,task,parent,id,env=process.env){
+ if(!['budget-request','budget-approve','budget-status'].includes(cmd)||!task||!parent)fail('SUPPLEMENT_PARENT_REQUIRED');
+ const {taskState:state,repo}=reviewInputFromTask(task,{env});
+ if(!state||state.campaign||state.board||state.held||!state.verify?.ok||
+    state.contract.plan_sha256!==planContract(state.plan))fail('STANDALONE_CARD_REQUIRED');
+ const home=homeDir(env),grant=currentGrant(home,repo);
+ if(!grant?.spec.screenshots)fail('SUPPLEMENT_APPROVAL_REQUIRED');
+ const {request}=supplementContext(state,home,grant,parent);
+ const dir=callDirectory(state,home);
+ const read=()=>cardBudget(state,dir,grant.id,request);
+ const budget=read();
+ if(cmd==='budget-status')return budget;
+ if(budget.conflict||budget.approval)fail('SUPPLEMENT_ALREADY_APPROVED');
+ if(!budget.request)fail('SUPPLEMENT_EXTENSION_UNAVAILABLE');
+ const route=routeFor(grant,state,request.reviewer,request.model,env);
+ const remaining=available(grant,state,route,false,parent);
+ if(cmd==='budget-request')return {...budget,remaining,transfer_approved:false};
+ if(!id||id!==budget.id)fail('SUPPLEMENT_BUDGET_MISMATCH');
+ const live=readState(task,env);
+ if(contractHash(live)!==contractHash(state)||verificationIdentity(repo,live)!==state.verify.id||
+   currentGrant(home,repo)?.id!==grant.id)fail('SUPPLEMENT_BUDGET_MISMATCH');
+ supplementContext(live,home,grant,parent);
+ approveCardBudget(dir,read(),id);
+ return {...read(),status:'APPROVED',transfer_approved:false};
+}
+
 function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,parent,automatic=false,preflight=false},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
  host??=resolveHost({env}).host;
  const home=homeDir(env);
@@ -224,19 +263,14 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  if(taskState?.verify.review_reuse&&!grant)fail('PROJECT_REVIEW_REVOKED');
  if(grant&&!taskState)fail('PROJECT_REVIEW_REQUIRES_VERIFIED_TASK');
  if(automatic&&!grant?.spec.on_verify)fail('REVIEW_AUTORUN_DISABLED');
- let route,remaining,source,localManifest,original,request;
+ let route,remaining,source,localManifest,original,request,card;
  if(parent){
   if(!taskState||!grant||automatic||!evidenceFile||(!preflight&&!evidenceApproval))fail('SUPPLEMENT_APPROVAL_REQUIRED');
-  original=matchingReview(taskState,reportsDir(env));
-  request=pairRequest(original,taskState.plan);
-  if(!request||parent!==request.parent||original.project_grant!==grant.id||!completedTransfer(grant,original))
-   fail('SUPPLEMENT_PARENT_MISMATCH');
+  ({original,request}=supplementContext(taskState,home,grant,parent));
   if(reviewer&&reviewer!=='auto'&&reviewer!==original.adapter||model&&model!==original.model)fail('SUPPLEMENT_ROUTE_CHANGED');
   reviewer=original.adapter;
   model=original.model;
-  if(request.needs.some(n=>original.confirmations?.[n.ac]?.status==='rejected'))fail('SUPPLEMENT_USER_REJECTED');
-  if(original.findings.some(f=>['blocker','major','critical'].includes(f.severity)&&
-    (!['dismissed','contract_misread'].includes(f.disposition)||!f.reason?.trim())))fail('SUPPLEMENT_TECHNICAL_BLOCKER');
+
  }
  if(taskState){
   assertFresh(repo,taskState.plan.execution.sources);
@@ -261,7 +295,9 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
     const counts=usage(taskState,home),reason=limitReason(taskState,counts);
     const limit=session?approvedCalls(session.job):taskState.campaign?.calls??taskState.plan.execution.budget?.calls;
     if(reason)fail(reason);
-    if(!Number.isSafeInteger(limit)||counts.spent>=limit)fail('STUDIO_BUDGET_EXHAUSTED');
+    if(!taskState.campaign&&!taskState.board&&Number.isSafeInteger(limit))
+     card=cardBudget(taskState,callDirectory(taskState,home),grant.id,request);
+    if(!Number.isSafeInteger(limit)||(card?card.card_remaining<1:counts.spent>=limit))fail('STUDIO_BUDGET_EXHAUSTED');
    }
    remaining=available(grant,taskState,route,automatic,parent);
    if(reused&&(reused.grant!==grant.id||reused.reviewer!==reviewer||reused.model!==model))fail('REVIEW_REUSE_ROUTE_CHANGED');
@@ -336,6 +372,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const readiness=()=>{
   const summary=evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval,!!parent);
   if(parent)summary.supplement_of=parent;
+  if(card)Object.assign(summary,{card_remaining:card.card_remaining,card_spent:card.card_spent,card_limit:card.card_limit,approval:card.approval});
   if(!verified)return summary;
   const info=bundleSummary(verified);
   const evidence_ready=summary.ready;
@@ -411,13 +448,14 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    ticket?.finish('completed',response.result);
    return response;
   }catch(e){ticket?.finish('failed');throw e;}
- },{git}),taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
+ },{git}),card?.approval?{standalone:request,approval:card.approval,reviewer,model:reviewerModel,manifest_sha256:evidence.manifest_sha256}:
+  taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
  const report={kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
- if(parent)Object.assign(report,{parent,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
+ if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
  report.backlog=followUps(report);
  return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
 }
@@ -564,6 +602,12 @@ async function main(){
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='review'||cmd==='write'))console.error('경고: '+hostWarning(resolved));
  const timeoutMs=cmd==='review'||cmd==='write'?timeoutMsFrom(a.timeout_minutes):undefined;
+ if(['budget-request','budget-approve','budget-status'].includes(cmd)){
+  if(a._.length||Object.keys(a).some(key=>!['_','criteria','check','task','supplement_of','approve_budget'].includes(key))||
+    a.criteria.length||a.check.length||Boolean(a.approve_budget)!==(cmd==='budget-approve'))fail('INVALID_SUPPLEMENT_BUDGET_ARGUMENTS');
+  console.log(JSON.stringify(supplementBudget(cmd,a.task,a.supplement_of,a.approve_budget),null,2));
+  return 0;
+ }
  if(cmd==='bind-png'){
   if(!a.task||!a.index||!a.human||!a.technical)fail('bind-png --task ID --index PATH --human ACn --technical ACn [--confirm-integration DIGEST]');
   const {taskState:state}=reviewInputFromTask(a.task);
@@ -629,7 +673,7 @@ async function main(){
   console.table(stats(reports));
   return 0;
  }
- fail('사용법: consult.mjs preflight|bind-png|supplement|review|write|dispose|stats ...');
+ fail('사용법: consult.mjs preflight|budget-request|budget-approve|budget-status|bind-png|supplement|review|write|dispose|stats ...');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href)
