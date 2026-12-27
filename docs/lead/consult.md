@@ -125,6 +125,35 @@ node $consult preflight --task $taskId
 }
 ```
 
+### M18.2 화면 쌍과 보완 검토
+
+화면을 비교할 때는 아래처럼 `files`에 두 항목을 연속으로 둔다. 역할을 포함한 최종 목록의 SHA-256을 확인한다. 일반 단일 화면 목록도 그대로 사용할 수 있다.
+
+```json
+[
+  {"path":"screenshots/a.png","sha256":"<첫 촬영 해시>","pair":1,"role":"adopted","scene":"transition","viewport":[1280,720],"ac":["AC3","AC4"]},
+  {"path":"screenshots/b.png","sha256":"<두 번째 촬영 해시>","pair":1,"role":"current","scene":"transition","viewport":[1280,720],"ac":["AC3","AC4"]}
+]
+```
+
+- 첫 화면은 채택본 `adopted` 또는 비교용 대안 `reference`, 두 번째는 현재 촬영본 `current`다. 대안을 채택본으로 취급하지 않는다. 각 쌍은 1~999 사이의 고유 번호를 쓰고 장면·실제 PNG 해상도·기준이 일치해야 한다. `ac`는 visual 또는 human 기준 한 개나 최대 8개의 배열이다.
+- `scene`은 battle, transition, hud, menu, results, dialogue, gameplay, dense, late, handoff 중 하나다. 두 촬영이 같은 바이트여도 서로 다른 파일로 기록한다. 같은 파일을 두 번 등록할 수 없다. 외부에는 프레임 번호, 해시와 제한된 분류만 표시한다. 자유 문구나 원본 경로를 라벨에 적지 않는다.
+- `AC3: PAIR_EVIDENCE_REQUIRED P1`은 비교 증거 누락, `AC3: HUMAN_CONFIRMATION_REQUIRED`는 사용자 판단 요청이다. 결함과 섞인 문장이나 임의의 서술은 보완 대상으로 자동 분류하지 않는다. 구형 보고서에서는 알려진 C안 AC3·AC4 문구 두 개가 정확히 함께 있는 경우에만 쌍 번호를 미지정으로 둔다.
+- `finish`가 `PAIR_EVIDENCE_REQUIRED`를 반환하면 `supplement.parent`, `needs`, 표시된 경우 `card_remaining`을 확인한다. 남은 한도가 없으면 중단한다. 기존 사용자 확인, 원 판정 수정, 전체 검토 반복으로 대체하지 않는다.
+
+**보완은 자동 발송하지 않는다.** 유효한 M18 전결과 원래의 검증 ID·모델·프로젝트·카드 예산을 유지한다. 별도 목록 최상위에 `"supplement_of":"<parent 전체 해시>"`를 추가하고 요청받은 채택본과 현재 촬영본만 넣는다. 기존 쌍 번호가 있으면 현재 화면의 해시와 장면·해상도를 그대로 유지한다. 원본 에셋, 지표 JSON, 다른 쌍과 코드 묶음은 보내지 않는다.
+
+```powershell
+$consult = "$HFGS/scripts/consult.mjs"
+$scope = @("--task", $taskId, "--supplement-of", $parent, "--evidence", $manifest)
+node $consult preflight @scope
+# 사용자가 새 목록과 보완 1회를 명시적으로 승인한 뒤에만 실행
+node $consult supplement @scope --approve-evidence $approvedSha256
+node "$HFGS/scripts/task.mjs" finish $taskFile --repo $repo --json
+```
+
+사전 검사에서 보완 동의 전에는 `TRANSFER_APPROVAL_REQUIRED`가 정상이다. 보완은 별도 파일과 발송 장부에 기록하며 자동 재시도하지 않는다. 동일 원판정에는 한 번만 발송할 수 있다. 차단 문구와 지적이 없는 보완 PASS만 화면 누락을 해소한다. 기존 지적 처분·기술 검사·사용자 확인 요건은 그대로 적용된다.
+
 ### 전송 전에 확인
 
 `task.mjs verify`가 실행 계약의 외부 리뷰에 대해 출력하는 `preflight_command`로 먼저 점검한다. M18 전결이 없고 자동 선택을 썼다면 실제로 표시된 수신처와 모델을 확인하고 동일한 수신처로 전송 동의를 받는다. 이 단계는 모델을 호출하거나 호출 예산을 차감하지 않는다.

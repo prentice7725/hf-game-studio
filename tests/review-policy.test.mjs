@@ -384,3 +384,67 @@ test('M18.1 only carries observations across declared check scripts in the same 
  plan.acceptance_commands=[];
  assert.equal(can(next),false);
 });
+
+test('M18.2 linked pair-only supplement preserves the first decision and requires exact approval and remaining budget',t=>{
+ const {home,repo,input,env,p,enable}=fixture(t);
+ enable();
+ const opts={repo,env,host:'codex'};
+ input.execution={version:1,mode:'HYBRID',risk:'high',budget:{calls:2},evidence:{AC2:['visual']}};
+ input.success_criteria.push('AC2: compare transition');
+ start(input,opts);
+ fs.writeFileSync(path.join(repo,'out.txt'),'NEVER_SEND_TWICE');
+ const v=verify(input,opts);
+ assert.ok(v.ok);
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const dir=path.join(home,'proof'),file=path.join(dir,'manifest.json');
+ fs.mkdirSync(path.join(dir,'screenshots'),{recursive:true});
+ const files=['reference','current'].map((role,i)=>{
+  const name='screenshots/private-'+i+'.png';
+  fs.writeFileSync(path.join(dir,name),png);
+  return {path:name,role,pair:1,viewport:[1,1],scene:'transition',ac:'AC2',sha256:sha(png)};
+ });
+ const save=(extra={})=>{
+  fs.writeFileSync(file,JSON.stringify({verification_id:v.verification_id,reviewer:'claude',sanitized:true,files,...extra}));
+  return sha(fs.readFileSync(file));
+ };
+ recordEvidence(input,{...opts,record:{type:'delegation',by:'lead',agent_id:'fixture',integration:'checked',observation:'ok'}});
+ recordEvidence(input,{...opts,record:{type:'visual',by:'lead',ac:'AC2',decision:'confirmed',observation:'ok',
+  file:path.join(dir,files[1].path),viewport:[1,1],inputs:['open'],scene:'transition',build:'one'}});
+ const args=reviewInputFromTask('one',{env});
+ let calls=0;
+ const run=extra=>review({...args,evidenceFile:file,...extra},{env,invoke:(_,req)=>{
+  calls++;
+  assert.ok(!req.prompt.includes('private-'));
+  const parsed=JSON.parse(req.prompt);
+  assert.equal(parsed.review_evidence.frames.length,2);
+  assert.equal(req.options.claudeFrames[1].label,'frame-2 P1 current transition 1x1 AC2');
+  if(calls===2){
+   assert.equal(parsed.files,undefined);
+   assert.ok(!req.prompt.includes('NEVER_SEND_TWICE'));
+   assert.equal(parsed.review_evidence.frames[0].role,'adopted');
+  }
+  return {result:{summary:'ok',confidence:'high',verdict:calls===1?'decision':'pass',
+   blocking_criteria:calls===1?['AC2: PAIR_EVIDENCE_REQUIRED P1']:[],findings:[]}};
+ }});
+ const first=run({evidenceApproval:save()});
+ const original=fs.readFileSync(first.file,'utf8');
+ const held=finish(input,opts);
+ assert.equal(held.status,'BLOCKED',JSON.stringify(held));
+ const parent=held.supplement.parent;
+ files[0].role='adopted';
+ const evidenceApproval=save({supplement_of:parent});
+ assert.throws(()=>run({parent}),/APPROVAL_REQUIRED/);
+ assert.throws(()=>run({parent,evidenceApproval:'bad'}),/APPROVAL_MISMATCH/);
+ assert.equal(run({parent,preflight:true}).ready,false);
+ assert.equal(run({parent,preflight:true,evidenceApproval}).ready,true);
+ assert.equal(calls,1);
+ const second=run({parent,evidenceApproval});
+ assert.equal(second.report.kind,'review-supplement');
+ assert.equal(fs.readFileSync(first.file,'utf8'),original);
+ assert.equal(finish(input,opts).status,'DONE');
+ assert.throws(()=>run({parent,evidenceApproval}),/BUDGET_EXHAUSTED|ALREADY_DISPATCHED/);
+ assert.equal(calls,2);
+ assert.equal(manage(p,'history').calls.length,2);
+ fs.writeFileSync(second.file,JSON.stringify({...second.report,summary:'edited'}));
+ assert.equal(finish(input,opts).status,'BLOCKED');
+});
