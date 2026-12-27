@@ -138,6 +138,9 @@ test('M18 verified visual review uses only approved bundle, current manifest and
  const ready=run({preflight:true});
  assert.equal(ready.ready,true);
  assert.equal(ready.project_grant,grant.id);
+ assert.equal(ready.approval_certificate.scope.attachments[0].sha256,sha(png));
+ assert.equal(ready.approval_certificate.scope.attachments[0].width,1);
+ assert.ok(!JSON.stringify(ready.approval_certificate).includes('PRIVATE'));
  assert.equal(ready.external.transfer_approved,true);
  assert.throws(()=>run({evidenceApproval:'bad'}),/APPROVAL_MISMATCH/);
  fs.appendFileSync(image,'change');assert.throws(()=>run({}),/EVIDENCE_CHANGED/);
@@ -464,7 +467,13 @@ for(const extend of [false,true])test(extend?'M18.3 one approved standalone supp
  assert.equal(run({parent,preflight:true}).ready,false);
  assert.equal(run({parent,preflight:true,evidenceApproval}).ready,true);
  assert.equal(calls,1);
- const second=run({parent,evidenceApproval});
+ const proof=run({parent,preflight:true,evidenceApproval}).approval_certificate;
+ assert.deepEqual(proof.scope.files,[]);
+ assert.deepEqual(proof.scope.checks,[]);
+ assert.equal(proof.scope.attachments.length,2);
+ assert.equal(proof.authority.attachment_basis,'explicit_manifest');
+ assert.equal(run({parent,preflight:true}).approval_certificate,undefined);
+ const second=run({parent,evidenceApproval,certificateId:proof.id});
  assert.equal(second.report.kind,'review-supplement');
  if(extend){
   const status=budget('budget-status');
@@ -511,4 +520,85 @@ test('M18.3 approval binds verification, grant, model and exact prior receipts',
  assert.equal(read().card_remaining,0);
  fs.unlinkSync(file);
  assert.throws(read,/INVALID_CARD_HISTORY/);
+});
+
+test('M19.6 Codex prepares a local certificate before launch and binds a single auto-review',t=>{
+ const {home,repo,input,env,p,enable}=fixture(t);
+ const grant=enable();
+ const file=path.join(home,'task.json'),bin=path.join(home,'mock.cjs'),marker=path.join(home,'dispatch.log');
+ fs.writeFileSync(file,JSON.stringify(input));
+ fs.writeFileSync(bin,`const args=process.argv;
+ if(args.includes('--help'))console.log('--model --output-format --json-schema --session-id --safe-mode --tools --allowedTools --disallowedTools --permission-mode');
+ else if(args.includes('--version'))console.log('2.1.357');
+ else {
+  require('fs').appendFileSync(${JSON.stringify(marker)},require('fs').readFileSync(0,'utf8')+'\\n');
+  console.log(JSON.stringify({type:'result',subtype:'success',session_id:args[args.indexOf('--session-id')+1],
+   structured_output:{summary:'ok',verdict:'pass',confidence:'high',blocking_criteria:[],findings:[]}}));
+ }`);
+ Object.assign(env,{CODEX_THREAD_ID:'019abcde-1234-7000-8000-000000000012',HFGS_CLAUDE_BIN:bin,HFGS_HOST_MODEL:'gpt-6.1-sol'});
+ const run=(script,...args)=>execFileSync(process.execPath,[path.join(STUDIO_ROOT,'scripts',script+'.mjs'),...args],
+  {cwd:repo,env,encoding:'utf8',stdio:'pipe'});
+ run('task','start',file,'--json');
+ fs.writeFileSync(path.join(repo,'out.txt'),'PRIVATE_SOURCE_CONTENT');
+ const ready=JSON.parse(run('task','verify',file,'--json')).project_review;
+ assert.equal(ready.status,'AWAITING_HOST_REVIEW',JSON.stringify(ready));
+ const {approval_certificate:c,resume_args:args}=ready;
+ assert.equal(c.recipient.model,claude.model);
+ assert.equal(c.authority.id,grant.id);
+ assert.equal(c.authority.recorded_at,manage(p,'history').events[0].at);
+ assert.equal(c.scope.workspace_access,false);
+ assert.equal(c.scope.files[0].verified_sha256,sha('PRIVATE_SOURCE_CONTENT'));
+ assert.equal(c.budget.remaining.task,3);
+ assert.ok(c.justification.includes(sha('PRIVATE_SOURCE_CONTENT')));
+ assert.ok(!JSON.stringify(c).includes('PRIVATE_SOURCE_CONTENT')&&!JSON.stringify(c).includes(home));
+ assert.equal(manage(p,'history').calls.length,0);
+ assert.equal(fs.existsSync(marker),false);
+ assert.throws(()=>run('consult',...args.slice(0,-1),'0'.repeat(64)),/CERTIFICATE_MISMATCH/);
+ assert.equal(manage(p,'history').calls.length,0);
+ assert.equal(fs.existsSync(marker),false);
+ const sent=JSON.parse(run('consult',...args));
+ assert.equal(sent.status,'REVIEWED');
+ assert.equal(JSON.parse(fs.readFileSync(sent.file)).approval_certificate_id,c.id);
+ assert.ok(!fs.readFileSync(marker,'utf8').includes(c.id));
+ assert.equal(manage(p,'history').calls[0].certificate_id,c.id);
+ assert.throws(()=>run('consult',...args),/ALREADY_COMPLETED|ALREADY_DISPATCHED/);
+ assert.equal(manage(p,'history').calls.length,1);
+});
+
+test('M19.6 pins the budget snapshot, recipient, manifest, and live grant without claiming individual consent',t=>{
+ const {home,repo,input,env,p,enable}=fixture(t);
+ const grant=enable();
+ const opts={repo,env};
+ start(input,opts);
+ fs.writeFileSync(path.join(repo,'out.txt'),'private implementation');
+ const v=verify(input,opts);
+ const file=path.join(home,'manifest.json'),metric=path.join(home,'browser-results.json');
+ fs.writeFileSync(metric,'{"passed":3}');
+ const manifest={verification_id:v.verification_id,reviewer:'claude',sanitized:true,
+  files:[{path:'browser-results.json',sha256:sha(fs.readFileSync(metric))}]};
+ fs.writeFileSync(file,JSON.stringify(manifest));
+ const args=reviewInputFromTask('one',{env});
+ const run=(extra={})=>review({...args,evidenceFile:file,...extra},{env,invoke:assert.fail});
+ const preview=()=>run({preflight:true}).approval_certificate;
+ const cert=preview();
+ assert.equal(cert.authority.attachment_basis,'project_grant');
+ assert.equal(cert.scope.attachments[0].sha256,manifest.files[0].sha256);
+ assert.equal(cert.scope.checks.length,v.results.length+v.static_results.length);
+ assert.deepEqual(preview(),cert);
+ const send=()=>run({certificateId:cert.id});
+ fs.appendFileSync(file,' ');
+ assert.throws(send,/CERTIFICATE_MISMATCH/);
+ fs.writeFileSync(file,JSON.stringify(manifest));
+ fs.appendFileSync(metric,' ');
+ assert.throws(send,/EVIDENCE_CHANGED/);
+ fs.writeFileSync(metric,'{"passed":3}');
+ assert.equal(manage(p,'history').calls.length,0);
+ dispatch(grant,args.taskState,claude,null,{},false,()=>{}).finish('failed');
+ assert.throws(send,/CERTIFICATE_MISMATCH/);
+ assert.equal(preview().budget.remaining.task,2);
+ const fresh=preview();
+ assert.throws(()=>run({certificateId:fresh.id,reviewer:'codex'}),/NOT_APPROVED|계열|MISMATCH/);
+ manage(p,'revoke',{id:grant.id});
+ assert.throws(send,/REVOKED|INVALID_REVIEW_CERTIFICATE/);
+ assert.equal(manage(p,'history').calls.length,1);
 });

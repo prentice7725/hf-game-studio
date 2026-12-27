@@ -78,7 +78,9 @@ export function manage(p,cmd,{spec,id}={}){
  return transact(p,['grant','revoke'].includes(cmd),(db,active,previous=0)=>{
   if(cmd==='status')return {active,origin_changed:!!active&&active.remote!==p.remote,remaining:active?budget(db,active.spec,null,at):null,project:p.key};
   if(cmd==='history')return {events:db?.prepare('SELECT * FROM events ORDER BY seq').all().map(r=>({...r,payload:JSON.parse(r.payload)}))??[],
-   calls:db?.prepare('SELECT * FROM calls ORDER BY rowid').all()??[]};
+   calls:db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='certificates'").get()
+    ?db.prepare('SELECT c.*,a.id AS certificate_id FROM calls c LEFT JOIN certificates a ON a.call_id=c.id ORDER BY c.rowid').all()
+    :db?.prepare('SELECT * FROM calls ORDER BY rowid').all()??[]};
   let entry;
   if(cmd==='revoke'){
    check(active&&id===active.id,'REVIEW_GRANT_MISMATCH');
@@ -97,13 +99,13 @@ export function manage(p,cmd,{spec,id}={}){
 export function currentGrant(home,repo,{requireExplicit=false}={}){
  if(!fs.existsSync(path.join(home,'review-policies-v1')))return null;
  const p=project(home,repo);
- return transact(p,false,(_,active,previous)=>{
+ return transact(p,false,(db,active,previous)=>{
   if(!active){
    check(!requireExplicit||!previous,'PROJECT_REVIEW_REVOKED');
    return null;
   }
   check(active.remote===p.remote,'REVIEW_ORIGIN_CHANGED');
-  return {...active,dir:p.dir};
+  return {...active,dir:p.dir,granted_at:db.prepare('SELECT at FROM events WHERE seq=?').get(previous).at};
  });
 }
 export function routeFor(grant,state,reviewer,model,env,legacy){
@@ -149,13 +151,19 @@ function checkBudget(db,active,grant,state,route,automatic,at,parent){
  }
  return left;
 }
-export function dispatch(grant,state,route,evidence,bundle,automatic,reserve){
+export function dispatch(grant,state,route,evidence,bundle,automatic,reserve,certificate){
  const id=randomUUID();
  let rollback;
  try{
   transact(grant,true,(db,active)=>{
    const at=new Date().toISOString();
-   checkBudget(db,active,grant,state,route,automatic,at,bundle.parent);
+   const left=checkBudget(db,active,grant,state,route,automatic,at,bundle.parent);
+   if(certificate){
+    check(certificate.budget.utc_day===at.slice(0,10)&&hash(left)===hash(certificate.budget.remaining),'REVIEW_CERTIFICATE_STALE');
+    db.exec('CREATE TABLE IF NOT EXISTS certificates(id TEXT PRIMARY KEY,call_id TEXT UNIQUE NOT NULL)');
+    check(!db.prepare('SELECT 1 FROM certificates WHERE id=?').get(certificate.id),'REVIEW_CERTIFICATE_USED');
+    db.prepare('INSERT INTO certificates VALUES(?,?)').run(certificate.id,id);
+   }
    permittedEvidence(active,evidence);
    db.prepare("INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,'dispatched')").run(id,active.id,at,state.task_id,state.verify.id,route.reviewer,route.model,evidence?.manifest_sha256??null,hash(bundle));
    if(bundle.parent){

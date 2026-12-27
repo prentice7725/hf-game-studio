@@ -35,6 +35,14 @@ export function stageVisual(state,reviewer,dir){
  return file;
 }
 
+// Bind local per-file receipts to the parsed object without serializing
+// extra paths or metadata into reviewer prompts.
+const inventories=new WeakMap();
+export function evidenceInventory(evidence){
+ const items=inventories.get(evidence);
+ if(!items)throw Error('EVIDENCE_INVENTORY_MISSING');
+ return items;
+}
 export function approvedEvidence(file,approval,state,reviewer,options,env,source){
  if(!file&&!approval)return null;
  if(!state?.verify?.id||!file||!approval)throw Error('REVIEW_EVIDENCE_APPROVAL_REQUIRED');
@@ -54,7 +62,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
  }
  if(m.verification_id!==state.verify.id||m.reviewer!==reviewer||m.sanitized!==true||
     !Array.isArray(m.files)||!m.files.length||m.files.length>12)throw Error('REVIEW_EVIDENCE_MISMATCH');
- const files=[],claudeFrames=[],codexFrames=[],metrics=[],seen=new Set();
+ const inventory=[],files=[],claudeFrames=[],codexFrames=[],metrics=[],seen=new Set();
  let total=0,bytes_total=0;
  for(const item of m.files){
   const name=protectedFile(root,item.path);
@@ -76,6 +84,8 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
     if(!['IHDR','sRGB','gAMA','cHRM','pHYs','IDAT','IEND'].includes(type)||type==='IEND'&&pos!==data.length)throw Error('UNSAFE_PNG_METADATA');
    }
    const id='frame-'+(files.length+1),tags=frameTags(item,state,data),label=frameLabel(id,tags);
+   inventory.push({id,kind:'png',sha256:item.sha256,bytes:data.length,
+    width:data.readUInt32BE(16),height:data.readUInt32BE(20),...tags});
    if(reviewer==='codex'&&options.delegated)codexFrames.push(data);
    if(reviewer==='claude'){
     if(data.length>5000000)throw Error('CLAUDE_IMAGE_TOO_LARGE');
@@ -86,6 +96,7 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
    const values=JSON.parse(data);
    if(!values||Array.isArray(values)||typeof values!=='object'||!Object.keys(values).length||
     Object.entries(values).some(([k,v])=>!metric.test(k)||!(Number.isFinite(v)||typeof v==='boolean')))throw Error('UNSAFE_EVIDENCE_FIELDS');
+   inventory.push({id:name,kind:'metrics',sha256:item.sha256,bytes:data.length});
    metrics.push({type:name,values});
   }
  }
@@ -99,7 +110,9 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
    Object.assign(options,{approvedImages:approvedInputs,verifiedVisionVersion:env.HFGS_AGY_VISION_VERIFIED_VERSION});
   else throw Error('REVIEW_VISION_UNAVAILABLE');
  }
- return {manifest_sha256:approval,file_count:m.files.length,bytes_total,frames:files.map(({path,label,mimeType,...frame})=>frame),metrics};
+ const evidence={manifest_sha256:approval,file_count:m.files.length,bytes_total,frames:files.map(({path,label,mimeType,...frame})=>frame),metrics};
+ inventories.set(evidence,inventory);
+ return evidence;
 }
 
 // Only return counts, identifiers and decisions. Local notes and file paths
