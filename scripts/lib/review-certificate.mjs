@@ -18,9 +18,17 @@ export function reviewCertificate({state,grant,route,evidence,bundle,remaining,c
  const attachments=evidence?evidenceInventory(evidence):[];
  const checks=parent?[]:bundle.payload.checks;
  const projected=parent?{parent,manifest_sha256:evidence.manifest_sha256,frames:evidence.frames}:manifest;
+ const consent=grant.transfer_consent;
+ const requested=[...new Set([
+  ...files.map(f=>f.kind==='excerpt'?'design_excerpts':f.kind==='png_metadata'?'approved_png_metadata':'private_source_and_patches'),
+  ...(parent?[]:['criteria','checks','decision_status']),
+  ...attachments.map(a=>a.kind==='png'?'sanitized_screenshots':'sanitized_metrics')
+ ])];
+ if(consent&&(!consent.routes.some(r=>r.model===route.model&&r.reviewer===route.reviewer)||
+  requested.some(k=>!consent.categories.includes(k))))throw Error('TRANSFER_SCOPE_MISMATCH');
  const body={
   version:1,project:grant.key,task_id,verification_id:v.id,plan_sha256:state.contract.plan_sha256,
-  authority:{kind:'project_grant',id:grant.id,recorded_at:grant.granted_at,access:grant.access,
+  authority:{...(consent?{transfer_consent:consent,matched_categories:requested}:{}),kind:'project_grant',id:grant.id,recorded_at:grant.granted_at,access:grant.access,
    screenshots,metrics,on_verify,local_approval_ids:parent?[]:local.filter(r=>r.approval).map(r=>({ac:r.ac,id:r.approval})),attachment_basis:!evidence?'none':approval?'explicit_manifest':'project_grant',
    ...(approval&&evidence?{approved_manifest_sha256:approval}:{}),...(card?.approval?{supplement_budget:card.approval}:{})},
   recipient:{reviewer:route.reviewer,model:route.model},
@@ -37,6 +45,11 @@ export function reviewCertificate({state,grant,route,evidence,bundle,remaining,c
  // as file names remain data in the inventory, not executable shell fragments.
  const basis=parent?'보완 목록 별도 동의':approval?'목록 별도 동의':'프로젝트 전결 범위';
  const justification=[
+  ...(consent?[
+   '사용자 답변을 담당자가 기록한 프로젝트 반복 전송 동의(호스트 독립 심사 필요). 답변 참조 '+consent.reply_ref+
+   ', 기록 '+consent.recorded_at+', 만료 '+consent.expires+', 범위 SHA-256 '+consent.scope_sha256+'.',
+   '후속 세션·검증본의 검토 허용 범주 '+consent.categories.join(', ')+'. 이번 전송 '+requested.join(', ')+'.'
+  ]:[]),
   '프로젝트 '+grant.key+' 작업 '+task_id+' 검토 전결 '+grant.id+' ('+grant.granted_at+'), 검증본 '+v.id,
   route.reviewer+' ('+route.model+')에 한 번 전송. '+basis+'. 개별 파일별 사용자 동의를 뜻하지 않음.',
   '변경 항목 '+files.length+'개(본문·패치 또는 허용된 발췌·메타데이터), 검사 결과 '+checks.length+'개, 수용 기준 '+body.scope.criteria+'개, 사용자 판단 상태 '+body.scope.local_decisions.length+'개.',

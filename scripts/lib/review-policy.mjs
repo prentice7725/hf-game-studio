@@ -76,8 +76,9 @@ export function manage(p,cmd,{spec,id}={}){
  check(['plan','grant','revoke','history','status'].includes(cmd));
  const at=new Date().toISOString();
  return transact(p,['grant','revoke'].includes(cmd),(db,active,previous=0)=>{
-  if(cmd==='status')return {active,origin_changed:!!active&&active.remote!==p.remote,remaining:active?budget(db,active.spec,null,at):null,project:p.key};
-  if(cmd==='history')return {events:db?.prepare('SELECT * FROM events ORDER BY seq').all().map(r=>({...r,payload:JSON.parse(r.payload)}))??[],
+  if(cmd==='status')return {active,transfer_consent:consentFor(db,active),origin_changed:!!active&&active.remote!==p.remote,remaining:active?budget(db,active.spec,null,at):null,project:p.key};
+  if(cmd==='history')return {consents:hasTable(db,'transfer_consent')?db.prepare('SELECT * FROM transfer_consent').all():[],
+   host_requests:hasTable(db,'host_holds')?db.prepare('SELECT * FROM host_holds').all():[],events:db?.prepare('SELECT * FROM events ORDER BY seq').all().map(r=>({...r,payload:JSON.parse(r.payload)}))??[],
    calls:db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='certificates'").get()
     ?db.prepare('SELECT c.*,a.id AS certificate_id FROM calls c LEFT JOIN certificates a ON a.call_id=c.id ORDER BY c.rowid').all()
     :db?.prepare('SELECT * FROM calls ORDER BY rowid').all()??[]};
@@ -105,7 +106,9 @@ export function currentGrant(home,repo,{requireExplicit=false}={}){
    return null;
   }
   check(active.remote===p.remote,'REVIEW_ORIGIN_CHANGED');
-  return {...active,dir:p.dir,granted_at:db.prepare('SELECT at FROM events WHERE seq=?').get(previous).at};
+  const consent=consentFor(db,active);
+  validTime(consent,new Date().toISOString());
+  return {...active,...(consent?{transfer_consent:consent}:{}),dir:p.dir,granted_at:db.prepare('SELECT at FROM events WHERE seq=?').get(previous).at};
  });
 }
 export function routeFor(grant,state,reviewer,model,env,legacy){
@@ -137,6 +140,9 @@ export function available(grant,state,route,automatic=false,parent){
 function checkBudget(db,active,grant,state,route,automatic,at,parent){
  check(active&&active.id===grant.id,'PROJECT_REVIEW_REVOKED');
  check(active.spec.routes.some(r=>r.reviewer===route.reviewer&&r.model===route.model),'PROJECT_REVIEW_ROUTE_NOT_APPROVED');
+ const consent=consentFor(db,active);
+ validTime(consent,at);
+ check(consent?.id===grant.transfer_consent?.id,'TRANSFER_CONSENT_CHANGED');
  const left=budget(db,active.spec,state.task_id,at);
  check(left.daily&&left.monthly&&left.task,'PROJECT_REVIEW_BUDGET_EXHAUSTED');
  if(route.reviewer==='gemini-api')check(left.paid_api?.daily&&left.paid_api.monthly,'PROJECT_PAID_BUDGET_EXHAUSTED');
@@ -151,13 +157,15 @@ function checkBudget(db,active,grant,state,route,automatic,at,parent){
  }
  return left;
 }
-export function dispatch(grant,state,route,evidence,bundle,automatic,reserve,certificate){
+export function dispatch(grant,state,route,evidence,bundle,automatic,reserve,certificate,projection=certificate){
  const id=randomUUID();
  let rollback;
  try{
   transact(grant,true,(db,active)=>{
    const at=new Date().toISOString();
    const left=checkBudget(db,active,grant,state,route,automatic,at,bundle.parent);
+   const host=projection&&hostState(db,projection);
+   if(host)check(certificate&&host.status==='HOST_REPLY_RECORDED',host.status);
    if(certificate){
     check(certificate.budget.utc_day===at.slice(0,10)&&hash(left)===hash(certificate.budget.remaining),'REVIEW_CERTIFICATE_STALE');
     db.exec('CREATE TABLE IF NOT EXISTS certificates(id TEXT PRIMARY KEY,call_id TEXT UNIQUE NOT NULL)');
@@ -196,5 +204,94 @@ export function supplementReceipt(home,state,report){
    AND c.status='completed' AND s.parent=? AND s.outcome=? AND c.bundle=?`).get(report.project_grant,state.task_id,
    state.verify.id,report.adapter,report.model,report.review_evidence.manifest_sha256,report.parent,
    outcomeHash(report),hash(report.bundle_manifest));
+ });
+}
+
+// A local record of an operator-observed user reply, never a host permission.
+function replyRef(value){
+ check(typeof value==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)&&!/^0[-0]+$/.test(value),'USER_REPLY_REFERENCE_REQUIRED');
+ return value.toLowerCase();
+}
+function transferPlan(grant,expires){
+ check(expires==='until-revoked'||(typeof expires==='string'&&Number.isFinite(Date.parse(expires))&&
+  new Date(expires).toISOString()===expires),'INVALID_CONSENT_EXPIRY');
+ const {screenshots,metrics,...policy}=grant.spec;
+ const scope={version:1,project:grant.key,grant_id:grant.id,origin:grant.remote,expires,
+  purpose:'repeated_verified_reviews_across_sessions_and_revisions',...policy,
+  categories:['private_source_and_patches','design_excerpts','approved_png_metadata','criteria','checks','decision_status',
+   ...(screenshots?['sanitized_screenshots']:[]),...(metrics?['sanitized_metrics']:[])],
+  excluded:['workspace_access','original_assets','secrets','personal_data'],supplement_requires_manifest_approval:true};
+ return {...scope,scope_sha256:hash(scope)};
+}
+const hasTable=(db,name)=>db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+function consentFor(db,grant){
+ if(!grant||!hasTable(db,'transfer_consent'))return null;
+ const row=db.prepare('SELECT * FROM transfer_consent WHERE grant_id=?').get(grant.id);
+ if(!row)return null;
+ const body={...transferPlan(grant,row.expires),reply_ref:replyRef(row.reply),recorded_at:row.at};
+ check(hash(body)===row.id,'TRANSFER_CONSENT_CHANGED');
+ return {...body,id:row.id};
+}
+function validTime(c,now){
+ check(!c||c.expires==='until-revoked'||c.expires>now,'TRANSFER_CONSENT_EXPIRED');
+}
+export function transfer(p,cmd,{expires,id,reply,certificate}={}){
+ return transact(p,cmd!=='consent-plan',(db,grant)=>{
+  check(grant&&grant.remote===p.remote,'ACTIVE_PROJECT_GRANT_REQUIRED');
+  const now=new Date().toISOString();
+  if(cmd==='consent-plan'||cmd==='consent'){
+   const plan=transferPlan(grant,expires);
+   validTime(plan,now);
+   if(cmd==='consent-plan')return plan;
+   check(id===plan.scope_sha256,'TRANSFER_SCOPE_MISMATCH');
+   const body={...plan,reply_ref:replyRef(reply),recorded_at:now};
+   db.exec('CREATE TABLE IF NOT EXISTS transfer_consent(grant_id TEXT PRIMARY KEY,expires TEXT,reply TEXT UNIQUE,at TEXT,id TEXT)');
+   const old=consentFor(db,grant);
+   if(old){
+    check(old.scope_sha256===id&&old.reply_ref===body.reply_ref,'REVOKE_EXISTING_REVIEW_GRANT_FIRST');
+    return old;
+   }
+   check(!hasTable(db,'host_holds')||!db.prepare('SELECT 1 FROM host_holds WHERE reply=?').get(body.reply_ref),'USER_REPLY_ALREADY_USED');
+   db.prepare('INSERT INTO transfer_consent VALUES(?,?,?,?,?)').run(grant.id,expires,body.reply_ref,now,hash(body));
+   return consentFor(db,grant);
+  }
+  check(['host-hold','host-answer'].includes(cmd),'INVALID_HOST_ACTION');
+  check(certificate?.authority&&certificate.scope,'INVALID_REVIEW_CERTIFICATE');
+  const {id:cert,justification,...body}=certificate;
+  check(hash(body)===cert&&body.project===grant.key&&body.authority.id===grant.id,'INVALID_REVIEW_CERTIFICATE');
+  const consent=consentFor(db,grant);
+  validTime(consent,now);
+  check(consent?.id===body.authority.transfer_consent?.id,'TRANSFER_CONSENT_CHANGED');
+  db.exec('CREATE TABLE IF NOT EXISTS host_holds(request TEXT,grant_id TEXT,cert TEXT PRIMARY KEY,held_at TEXT,reply TEXT UNIQUE,answered_at TEXT,blocked_at TEXT)');
+  const key=requestKey(certificate);
+  const old=db.prepare('SELECT * FROM host_holds WHERE cert=?').get(cert);
+  if(cmd==='host-hold'){
+   if(!old)db.prepare('INSERT INTO host_holds VALUES(?,?,?,?,NULL,NULL,NULL)').run(key,grant.id,cert,now);
+   else if(old.reply&&!old.blocked_at)db.prepare('UPDATE host_holds SET blocked_at=? WHERE cert=?').run(now,cert);
+   return {...hostState(db,certificate),ask_user:!old};
+  }else{
+   check(old?.cert===cert&&!old.blocked_at&&hostState(db,certificate)?.status!=='HOST_CERTIFICATE_CHANGED','HOST_REQUEST_MISMATCH');
+   const ref=replyRef(reply);
+   check((!hasTable(db,'transfer_consent')||!db.prepare('SELECT 1 FROM transfer_consent WHERE reply=?').get(ref))&&(!old.reply||old.reply===ref),'HOST_REPLY_MISMATCH');
+   if(!old.reply)db.prepare('UPDATE host_holds SET reply=?,answered_at=? WHERE cert=?').run(ref,now,cert);
+  }
+  return hostState(db,certificate);
+ });
+}
+// Budget snapshots can change while another session works. Never use a
+// previous one-shot answer for a newly minted certificate.
+const requestKey=c=>hash([c.project,c.authority.id,c.task_id,c.verification_id,c.recipient,c.scope.payload_sha256,c.scope.manifest_sha256,c.scope.parent]);
+function hostState(db,c){
+ if(!hasTable(db,'host_holds'))return null;
+ const row=db.prepare('SELECT * FROM host_holds WHERE request=? ORDER BY rowid DESC LIMIT 1').get(requestKey(c));
+ if(!row)return null;
+ return row.cert!==c.id?{status:'HOST_CERTIFICATE_CHANGED'}:row.blocked_at?{status:'HOST_REJECTED'}:row.reply?
+  {status:'HOST_REPLY_RECORDED',reply_ref:replyRef(row.reply),answered_at:new Date(row.answered_at).toISOString()}:
+  {status:'HOST_CONSENT_REQUIRED',held_at:row.held_at};
+}
+export function hostReview(grant,c){
+ return transact(grant,false,(db,active)=>{
+  check(active?.id===grant.id,'PROJECT_REVIEW_REVOKED');
+  return hostState(db,c);
  });
 }

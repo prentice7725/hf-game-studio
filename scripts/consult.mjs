@@ -44,7 +44,7 @@ import {readState,verificationIdentity,loadKinds,docDirectives,docContents,state
 import {approvedEvidence,evidenceSummary,stageVisual} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt,usage,limitReason} from './lib/review-cycle.mjs';
 import {checkSupplement,pairRequest} from './lib/review-pairs.mjs';
-import {currentGrant,completedTransfer,routeFor,available,permittedEvidence,dispatch} from './lib/review-policy.mjs';
+import {hostReview,currentGrant,completedTransfer,routeFor,available,permittedEvidence,dispatch} from './lib/review-policy.mjs';
 import {cardBudget,approveCardBudget} from './lib/supplement-budget.mjs';
 import {callDirectory,contractHash,approvedCalls,matchingReview,planContract,fileHash,reviewScope,followUps} from './lib/execution.mjs';
 import {resolveExecutable} from './lib/platform.mjs';
@@ -394,6 +394,17 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(reason){result.ready=false;result.missing.push(reason);return result;}
    result.approval_certificate=reviewCertificate({state:taskState,grant,route,evidence,bundle:verified,
     remaining,card:budget,parent,automatic,approval:explicitManifest,local:summary.local});
+   const hostDecision=hostReview(grant,result.approval_certificate);
+   if(hostDecision){
+    result.host_review=hostDecision;
+    if(hostDecision.status==='HOST_REPLY_RECORDED'){
+     result.approval_certificate.justification='담당자가 기록한 이번 1회 사용자 답변 참조 '+hostDecision.reply_ref+
+      ' ('+hostDecision.answered_at+'). 호스트 재심사 필요. '+result.approval_certificate.justification;
+    }else{
+     result.ready=false;
+     result.missing.push(hostDecision.status);
+    }
+   }
   }
   return result;
  };
@@ -454,7 +465,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    if(!info.bundle_ready)fail(bundleError(info));
    if(JSON.stringify(fresh)!==JSON.stringify(verified))fail('PROJECT_REVIEW_BUNDLE_CHANGED');
    if(parent&&JSON.stringify(matchingReview(live,reportsDir(env)))!==JSON.stringify(original))fail('SUPPLEMENT_PARENT_MISMATCH');
-   ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve,certificateId?initialReadiness.approval_certificate:undefined);
+   ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve,certificateId?initialReadiness.approval_certificate:undefined,initialReadiness.approval_certificate);
    return ticket.cancel;
   };
   if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
@@ -665,7 +676,8 @@ async function main(){
   const outcome=review({...input,certificateId:a.certificate,parent:a.supplement_of,automatic:cmd==='auto-review',preflight:cmd==='preflight'||!!prepareOnly,evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
   if(prepareOnly){
    const cert=outcome.approval_certificate;
-   const prepared=cert?{status:'AWAITING_HOST_REVIEW',approval_certificate:cert,
+   const prepared=cert&&!outcome.ready?{...outcome.host_review,approval_certificate:cert}:
+    cert?{status:'AWAITING_HOST_REVIEW',...(outcome.host_review?{host_review:outcome.host_review}:{}),approval_certificate:cert,
     resume_args:[cmd,...rest,'--certificate',cert.id]}:{status:'HELD',reason:outcome.missing.join(', '),remaining:outcome.remaining,card_remaining:outcome.card_remaining};
    console.log(JSON.stringify(prepared));
    return cmd==='auto-review'?0:2;

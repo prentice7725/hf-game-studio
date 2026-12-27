@@ -10,7 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFileSync,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {project,manage,currentGrant,routeFor,dispatch,policySpec,permittedEvidence} from '../scripts/lib/review-policy.mjs';
+import {transfer,available,project,manage,currentGrant,routeFor,dispatch,policySpec,permittedEvidence} from '../scripts/lib/review-policy.mjs';
 import {STUDIO_ROOT,start,finish,verify,readState,recordEvidence} from '../scripts/task.mjs';
 import {supplementBudget,reviewInputFromTask,review} from '../scripts/consult.mjs';
 const claude={reviewer:'claude',model:'claude-opus-5-6'};
@@ -601,4 +601,89 @@ test('M19.6 pins the budget snapshot, recipient, manifest, and live grant withou
  manage(p,'revoke',{id:grant.id});
  assert.throws(send,/REVOKED|INVALID_REVIEW_CERTIFICATE/);
  assert.equal(manage(p,'history').calls.length,1);
+});
+
+test('M19.7 recurring consent pins the active grant, expiry, reply and original limits',t=>{
+ const {home,repo,p,enable}=fixture(t);
+ const grant=enable();
+ const expires='until-revoked',reply='12345678-1111-4444-9999-123456789abc';
+ const plan=transfer(p,'consent-plan',{expires});
+ assert.equal(plan.grant_id,grant.id);
+ assert.equal(currentGrant(home,repo).transfer_consent,undefined);
+ assert.throws(()=>transfer(p,'consent-plan',{expires:'2000-01-01T00:00:00.000Z'}),/EXPIRED/);
+ const opts={expires,reply,id:plan.scope_sha256};
+ assert.throws(()=>transfer(p,'consent',{...opts,reply:'free text'}),/REFERENCE_REQUIRED/);
+ assert.throws(()=>transfer(p,'consent',{...opts,expires:'2099-01-01T00:00:00.000Z'}),/SCOPE_MISMATCH/);
+ const receipt=transfer(p,'consent',opts);
+ assert.deepEqual(transfer(p,'consent',opts),receipt);
+ assert.deepEqual(currentGrant(home,repo).transfer_consent,receipt);
+ assert.equal(manage(p,'history').consents.length,1);
+ assert.throws(()=>available(grant,{task_id:'one'},claude),/CONSENT_CHANGED/);
+ manage(p,'revoke',{id:grant.id});
+ assert.equal(manage(p,'status').transfer_consent,null);
+ assert.throws(()=>available({...grant,transfer_consent:receipt},{task_id:'one'},claude),/REVOKED/);
+ const next=enable({...spec,screenshots:false});
+ assert.equal(next.transfer_consent,undefined);
+ assert.throws(()=>transfer(p,'consent',opts),/SCOPE_MISMATCH/);
+ assert.ok(!transfer(p,'consent-plan',{expires}).categories.includes('sanitized_screenshots'));
+});
+
+test('M19.7 Codex repeated prepare across processes holds one rejected request until a distinct user reply',t=>{
+ const {home,repo,input,env,p,enable}=fixture(t);
+ enable();
+ const file=path.join(home,'task.json'),prepared=path.join(home,'prepared.json');
+ fs.writeFileSync(file,JSON.stringify(input));
+ Object.assign(env,{CODEX_THREAD_ID:'019abcde-1234-7000-8000-000000000012',HFGS_HOST_MODEL:'gpt-6.1-sol'});
+ const run=(script,...args)=>JSON.parse(execFileSync(process.execPath,[path.join(STUDIO_ROOT,'scripts',script+'.mjs'),...args],
+  {cwd:repo,env,encoding:'utf8',stdio:'pipe'}));
+ const policy=(...args)=>run('review-policy',...args);
+ const ref='12345678-1111-4444-9999-123456789abc';
+ const expiry='until-revoked';
+ const plan=policy('consent-plan',expiry);
+ policy('consent',expiry,plan.scope_sha256,ref);
+ run('task','start',file,'--json');
+ fs.writeFileSync(path.join(repo,'out.txt'),'PRIVATE_SOURCE_CONTENT');
+ const first=run('task','verify',file,'--json').project_review;
+ assert.equal(first.status,'AWAITING_HOST_REVIEW');
+ const c=first.approval_certificate;
+ assert.ok(c.justification.includes(ref)&&c.justification.includes(plan.scope_sha256));
+ assert.ok(c.authority.matched_categories.includes('private_source_and_patches'));
+ assert.ok(!c.justification.includes('PRIVATE_SOURCE_CONTENT'));
+ const args=first.resume_args;
+ const prepare=()=>run('consult',...args.slice(0,-2));
+ fs.writeFileSync(prepared,JSON.stringify(first));
+ const prompts=Array.from({length:3},()=>policy('host-hold',prepared));
+ assert.deepEqual(prompts.map(r=>r.ask_user),[true,false,false]);
+ assert.equal(prompts[0].status,'HOST_CONSENT_REQUIRED');
+ for(let i=0;i<2;i++){
+  const held=prepare();
+  assert.equal(held.status,'HOST_CONSENT_REQUIRED');
+  assert.equal(held.resume_args,undefined);
+ }
+ assert.throws(()=>run('consult',...args),/HOST_CONSENT_REQUIRED/);
+ assert.equal(policy('history').host_requests.length,1);
+ assert.throws(()=>policy('host-answer',prepared,ref),/HOST_REPLY_MISMATCH/);
+ const answer='12345678-1111-4444-9999-123456789abd';
+ fs.writeFileSync(prepared,JSON.stringify(first).replace(c.recipient.model,'other'));
+ assert.throws(()=>policy('host-answer',prepared,answer),/INVALID_REVIEW_CERTIFICATE/);
+ fs.writeFileSync(prepared,JSON.stringify(first));
+ policy('host-answer',prepared,answer);
+ const resumed=prepare();
+ assert.deepEqual(resumed.resume_args,args);
+ assert.equal(resumed.host_review.reply_ref,answer);
+ assert.equal(resumed.approval_certificate.id,c.id);
+ assert.equal(policy('host-hold',prepared).status,'HOST_REJECTED');
+ assert.equal(prepare().status,'HOST_REJECTED');
+ assert.throws(()=>run('consult',...args),/HOST_REJECTED/);
+ // A new revision gets the standing scope, never the old one-shot reply.
+ env.CODEX_THREAD_ID='019abcde-1234-7000-8000-000000000013';
+ fs.writeFileSync(path.join(repo,'out.txt'),'SECOND_PRIVATE_VERSION');
+ const next=run('task','verify',file,'--json').project_review;
+ assert.equal(next.status,'AWAITING_HOST_REVIEW');
+ assert.notEqual(next.approval_certificate.id,c.id);
+ assert.equal(next.approval_certificate.authority.transfer_consent.scope_sha256,plan.scope_sha256);
+ assert.equal(next.host_review,undefined);
+ assert.ok(!next.approval_certificate.justification.includes(answer));
+ assert.equal(policy('history').consents.length,1);
+ assert.equal(manage(p,'history').calls.length,0);
 });
