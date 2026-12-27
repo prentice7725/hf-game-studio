@@ -58,6 +58,64 @@
 
 [인벤토리 검증 예제](../../examples/vnext-inventory/README.md)는 10개에서 12개로 상한을 바꾸고 경고를 관찰하는 흐름이다.
 
+## M19 승인과 재판정
+
+`plan --json`의 `authorities`에는 수용 기준별 자동 검사 연결, 직접 관찰, 사용자 판단, 파일 동일성 확인, 기술 검토 방식이 표시된다. 이 값은 `acceptance_map`, `execution.evidence`, `execution.approvals`, `execution.review`에서 계산한다. 한 기준에 여러 조건이 있으면 모두 충족해야 한다. 사용자가 디자인을 선택해도 구현 결함과 필수 검사는 남는다.
+
+### 기존 작업 이어받기
+
+검증 뒤 사용자 결정을 이미 기록했다면 먼저 다음 명령으로 현재 상태를 확인한다.
+
+```powershell
+$task = Join-Path $HFGS 'scripts/task.mjs'
+node $task reconcile $taskFile --repo $repo --json
+```
+
+- `reconcile`은 원 계약과 현재 파일을 대조하고 `finish`와 같은 판정 엔진을 실행한다. 새 검사, 외부 호출, 예산 차감, 기록 수정, 커밋은 하지 않는다. `reconciliation`에 기존 검증 ID, 검토 내용의 정규화 해시, 원판정, 근거와 남은 조건이 나온다.
+- `DONE`이면 기존 증거로 완료 조건을 충족했다. `PENDING`은 추가 관찰이나 처분, `BLOCKED`는 검증본 변경·자료 누락·모호한 분류 등 차단 사유 확인, `FAILED`는 검사 실패·거부·미해결 중대 결함 등 실패 원인 처리가 필요하다. 종료 코드는 각각 0, 3, 2, 1이다.
+- 이전 자유 서술 보고서는 기존에 지원한 명시적 확인 요청과 엄격한 화면 대조 형식만 해석한다. 임의 문구를 승인으로 간주하지 않는다. 기존 단건 승인을 프로젝트 승인으로 자동 승격하지 않는다. 진행 중인 카드에 새 계약 필드를 덧붙이지 않는다.
+
+### 새 작업에서 프로젝트 승인 재사용
+
+다음은 작업에 포함할 실행 계약 예시다. `AC4`는 사용자 선택 기준이며, 별도 AC에 기술 검사를 연결한다.
+
+```json
+{
+  "execution": {
+    "version": 1,
+    "mode": "STANDARD",
+    "review": "cross_family",
+    "evidence": {"AC4": ["human"]},
+    "approvals": {
+      "AC4": {
+        "kind": "screen",
+        "scope": "전투 HUD 1280×720 및 1920×1080",
+        "files": ["proof/hud-720.png", "proof/hud-1080.png"],
+        "context": ["ui/battle-layout.json", "ui/battle-theme.json"]
+      }
+    }
+  }
+}
+```
+
+- `approvals`는 선택 사항이다. 등록할 AC에는 `human`이 필요하다. 일반 단건 확인은 기존 `task.mjs evidence`로 남긴다. 프로젝트 승인 대상으로 지정한 AC에는 활성 장부 기록이 필요하며 단건 확인이나 리뷰 처분으로 철회를 우회할 수 없다.
+- `kind`는 `asset`, `screen`, `audio`, `design`, `decision` 중 하나다. `scope`에 승인받을 실제 사용 범위를 쓴다. `files`와 `context`는 검증 전에 존재하는 저장소 상대 경로이며 합계 64개 이내다. 심볼릭 링크, 상위 디렉터리 이동, 중복은 허용하지 않는다.
+- 화면은 표현 맥락을 결정하는 `context` 파일이 필수다. 도구는 명시한 경로만 비교한다. 배치·테마·언어·카메라처럼 승인에 영향을 주는 입력을 빠짐없이 포함한다. 범위를 확정할 수 없으면 재사용을 설정하지 않는다.
+- 같은 Git 공통 디렉터리와 원격 주소, 같은 스튜디오 홈에서 연결된 작업트리와 세션이 장부를 공유한다. 종류·사용 범위·수용 기준 본문·대상/맥락 경로와 SHA-256이 일치하면 새 카드에서도 재사용한다. 파일이나 맥락이 달라지면 기존 검증본으로 완료할 수 없다. 검증 후 새 대상에 필요한 승인만 요청한다.
+- 작업이 검증된 뒤 아래 순서로 진행한다. 사용자에게 범위와 파일 목록을 보여 주고 실제 승인한 요청 ID만 사용한다. `--reason`에는 사용자 판단의 근거를 간단히 남긴다.
+
+```powershell
+node $task approval-request $taskFile --repo $repo --ac AC4
+# 사용자가 이 요청을 승인한 뒤 실행
+node $task approval-approve $taskFile --repo $repo --ac AC4 --id $requestId --reason "두 해상도 모두 채택"
+node $task approval-history $taskFile --repo $repo
+node $task reconcile $taskFile --repo $repo --json
+# 사용자가 철회하면 이력에서 해당 승인 이벤트의 id를 사용
+node $task approval-revoke $taskFile --repo $repo --id $approvalId --reason "배치 변경으로 재검수"
+```
+
+승인과 철회는 스튜디오 홈의 `approvals/<project>/history.sqlite`에 순서대로 추가된다. 최초 승인 검증본, 대상 지문, 근거와 철회 이력은 유지한다. 이 장부는 로컬 사용자 판단만 처리한다. PNG 반입·기술 검사·원본 전송 제한·검토용 목록 승인·외부 리뷰 전결과 예산·통합 권한은 각각 기존 규칙을 따른다.
+
 ## M16 외부 정본 관리
 
 같은 기획 문서를 여러 카드가 참조하면 게임 저장소에 `design/sources.json`을 만든다. 기존 카드별 직접 기록도 계속 사용할 수 있다. 등록한 원본과 생성된 발췌본은 반드시 `ref`로 지정한다.

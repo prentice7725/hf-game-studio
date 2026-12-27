@@ -2,7 +2,7 @@ import {frameTags,frameLabel,validatePairs} from './review-pairs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {protectedFile,fileHash} from './execution.mjs';
+import {protectedFile,decision} from './execution.mjs';
 import {inspectScreenshotPng} from '../../tools/check-assets.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -104,26 +104,21 @@ export function approvedEvidence(file,approval,state,reviewer,options,env,source
 
 // Only return counts, identifiers and decisions. Local notes and file paths
 // stay out of both the preflight output and the provider prompt.
-export function evidenceSummary(state,reviewer,model,evidence,approved=false,supplement=false){
+export function evidenceSummary(state,reviewer,model,evidence,approved=false,supplement=false,{review,approvals}={}){
  const missing=[],local=[];
  const checks=state.verify.check_results??[];
  const passed=checks.filter(c=>c.exit_code===0).length;
  if(!state.verify.ok||state.held||passed!==checks.length)missing.push('VERIFY_REQUIRED');
- for(const [ac,types] of Object.entries(state.plan.execution.evidence??{}))for(const type of types){
-  const item=state.observations?.find(r=>r.verification_id===state.verify.id&&r.ac===ac&&r.type===type);
-  let status=item?.decision??'missing';
-  if(type==='human'&&item?.by!=='user')status='missing';
-  if(type!=='human'){
-   try{if(item&&(!item.file||fileHash(item.file)!==item.sha256))status='changed';}
-   catch{status='changed';}
-  }
-  const attached=type==='visual'&&status==='confirmed'&&!!evidence?.frames.some(f=>f.sha256===item.sha256&&(!f.pair||f.role==='current'&&f.ac.includes(ac)));
-  local.push({ac,type,status,attached});
-  if(status!=='confirmed')missing.push(ac+' '+type+' '+status+' — task.mjs evidence');
+ const result=decision(state,{current:true,records:state.observations,review,approvals});
+ for(const {ac,type,status,sha256,identity,approval} of result.gates){
+  const attached=type==='visual'&&status==='confirmed'&&!!evidence?.frames.some(f=>f.sha256===sha256&&(!f.pair||f.role==='current'&&f.ac.includes(ac)));
+  local.push({ac,type,status,attached,...(identity?{identity,approval}:{})});
+  if(status!=='confirmed')missing.push(ac+' '+type+' '+status+(identity?' — task.mjs approval-request':' — task.mjs evidence'));
   else if(!supplement&&type==='visual'&&!attached)missing.push(ac+' visual — attach matching PNG via --evidence');
  }
  if(evidence&&!approved)missing.push('TRANSFER_APPROVAL_REQUIRED');
- return {verification_id:state.verify.id,reviewer,model,local,
+ const completion={status:result.status,missing:result.missing.map(({type,ac,reason})=>({type,ac,reason:reason.split(':')[0]}))};
+ return {verification_id:state.verify.id,reviewer,model,local,completion,authorities:result.authorities,
   external:{checks:checks.length,passed,images:evidence?.frames.length??0,files:evidence?.file_count??0,
    frames:evidence?.frames??[],bytes:evidence?.bytes_total??0,manifest_sha256:evidence?.manifest_sha256??null,transfer_approved:approved},
   missing,ready:!missing.length};

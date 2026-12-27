@@ -1,3 +1,5 @@
+import {validateTargets} from './approval-ledger.mjs';
+import {confirmedByUser,localGates,structuredDecision,authorities} from './approval-engine.mjs';
 import {cardBudget} from './supplement-budget.mjs';
 import {pairRequest,screenIdentity} from './review-pairs.mjs';
 import {supplementReceipt} from './review-policy.mjs';
@@ -41,7 +43,7 @@ export function contractHash(value){
 export function executionPlan(input,repo){
  if(input.execution===undefined)return undefined;
  const e=input.execution;
- if(!object(e)||Object.keys(e).some(k=>!['version','mode','review','evidence','sources','experiment','budget','parallel_write',...(e.mode==='HYBRID'?['risk']:[])].includes(k))||e.version!==1)
+ if(!object(e)||Object.keys(e).some(k=>!['version','mode','review','evidence','approvals','sources','experiment','budget','parallel_write',...(e.mode==='HYBRID'?['risk']:[])].includes(k))||e.version!==1)
   throw Error('INVALID_EXECUTION: execution.version=1과 지원 필드 필요');
  const file=path.join(repo,policyFile);
  let minimum='self';
@@ -72,7 +74,7 @@ export function executionPlan(input,repo){
   if(!ids.includes(ac)||!Array.isArray(needed)||!needed.length||new Set(needed).size!==needed.length||
      !needed.every(t=>types.includes(t)))throw Error('INVALID_EXECUTION: evidence '+ac);
  if(reviews.indexOf(review)<reviews.indexOf(minimum))throw Error('REVIEW_POLICY_REQUIRED: '+minimum);
- return {version:1,mode,review,evidence,additional_model_calls:hybrid?.calls??e.budget?.calls??0,
+ return {version:1,mode,review,evidence,...(e.approvals===undefined?{}:{approvals:validateTargets(e.approvals,evidence)}),additional_model_calls:hybrid?.calls??e.budget?.calls??0,
   ...(hybrid?{hybrid,budget:{calls:hybrid.calls}}:{}),
   ...(e.sources!==undefined?{sources:normalizeSources(repo,e.sources)}:{}),
   ...(mode==='EXPERIMENT'?{experiment:protectedFile(repo,e.experiment)}:{}),
@@ -231,9 +233,13 @@ export function followUps(review){
   .map(({id,file,line,severity,issue,suggestion})=>({id,file,line,severity,issue,suggestion}));
 }
 
-function confirmedByUser(confirmation,id){
- return confirmation?.status==='confirmed'&&confirmation.by==='user'&&text(confirmation.note)&&
-  (confirmation.verification_id===undefined||confirmation.verification_id===id);
+function validVisual(ac,plan,notes){
+ const observed=notes.filter(r=>r.ac===ac&&r.type==='visual');
+ if(observed.length!==1||observed[0].decision!=='confirmed')return false;
+ const record=observed[0];
+ try{
+  return path.isAbsolute(record.file)&&normalizeEvidence(record,plan,path.dirname(record.file)).sha256===record.sha256;
+ }catch{return false;}
 }
 
 // Delegate only an unambiguous human gate to the evidence loop. Never strip an
@@ -247,12 +253,7 @@ function humanGate(entry,plan,review,notes){
   // A visual-only criterion needs both the original lead observation and
   // a separate user disposition. Legacy prose is for human criteria only.
   if(entry!==ac+': HUMAN_CONFIRMATION_REQUIRED'||!confirmedByUser(review.confirmations?.[ac],review.verification_id))return false;
-  const observed=notes.filter(r=>r.ac===ac&&r.type==='visual');
-  if(observed.length!==1||observed[0].decision!=='confirmed')return false;
-  const record=observed[0];
-  try{
-   return path.isAbsolute(record.file)&&normalizeEvidence(record,plan,path.dirname(record.file)).sha256===record.sha256;
-  }catch{return false;}
+  return validVisual(ac,plan,notes);
  }
  if(!types?.includes('human'))return false;
  // A verbatim screen-identity criterion is not a generic approval request.
@@ -273,17 +274,18 @@ function humanGate(entry,plan,review,notes){
 
 function reviewRejected(review,plan,id,notes){
  const blockers=review.blocking_criteria??[];
- if(!Array.isArray(blockers))return true;
+ if(!Array.isArray(blockers)||review.review_format===2&&blockers.length)return true;
  if(review.verification_id!==undefined&&review.verification_id!==id)return true;
  if(review.verdict==='pass')return blockers.length>0;
  if(review.verdict!=='decision'||!id||review.verification_id!==id||!blockers.length)return true;
  return !blockers.every(entry=>humanGate(entry,plan,review,notes));
 }
 
-export function decision(state,{current,review,records=[],studioError}={}){
+export function decision(state,{current,review,records=[],studioError,approvals={}}={}){
  const missing=[], add=(type,reason,ac)=>missing.push({...(ac?{ac}:{}),type,reason});
  let failed=false,blocked=false;
  const plan=state.plan,v=state.verify;
+ const gates=v&&current&&v.ok?localGates(state,records,review,approvals):[];
  if(studioError){blocked=true;add('studio',studioError);}
  for(const source of plan.execution.sources??[]){
   if(source.required&&source.status!=='verified'){blocked=true;add('source','SOT_UNAVAILABLE:'+source.source+(source.state?':'+source.state:''));}
@@ -300,6 +302,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
   add('verification',failed?'CHECK_FAILED':'CHECK_UNAVAILABLE');
  }
  if(v&&current&&v.ok){
+  if(v.check_results?.some(r=>r.exit_code!==0)){failed=true;add('verification','CHECK_FAILED');}
   const notes=records.filter(r=>r.verification_id===v.id);
   if(v.structure?.enforcement){
    const policy=v.structure.enforcement;
@@ -310,23 +313,11 @@ export function decision(state,{current,review,records=[],studioError}={}){
     else if(manual?.decision!=='confirmed'){blocked=true;add('structure','STRUCTURE_UNKNOWN');}
    }
   }
-  for(const [ac,needed] of Object.entries(plan.execution.evidence)){
-   for(const type of needed){
-    const record=notes.find(r=>r.ac===ac&&r.type===type);
-    const confirmation=type==='human'&&v.id&&review?.verification_id===v.id?review.confirmations?.[ac]:undefined;
-    if(record?.decision==='rejected'||confirmation?.status==='rejected'){failed=true;add(type,'OBSERVATION_REJECTED',ac);continue;}
-    if(type==='human'){
-     const observed=record?.decision==='confirmed'&&record.by==='user'&&text(record.observation);
-     const confirmed=confirmedByUser(confirmation,v.id);
-     if(!observed&&!confirmed)add(type,'OBSERVATION_MISSING',ac);
-     continue;
-    }
-    if(!record){add(type,'OBSERVATION_MISSING',ac);continue;}
-    if(record.file){
-     try{if(fileHash(record.file)!==record.sha256)throw Error('changed');}
-     catch{add(type,'EVIDENCE_CHANGED',ac);}
-    }
-   }
+  for(const {ac,type,status,identity} of gates){
+   if(status==='confirmed')continue;
+   if(status==='rejected'){failed=true;add(type,'OBSERVATION_REJECTED',ac);}
+   else if(status==='conflict'){blocked=true;add(type,'EVIDENCE_CONFLICT',ac);}
+   else add(type,status==='changed'?'EVIDENCE_CHANGED':identity?'PROJECT_APPROVAL_REQUIRED':'OBSERVATION_MISSING',ac);
   }
   if(plan.execution.hybrid?.implementation==='subagent'&&!notes.some(r=>r.type==='delegation'))add('delegation','DELEGATION_MISSING');
   if(plan.execution.mode==='EXPERIMENT'&&!notes.some(r=>r.type==='experiment_result'))add('experiment','EXPERIMENT_RESULT_MISSING');
@@ -336,6 +327,7 @@ export function decision(state,{current,review,records=[],studioError}={}){
   else{
    const request=review.verification_id===v.id&&pairRequest(review,plan);
    const extra=validated.get(review);
+   const typed=review.verification_id===v.id&&structuredDecision(review,plan,ac=>validVisual(ac,plan,notes));
    if(request&&!extra){
     blocked=true;
     add('review','PAIR_EVIDENCE_REQUIRED');
@@ -343,7 +335,8 @@ export function decision(state,{current,review,records=[],studioError}={}){
     if(extra.verdict!=='pass'||extra.blocking_criteria.length||extra.findings.length){
      failed=true;add('review','SUPPLEMENT_REJECTED');
     }
-   }else if(reviewRejected(review,plan,v.id,notes)){failed=true;add('review','REVIEW_REJECTED');}
+   }else if(typed&&typed!=='RESOLVED'&&typed!=='REVIEW_REJECTED'){blocked=true;add('review',typed);}
+   else if(typed==='REVIEW_REJECTED'||!typed&&reviewRejected(review,plan,v.id,notes)){failed=true;add('review','REVIEW_REJECTED');}
    for(const f of review.findings??[]){
     if(['blocker','critical','major'].includes(f.severity)){
      if(!['dismissed','contract_misread'].includes(f.disposition)||!text(f.reason)){
@@ -360,5 +353,5 @@ export function decision(state,{current,review,records=[],studioError}={}){
  const status=failed?'FAILED':blocked?'BLOCKED':missing.length?'PENDING':'DONE';
  const request=review&&review.verification_id===v?.id&&pairRequest(review,plan);
  const supplement=request?{...request,verdict:validated.get(review)?.verdict??null}:undefined;
- return {...(supplement?{supplement}:{}),task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,backlog:followUps(review),next:missing[0]?.reason??null};
+ return {authorities:authorities(plan),gates,...(supplement?{supplement}:{}),task_id:state.task_id,verify_ok:v?.ok===true,done:status==='DONE',status,missing,backlog:followUps(review),next:missing[0]?.reason??null};
 }

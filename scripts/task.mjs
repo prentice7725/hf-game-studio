@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {authorities} from './lib/approval-engine.mjs';
+import {approvalInputs,approvalHistory,projectApprovals,requestApproval,revokeApproval} from './lib/approval-ledger.mjs';
 import {cardBudget} from './lib/supplement-budget.mjs';
 // v2 작업 컨트롤러. Claude(리드)가 직접 구현하고, 전문가 모델은 consult.mjs로 읽기 전용으로 부른다.
 // hyperfusion에서 남긴 장치는 둘이다: red-first(시작 전에 수용 검사가 실패하는지 확인)와
@@ -11,7 +13,7 @@ import {cardBudget} from './lib/supplement-budget.mjs';
 //   verify TASK.json   정적·수용 검사 통과 + 범위 밖 변경 없음 + 검사 기준 파일 불변을 확인하고, 다른 계열 리뷰 명령을 알려 준다.
 //                      --base REV는 리뷰 기준 커밋(기본 start 때의 HEAD)을 바꾼다. 작업 도중 준비 변경을 따로 커밋했을 때 쓴다.
 //   hold   TASK.json   막힌 작업을 보류로 남긴다(--reason 필수). 다시 하려면 start --restart.
-// 사용법: node scripts/task.mjs <plan|start|check|verify|hold|evidence|finish> <TASK.json> [--repo DIR] [--host claude|codex|agy|gemini] [--restart] [--base REV] [--reason TEXT] [--json]
+// 사용법: node scripts/task.mjs <plan|start|check|verify|hold|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host claude|codex|agy|gemini] [--restart] [--base REV] [--reason TEXT] [--json]
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
@@ -537,6 +539,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
   ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
  if(execution){
+  planned.authorities=authorities(planned);
   planned.unclassified=unclassified(planned);
   if(planned.unclassified.length)warn('증거 유형 또는 수용 검사 연결 필요: '+planned.unclassified.join(', '));
  }
@@ -756,9 +759,12 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  }
  if(state.contract&&Object.entries(hashFiles(repo,p.criteria_files)).some(([f,d])=>d!==(state.criteria_before[f]??null)))fail('PLAN_CHANGED: 검사 기준 파일 변경');
  const reuse=state.contract&&p.execution.review!=='self'&&checks===runChecks;
+ const targets=p.execution?.approvals;
+ const pinned=targets&&contractHash(approvalInputs(repo,targets));
  const context=reuse?checkContext(repo,env):null;
  const prior=reuse?verificationIdentity(repo,{...state,verify:{base:base??state.head}},git):null;
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ if(targets&&contractHash(approvalInputs(repo,targets))!==pinned)fail('APPROVAL_INPUT_CHANGED_DURING_CHECKS');
  const static_failed=static_results.filter(r=>!passed(r)).map(r=>r.command);
  const failed=results.filter(r=>!passed(r)).map(r=>r.command);
  const errors=[];
@@ -823,7 +829,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   ...(state.verify.review_reuse?{review_reuse:{from:state.verify.review_reuse.from,observations:state.verify.review_reuse.observations,png_count:state.verify.review_reuse.png_count??0}}:{}),
   ...(state.verify.reuse_held?{reuse_held:state.verify.reuse_held}:{}),
   preflight_command:review.replace(' review --task ',' preflight --task ')+(p.execution.hybrid?'':' --reviewer auto'),
-  preflight:evidenceSummary(state,null,null,null)
+  preflight:evidenceSummary(state,null,null,null,false,false,{approvals:projectApprovals(state,homeDir(env)),review:matchingReview(state,path.join(homeDir(env),'reviews'))})
  }:{};
  if(preflight.preflight)Object.assign(state.verify,{preflight_command:preflight.preflight_command,preflight:preflight.preflight});
  writeState(state,env);
@@ -841,7 +847,9 @@ function verificationSnapshot(repo,state,git){
  return {...current,paths:[...new Set([...tracked,...current.untracked,...Object.keys(state.dirty_before??{})])].sort()};
 }
 function verificationDigest(state,head,files,criteria){
- return contractHash({head,base:state.verify.base,plan:state.contract.plan_sha256,files,criteria});
+ const targets=state.plan.execution?.approvals;
+ const inputs=targets?approvalInputs(state.repo,targets):undefined;
+ return contractHash({head,base:state.verify.base,plan:state.contract.plan_sha256,files,criteria,...(targets?{inputs}:{})});
 }
 export function verificationIdentity(repo,state,git=gitOut){
  const current=verificationSnapshot(repo,state,git);
@@ -875,7 +883,21 @@ export function recordEvidence(input,{repo=process.cwd(),root=STUDIO_ROOT,env=pr
  }
  return item;
 }
-export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){
+export function approvalCommand(cmd,input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut,ac,id,reason}={}){
+ const home=homeDir(env);
+ if(cmd==='approval-history')return approvalHistory(repo,home);
+ if(cmd==='approval-revoke')return revokeApproval(repo,home,id,reason);
+ if(!['approval-request','approval-approve'].includes(cmd)||cmd==='approval-approve'&&!id)fail('APPROVAL_REQUEST_REQUIRED');
+ const {state,current}=executionState(input,{repo,env,root,host,git});
+ if(!current||!state.verify.ok||state.held)fail('VERIFICATION_CHANGED');
+ checkSession(state,home,env,{working:true});
+ const review=matchingReview(state,path.join(home,'reviews'));
+ if(review?.confirmations?.[ac]?.status==='rejected'||state.observations?.some(r=>
+    r.ac===ac&&r.type==='human'&&r.verification_id===state.verify.id&&r.decision==='rejected'))fail('OBSERVATION_REJECTED');
+ return requestApproval(state,home,ac,cmd==='approval-approve'?id:undefined,reason);
+}
+
+export function finish(input,{reconcile=false,repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){
  try{
   const {state,current}=executionState(input,{repo,env,root,host,git});
   const review=state.verify?.id?matchingReview(state,path.join(homeDir(env),'reviews')):undefined;
@@ -889,7 +911,20 @@ export function finish(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.en
     assertIntegrated(state);
    }catch(e){studioError=e.message;}
   }
-  const result=decision(state,{current,review,records:state.observations,studioError});
+  const approvals=current&&state.verify.ok?projectApprovals(state,homeDir(env)):{};
+  const result=decision(state,{current,review,records:state.observations,studioError,approvals});
+  if(reconcile)result.reconciliation={
+   verification_id:state.verify?.id,current,plan_sha256:state.contract.plan_sha256,
+   review_sha256:review?contractHash(review):null,original_verdict:review?.verdict??null,
+   blocker_format:review?.blocking_criteria?.length?(review.blocking_criteria.every(e=>typeof e==='string')?'legacy':'structured'):null,
+   approvals:Object.entries(approvals).filter(([,v])=>v.id).map(([ac,v])=>({ac,id:v.id,from:v.verification_id})),
+   assessment:!current||!state.verify.ok?'STALE_OR_FAILED':!review?'NO_EXTERNAL_REPORT':
+    result.missing.some(m=>m.type==='review')?'REVIEW_UNRESOLVED':
+    result.done?'SATISFIED':'OTHER_REQUIREMENTS_PENDING',
+   evidence:result.gates.map(({ac,type,status,identity,approval})=>({ac,type,status,identity,approval})),
+   findings:(review?.findings??[]).map(({id,severity,disposition})=>({id,severity,disposition})),
+   remaining:result.missing,read_only:true
+  };
   if(result.supplement&&!state.campaign?.session){
    const limit=state.campaign?.calls??state.plan.execution.budget?.calls;
    if(Number.isSafeInteger(limit)){
@@ -949,7 +984,7 @@ function parseArgs(args){
  for(let i=0;i<args.length;i++){
   const a=args[i];
   if(a==='--repo'){o.repo=args[++i];if(o.repo===undefined)fail('--repo에 값이 필요함');}
-  else if(a==='--base'||a==='--reason'||a==='--host'||a==='--record'){o[a.slice(2)]=args[++i];if(o[a.slice(2)]===undefined)fail(`${a}에 값이 필요함`);}
+  else if(a==='--ac'||a==='--id'||a==='--base'||a==='--reason'||a==='--host'||a==='--record'){o[a.slice(2)]=args[++i];if(o[a.slice(2)]===undefined)fail(`${a}에 값이 필요함`);}
   else if(a==='--restart')o.restart=true;
   else if(a==='--json')o.json=true;
   else if(a.startsWith('--'))fail(`알 수 없는 인자: ${a}`);
@@ -986,7 +1021,7 @@ function withReview(data,repo,id){
 
 function main(){
  const [cmd,file]=process.argv.slice(2),a=parseArgs(process.argv.slice(4));
- if(!['plan','start','check','verify','hold','evidence','finish'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|evidence|finish> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
+ if(!['plan','start','check','verify','hold','evidence','finish','reconcile','approval-request','approval-approve','approval-history','approval-revoke'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
  const repo=path.resolve(a.repo??process.cwd()),input=JSON.parse(fs.readFileSync(file,'utf8')),warn=m=>console.error('경고: '+m);
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='plan'||cmd==='start'))warn(hostWarning(resolved));
@@ -1027,8 +1062,12 @@ function main(){
   console.log(JSON.stringify(withReview(item,repo,input.task_id),null,2));
   return 0;
  }
- if(cmd==='finish'){
-  const result=finish(input,{repo,host});
+ if(cmd.startsWith('approval-')){
+  console.log(JSON.stringify(approvalCommand(cmd,input,{repo,host,ac:a.ac,id:a.id,reason:a.reason}),null,2));
+  return 0;
+ }
+ if(cmd==='finish'||cmd==='reconcile'){
+  const result=finish(input,{repo,host,reconcile:cmd==='reconcile'});
   console.log(JSON.stringify(result,null,2));
   return {DONE:0,FAILED:1,BLOCKED:2,PENDING:3}[result.status];
  }

@@ -1132,3 +1132,87 @@ test('finish reuses a saved DECISION and user evidence without rewriting the ver
  fs.writeFileSync(path.join(dir,'out.txt'),'a different build');
  assert.equal(finish(input,opts).status,'BLOCKED');
 });
+
+test('M19 project approval crosses cards and worktrees only for identical scope, files and context',async t=>{
+ const {approvalCommand}=await import('../scripts/task.mjs');
+ const {dir,git,env}=gameRepo(t),opts={repo:dir,env};
+ const card=(task_id,scope='battle HUD')=>codeTask({task_id,success_criteria:['AC1: output','AC2: selected design'],
+  acceptance_map:{AC1:[RED]},execution:{version:1,review:'cross_family',evidence:{AC2:['human']},
+   approvals:{AC2:{kind:'screen',scope,files:['out.txt'],context:['design/gdd.md']}}}});
+ const input=card('first');
+ const run=(task,where)=>{
+  start(task,where);
+  fs.writeFileSync(path.join(where.repo,'out.txt'),'accepted content');
+  const result=verify(task,where);
+  assert.ok(result.ok);
+  return result;
+ };
+ const first=run(input,opts);
+ assert.equal(first.preflight.ready,false);
+ const cmd=(c,extra={})=>approvalCommand('approval-'+c,input,{...opts,ac:'AC2',...extra});
+ const request=cmd('request');
+ assert.equal(request.transfer_approved,false);
+ assert.throws(()=>cmd('approve',{id:'not-approved',reason:'ok'}),/REQUEST_CHANGED/);
+ assert.throws(()=>cmd('approve',{id:request.id}),/REASON_REQUIRED/);
+ const grant=cmd('approve',{id:request.id,reason:'approved for this scope'});
+ assert.throws(()=>cmd('approve',{id:request.id,reason:'ok'}),/ALREADY_ACTIVE/);
+ assert.equal(cmd('history').length,1);
+ const other=path.join(path.dirname(dir),path.basename(dir)+'-linked');
+ git('worktree','add','--detach',other,'HEAD');
+ t.after(()=>fs.rmSync(other,{recursive:true,force:true}));
+ const task=card('second'),where={repo:other,env};
+ fs.writeFileSync(path.join(other,'other.txt'),'baseline');
+ const second=run(task,where);
+ const {projectApprovals}=await import('../scripts/lib/approval-ledger.mjs');
+ const original=JSON.parse(fs.readFileSync(stateFile(input.task_id,env),'utf8'));
+ const changed=structuredClone(original);
+ changed.plan.execution.approvals.AC2.scope='title screen';
+ assert.equal(projectApprovals(changed,env.HFGS_HOME).AC2.id,undefined);
+ const different=gameRepo(t);
+ fs.writeFileSync(path.join(different.dir,'out.txt'),'accepted content');
+ assert.equal(projectApprovals({...original,repo:different.dir},env.HFGS_HOME).AC2.id,undefined);
+ assert.equal(second.preflight.ready,true);
+ assert.equal(second.preflight.local[0].approval,grant.id);
+ const state=JSON.parse(fs.readFileSync(stateFile(task.task_id,env),'utf8'));
+ const saved={kind:'review',task_id:task.task_id,repo:state.repo,base:state.verify.base,verification_id:state.verify.id,
+  coverage:'FULL',author_family:'anthropic',reviewer_family:'openai',verdict:'decision',findings:[],
+  criteria:task.success_criteria,blocking_criteria:[{criterion:'AC2',category:'IDENTITY_CHECK',pair:0,description:'compare'}]};
+ const file=path.join(env.HFGS_HOME,'reviews','local.json');
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(file,JSON.stringify(saved));
+ const reconcile=()=>finish(task,{...where,reconcile:true});
+ const result=reconcile();
+ const cliFile=path.join(env.HFGS_HOME,'second.json');
+ fs.writeFileSync(cliFile,JSON.stringify(task));
+ const cli=JSON.parse(execFileSync(process.execPath,[path.join(STUDIO_ROOT,'scripts/task.mjs'),'reconcile',cliFile,'--repo',other,'--json'],{env,encoding:'utf8'}));
+ assert.deepEqual(cli,JSON.parse(JSON.stringify(result)));
+ assert.equal(result.status,'DONE',JSON.stringify(result.missing));
+ assert.equal(result.reconciliation.approvals[0].id,grant.id);
+ assert.equal(result.reconciliation.original_verdict,'decision');
+ assert.deepEqual(reconcile(),result);
+ assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(saved));
+ assert.equal(fs.existsSync(path.join(env.HFGS_HOME,'calls')),false);
+ const preview=()=>review({...reviewInputFromTask(task.task_id,{env}),reviewer:'codex',preflight:true},{env,invoke:assert.fail});
+ assert.equal(preview().ready,true);
+ assert.equal(preview().completion.status,'DONE');
+ const context=path.join(other,'design/gdd.md'),before=fs.readFileSync(context);
+ fs.appendFileSync(context,'layout change');
+ assert.equal(reconcile().status,'BLOCKED');
+ fs.writeFileSync(context,before);
+ fs.writeFileSync(path.join(other,'out.txt'),'different');
+ assert.equal(reconcile().status,'BLOCKED');
+ fs.writeFileSync(path.join(other,'out.txt'),'accepted content');
+ assert.equal(reconcile().status,'DONE');
+ assert.equal(cmd('revoke',{id:grant.id,reason:'withdrawn'}).action,'revoke');
+ assert.equal(preview().ready,false);
+ assert.equal(reconcile().status,'PENDING');
+ assert.equal(reconcile().missing[0].reason,'PROJECT_APPROVAL_REQUIRED');
+ assert.throws(()=>cmd('approve',{id:request.id,reason:'replay'}),/REQUEST_CHANGED/);
+ assert.equal(cmd('history').length,2);
+ const {DatabaseSync}=await import('node:sqlite');
+ const db=new DatabaseSync(path.join(env.HFGS_HOME,'approvals',grant.project,'history.sqlite'));
+ db.exec("UPDATE decisions SET body='{}' WHERE seq=1");
+ db.close();
+ assert.equal(reconcile().status,'BLOCKED');
+ assert.throws(()=>cmd('history'),/APPROVAL_HISTORY_CHANGED/);
+});

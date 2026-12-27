@@ -1,3 +1,4 @@
+import {validBlocker} from './approval-engine.mjs';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -89,10 +90,19 @@ const legacy=['AC3: 승인된 C안 원본 픽셀이 제공되지 않아 전환 �
 export function pairRequest(report,plan){
  const entries=report?.blocking_criteria;
  if(report?.verdict!=='decision'||!report.verification_id||!Array.isArray(entries)||!entries.length)return;
+ if(entries.some(e=>typeof e!==typeof entries[0])||report.review_format===2&&typeof entries[0]==='string')return;
  const old=JSON.stringify(entries)===JSON.stringify(legacy);
  if(old&&(!plan.execution.evidence?.AC3?.includes('visual')||!plan.execution.evidence?.AC4?.includes('human')))return;
  const needs=[];
  for(const line of entries){
+  if(validBlocker(line)&&line.category==='EVIDENCE_MISSING'&&line.pair){
+   const {criterion:ac,pair}=line;
+   if(!plan.execution.evidence?.[ac]?.some(t=>t==='visual'||t==='human')||
+      !report.review_evidence?.frames?.some(f=>f.pair===pair&&f.role==='current'&&f.ac.includes(ac))||
+      needs.some(n=>n.ac===ac&&n.pair===pair))return;
+   needs.push({ac,pair});
+   continue;
+  }
   const match=typeof line==='string'&&(old?/^(AC\d+):/.exec(line):/^(AC[1-9]\d{0,3}): PAIR_EVIDENCE_REQUIRED P([1-9]\d{0,2})$/.exec(line));
   if(!match||!plan.execution.evidence?.[match[1]]?.some(t=>t==='visual'||t==='human'))return;
   const ac=match[1],pair=old?null:Number(match[2]);

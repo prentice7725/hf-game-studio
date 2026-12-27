@@ -72,7 +72,7 @@ node $consult preflight --task $taskId
 
 자동 리뷰가 없을 때 verify가 출력하는 `consult.mjs review --task <task_id>`를 돌린다(셸 무관). 저장소·기준 커밋·수용 기준·정적 검사·수용 검사는 verify가 남긴 작업 기록에서 읽는다. 리뷰어(기본 Codex)는 작성자의 요약·주장 없이 diff, 바뀐 파일, 스크립트가 직접 돌린 검사 결과만 본다. 지적마다 `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`로 처분을 남기고, act는 고쳐서 다시 verify → review. Argon이 쓴 글은 `--author agy --author-model gemini-4-argon-high`로 적는다(Claude가 다른 계열이므로 리드가 직접 보거나 `--reviewer codex`). 사람이 확인할 기준(소리, 보이는 모양)이 있으면 판정이 `decision`으로 끝난다. 사용자가 실행해 확인하면 같은 dispose에 `"AC5=confirmed:들어 봄"`(아니면 `"AC5=rejected:이유"`)을 남긴다. 리뷰가 도는 동안에는 같은 저장소의 파일을 고치지 않는다(바뀌면 consult가 답을 버린다). 다음 작업은 이 작업의 커밋을 사용자에게 물은 뒤 start한다. 커밋하지 않은 앞 작업의 변경은 다음 리뷰 diff에 섞여, 리뷰어가 남의 변경으로 판단한다(예: 규칙만 고친 작업의 `no_visual_check`를 다음 작업의 화면 변경 때문에 틀렸다고 봄).
 
-시각 관찰만 요구한 기준에 검토자가 `AC3: HUMAN_CONFIRMATION_REQUIRED`처럼 정확한 코드로 사용자 확인을 요청했다면, 같은 검증본의 해당 기준에 리드의 유효한 PNG 관찰과 사용자의 명시적 확인 처분이 모두 있어야 한다. 두 기록이 이미 있으면 원본 보고서를 유지하고 `task.mjs finish`부터 다시 실행한다. 기술적 차단이나 미해결 중대 지적은 별도로 해결한다.
+기존 보고서에서 시각 관찰만 요구한 기준에 검토자가 `AC3: HUMAN_CONFIRMATION_REQUIRED`처럼 정확한 코드로 사용자 확인을 요청했다면, 같은 검증본의 해당 기준에 리드의 유효한 PNG 관찰과 사용자의 명시적 확인 처분이 모두 있어야 한다. 두 기록이 이미 있으면 원본 보고서를 유지하고 `task.mjs finish`부터 다시 실행한다. 기술적 차단이나 미해결 중대 지적은 별도로 해결한다.
 
 - **리뷰:** `node $HFGS/scripts/consult.mjs review --task <task_id>`. verify가 이 명령을 출력하고, 리뷰는 verify를 통과한 작업 기록(그때의 plan과 `--base`)을 읽는다. 작업 밖에서 리뷰할 때만 `--repo $REPO --base <커밋> --criteria "AC1: ..." --check "<검사 명령>"`을 직접 쓴다. 기본 리뷰어는 작성자와 계열이 다른 첫 전문가다(Claude·Google 계열 리드면 Codex(Sol), Codex 리드면 Claude(Opus)). `--reviewer codex|claude|agy`로 바꾼다. 작성자와 같은 계열의 리뷰어는 거절한다. 리드가 아닌 모델이 쓴 변경이면 `--author codex|claude|agy|gemini`, agy가 썼으면 `--author-model`까지 적는다. pass면 종료 코드 0, 아니면 1. 줄 번호 있는 blocker·major 지적이 없는 redo는 권고로만 본다. 용량 초과(`at capacity`)·과부하 같은 일시 오류는 한 번 다시 부르고, 또 실패하면 다른 계열로 바꾸라고 알린다(글쓰기도 같다).
 - **처분:** `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`(act, consider, noted, dismissed, contract_misread). 기각과 계약 오독에는 이유가 필요하다. `consult.mjs stats`가 리뷰어별로 쓸모 있는 지적 비율과 쓴 토큰·비용·시간을 보여 준다. 큰 변경의 리뷰나 긴 글은 `--timeout-minutes N`(1~120, 기본 리뷰 20·글 30)으로 호출 시간 제한을 늘린다.
@@ -125,6 +125,27 @@ node $consult preflight --task $taskId
 }
 ```
 
+### M19 구조화 검토
+
+새 검토의 `review_format`은 2다. `blocking_criteria`의 각 항목에 수용 기준 ID, 분류, 쌍 번호, 설명을 기록한다. 설명은 표시용이며 승인과 종료의 근거로 해석하지 않는다.
+
+```json
+{"criterion":"AC4","category":"HUMAN_CONFIRMATION","pair":0,"description":"사용자가 선택한 화면 확인"}
+```
+
+| 분류 | 처리 |
+|---|---|
+| `HUMAN_CONFIRMATION` | 계약상 사용자 판단은 유효한 로컬 확인을 조회한다. 시각 전용 기준은 직접 관찰과 동일 검증본의 사용자 확인 처분이 모두 필요하다. |
+| `IDENTITY_CHECK` | 해당 AC에 명시한 프로젝트 승인과 실제 파일·맥락의 지문을 대조한다. 계약에 없는 동일성 판정은 허용하지 않는다. |
+| `EVIDENCE_MISSING` | 번호가 있는 화면 쌍의 경우 원래 목록과 연결된 현재 화면을 확인한 뒤 기존 보완 절차를 따른다. 그 외 누락은 보류한다. |
+| `TECHNICAL_DEFECT` | 기술 결함으로 처리한다. 사용자 확인으로 해제하지 않는다. |
+| `UNKNOWN` | 판단 근거를 더 확인할 때까지 보류한다. |
+| `ADVISORY` | 일반 개선 제안은 minor·nit 지적에 기록하고 후속 목록에 남긴다. 차단 목록에 권고가 들어오면 판정 모순으로 보류한다. |
+
+쌍 번호는 비교 증거가 누락된 경우에만 양수이며 그 외에는 0이다. `redo`, 미해결 중대 지적, 거절, 서로 다른 검증본은 계속 차단한다. 새 응답에 자유 문장만 담긴 차단 목록은 수용하지 않는다. 기존 보고서는 원본을 보존하고 [재판정](task.md#m19-승인과-재판정)으로 확인한다.
+
+`consult.mjs preflight`의 `ready`는 전송 준비 여부다. `completion`은 현재 증거로 예상한 종료 상태와 남은 조건이다. 외부 검토가 아직 없으면 전송 준비가 끝나도 종료 조건이 남아 있다. 검토 직전에 파일과 승인 상태를 다시 확인한다. 일반 검토 요청에는 AC별 담당 범위와 사용자 판단의 확인 상태만 추가하며 장부·대화·승인 근거·맥락 파일 목록은 추가하지 않는다. 보완 검토는 요청받은 화면 쌍만 보낸다.
+
 ### M18.2 화면 쌍과 보완 검토
 
 화면을 비교할 때는 아래처럼 `files`에 두 항목을 연속으로 둔다. 역할을 포함한 최종 목록의 SHA-256을 확인한다. 일반 단일 화면 목록도 그대로 사용할 수 있다.
@@ -138,7 +159,7 @@ node $consult preflight --task $taskId
 
 - 첫 화면은 채택본 `adopted` 또는 비교용 대안 `reference`, 두 번째는 현재 촬영본 `current`다. 대안을 채택본으로 취급하지 않는다. 각 쌍은 1~999 사이의 고유 번호를 쓰고 장면·실제 PNG 해상도·기준이 일치해야 한다. `ac`는 visual 또는 human 기준 한 개나 최대 8개의 배열이다.
 - `scene`은 battle, transition, hud, menu, results, dialogue, gameplay, dense, late, handoff 중 하나다. 두 촬영이 같은 바이트여도 서로 다른 파일로 기록한다. 같은 파일을 두 번 등록할 수 없다. 외부에는 프레임 번호, 해시와 제한된 분류만 표시한다. 자유 문구나 원본 경로를 라벨에 적지 않는다.
-- `AC3: PAIR_EVIDENCE_REQUIRED P1`은 비교 증거 누락, `AC3: HUMAN_CONFIRMATION_REQUIRED`는 사용자 판단 요청이다. 결함과 섞인 문장이나 임의의 서술은 보완 대상으로 자동 분류하지 않는다. 구형 보고서에서는 알려진 C안 AC3·AC4 문구 두 개가 정확히 함께 있는 경우에만 쌍 번호를 미지정으로 둔다.
+- 기존 형식의 `AC3: PAIR_EVIDENCE_REQUIRED P1`은 비교 증거 누락, `AC3: HUMAN_CONFIRMATION_REQUIRED`는 사용자 판단 요청이다. 결함과 섞인 문장이나 임의의 서술은 보완 대상으로 자동 분류하지 않는다. 구형 보고서에서는 알려진 C안 AC3·AC4 문구 두 개가 정확히 함께 있는 경우에만 쌍 번호를 미지정으로 둔다.
 - `finish`가 `PAIR_EVIDENCE_REQUIRED`를 반환하면 `supplement.parent`, `needs`, 표시된 경우 `card_remaining`을 확인한다. 남은 한도가 없으면 발송을 중단한다. 단독 작업은 아래 M18.3 절차로 보완 예산을 요청할 수 있다. 기존 사용자 확인, 원 판정 수정, 전체 검토 반복으로 대체하지 않는다.
 
 **보완은 자동 발송하지 않는다.** 유효한 M18 전결과 원래의 검증 ID·모델·프로젝트·카드 예산을 유지한다. 별도 목록 최상위에 `"supplement_of":"<parent 전체 해시>"`를 추가하고 요청받은 채택본과 현재 촬영본만 넣는다. 기존 쌍 번호가 있으면 현재 화면의 해시와 장면·해상도를 그대로 유지한다. 원본 에셋, 지표 JSON, 다른 쌍과 코드 묶음은 보내지 않는다.
