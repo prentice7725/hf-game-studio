@@ -40,6 +40,28 @@ node "$HFGS/scripts/review-policy.mjs" revoke <현재-ID>
 4. 여러 화면과 지표는 기존 정제된 목록을 `$HFGS_HOME/review-evidence/<task_id>/<verification_id>/manifest.json`에 두거나 `--evidence FILE`로 지정한다. 명시한 목록, 표준 위치, 시각 관찰 순서로 선택한다. 목록의 수신처·검증 ID·파일 해시가 일치해야 하며 전송 직전 다시 대조한다. 전결 범위 안에서는 `--approve-evidence`를 반복 입력하지 않는다. 명시한 승인 해시는 여전히 강제한다.
 5. 전결 리뷰는 임시 디렉터리와 검증된 묶음만 사용한다. 필수 파일 누락, 비공개 경로, 정본 발췌 미승인, 증거 누락 또는 해시 불일치는 보류한다. 원본 로그·자유 입력·저장 파일을 전송 자료로 넣지 않는다. 작업표의 역할 권한과 전결 철회는 별도로 유지한다. 호스트 앱 자체의 권한 확인은 그대로 적용된다.
 
+### M19.7 프로젝트 반복 전송 동의
+
+기존 전결을 반복 전송에 대한 사용자 답변으로 소급 해석하지 않는다. 게임 저장소에서 활성 전결의 수신처별 모델, 비공개 소스와 변경분, 설계 발췌, 채택 PNG 메타데이터, 검사·수용 기준·판단 상태, 허용된 화면과 지표, 예산과 만료일을 먼저 제시한다. 이후 세션 및 변경된 검증본에도 같은 범위의 검토를 허용하는지 명시적으로 확인한다. 작업 폴더 접근, 원본 에셋, 비밀정보와 개인 자료는 제외한다. 보완 검토는 여전히 별도 목록 동의가 필요하다.
+
+```powershell
+$policyCli = "$HFGS/scripts/review-policy.mjs"
+$expiry = 'until-revoked' # 또는 UTC 형식 2027-06-01T00:00:00.000Z
+node $policyCli consent-plan $expiry
+# 위 범위를 승인한 실제 답변 확인 후에만 실행
+node $policyCli consent $expiry $scopeSha256 $userReplyUuid
+node $policyCli status
+node $policyCli history
+```
+
+`$scopeSha256`은 제시한 계획의 `scope_sha256`이다. UUID는 실제 사용자 응답이나 그 응답을 보관한 감사 기록의 식별자다. 임의 생성하거나 다른 동의를 재사용하지 않는다. 참조가 없으면 등록하지 않는다. 참조와 해시는 담당자의 로컬 기록이며 사용자의 전자서명이 아니다. 대화 원문을 수집하지 않는다. 등록 시점부터 새 증명서는 허용 범주와 요청 범주, 동의 시각·참조와 범위 해시를 호스트에만 제시한다. 기존 증명서는 다시 준비한다. 만료 시 중단한다. 철회는 `node $policyCli revoke $grantId`로 전결과 동의를 함께 중단한다. 갱신할 때 새 전결과 새 답변이 필요하다.
+
+**Codex가 실행 전에 거절한 경우** 스크립트는 거절 이벤트를 직접 받지 못한다. 담당 세션은 원래의 준비 JSON(verify의 project_review 포함 가능)을 저장소 밖에 보존하고 다음 순서를 따른다.
+
+1. `node $policyCli host-hold $preparedJson`으로 기록한다. `ask_user=true`인 최초 담당만 거절 사유, 자료와 수신처를 설명하고 필요한 1회 동의를 묻는다. 다른 세션은 `HOST_CONSENT_REQUIRED`에서 기다린다. 사용자가 거절하거나 답하지 않으면 중단한다.
+2. 해당 전송을 명시적으로 승인한 경우에만 `node $policyCli host-answer $preparedJson $oneTimeReplyUuid`로 별도 답변을 기록한다. 같은 조건으로 다시 준비하고 새 심사 사유를 사용한다. 실제 발송은 호스트가 허용한 경우에만 가능하다.
+3. 예산 등으로 증명서가 달라지면 `HOST_CERTIFICATE_CHANGED`에서 새 범위를 확인하고 새 준비 JSON으로 보류를 기록한다. 기존 답변은 이전하지 않는다. 답변 후 다시 거절되면 같은 JSON으로 host-hold를 기록하고 `HOST_REJECTED`에서 중단한다. 거절을 우회하거나 자동 재시도하지 않는다.
+
 ### M19.6 Codex 전결 심사용 증명서
 
 Codex 세션에서 외부 검토를 실행하기 전, 먼저 전송 범위를 확인한다. `on_verify`가 켜져 있고 실제 Codex 스레드가 감지되면 `verify`와 `evidence`가 자동으로 전송 준비를 수행한다. `project_review.status`가 `AWAITING_HOST_REVIEW`이면 아직 외부 호출이나 예산 차감이 발생하지 않았다. 수동 `review`와 `supplement`도 같은 조건에서 증명서 없이 실행하면 준비 결과를 출력하고 종료 코드 2로 보류한다. 명시적 사전 검사는 다음과 같다.
