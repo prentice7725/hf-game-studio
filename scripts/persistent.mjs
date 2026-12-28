@@ -1,4 +1,5 @@
 // Codex drives implementation in its current thread. This runner owns transitions.
+import {processLock} from './lib/process-lock.mjs';
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,8 +78,7 @@ function execute(command,file,arg,options={},concurrent){
  if(command!=='status')guardIndependent(repo,homeDir(env),gitOut,contractHash);
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const lock=path.join(dir,'lock'),stateFile=path.join(dir,'state.json');
- fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
- const unlock=()=>fs.unlinkSync(lock);
+ const unlock=processLock(lock);
  // Publishing memories is independent of the existing execution and human gates.
  function withReviews(result){
   if(command!=='status'&&!['NEEDS_USER','CHECKPOINT','DONE'].includes(result.status))return result;

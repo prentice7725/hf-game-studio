@@ -1,3 +1,4 @@
+import {processLock} from './process-lock.mjs';
 import {checkSession} from './session-access.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,14 +97,14 @@ export function reviewAttempt(state,home,env,run,scope,projectGrant){
   if(file)throw Error('REVIEW_ALREADY_DISPATCHED');
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
   const lock=path.join(dir,'review.lock');
-  fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600});
+  const unlock=processLock(lock);
   try{
    const reason=limitReason(state,usage(state,home));
    if(reason)throw Error(reason);
    const index=reserveStudioCall(state,home,env,'review',scope,projectGrant);
    file=path.join(dir,String(index));
    entry=JSON.parse(fs.readFileSync(file,'utf8'));
-  }finally{fs.unlinkSync(lock);}
+  }finally{unlock();}
   return ()=>{fs.unlinkSync(file);file=null;};
  };
  try{
