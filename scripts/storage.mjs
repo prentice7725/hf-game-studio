@@ -1,3 +1,6 @@
+import {approvalHistory} from './lib/approval-ledger.mjs';
+import {layout,generation,storeIntermediate} from './lib/storage-layout.mjs';
+import {legacyAudit} from './lib/storage-audit.mjs';
 // M17. Inventory is read-only. Eligibility is an allow-list, never a glob
 // over project folders. Only the scheduler's own archived jobs can expire.
 import fs from 'node:fs';
@@ -39,8 +42,8 @@ function context(env,repo){
  const root=real(repo),dir=safe(home,'storage-v1');
  return {home,root,dir,env:{...env,HFGS_HOME:home},policy:contractHash({home,root,rules})};
 }
-function inventory(home,compare=false,treeOnly=false){
- const sizes=new Map();
+function inventory(home,compare=false,treeOnly=false,audit){
+ const sizes=new Map(),byTask=new Map(),packages=new Map();
  const groups=new Map(),trees=new Map(),scratch=[],types=new Map(),issues=[];
  let total=0,count=0,latest=fs.existsSync(home)?fs.statSync(home).mtimeMs:0;
  function visit(dir,parts=[],tree){
@@ -65,7 +68,10 @@ function inventory(home,compare=false,treeOnly=false){
      visit(file,names,child);continue;
     }
     const bytes=stat.size;
+    if(audit&&names[0].toLowerCase()===audit.group)audit.observe(name,stat);
     total+=bytes;count++;latest=Math.max(latest,stat.mtimeMs);
+    if(names[0]==='scratch-v1'&&names[1])byTask.set(names[1],(byTask.get(names[1])??0)+bytes);
+    if(names[0]==='packages-v1'&&names[1])packages.set(names[1],(packages.get(names[1])??0)+bytes);
     groups.set(names[0],(groups.get(names[0])??0)+bytes);
     const ext=path.extname(name).toLowerCase()||'(none)';
     if(compare&&['.png','.tar','.csv'].includes(ext)&&bytes>0&&bytes<=256*2**20&&!tree){
@@ -103,7 +109,7 @@ function inventory(home,compare=false,treeOnly=false){
    }catch{issues.push(name);}
   }
  }
- return {redundant,total,count,latest,groups:sorted(groups),types:sorted(types),trees,scratch,issues};
+ return {byTask,packages,redundant,total,count,latest,groups:sorted(groups),types:sorted(types),trees,scratch,issues};
 }
 
 // An archive may also represent an interrupted or cancelled campaign.
@@ -150,7 +156,11 @@ function project(ctx,t,key){
 function checkReferences(ctx,name){
  if(!ctx.bindings){
   const bindings=[];
-  for(const area of ['tasks','reviews','assets']){
+  if(fs.existsSync(safe(ctx.home,'approvals'))){
+   const decisions=approvalHistory(ctx.root,ctx.home);
+   bindings.push(JSON.stringify(decisions).replace(/\\+/g,'/').toLowerCase());
+  }
+  for(const area of ['tasks','reviews','assets','runs','review-evidence','campaigns','sessions-v1','review-png-v1']){
    const dir=safe(ctx.home,area);
    if(!fs.existsSync(dir))continue;
    function walk(folder){
@@ -158,8 +168,10 @@ function checkReferences(ctx,name){
      const file=safe(ctx.home,path.relative(ctx.home,path.join(folder,entry.name)));
      if(entry.isDirectory()){walk(file);continue;}
      if(!entry.name.toLowerCase().endsWith('.json'))continue;
-     const record=read(file);
+     const record=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+     if(!record)continue;
      const {repo,...rest}=record;
+     if(area==='sessions-v1'&&/^archive-/.test(entry.name)&&Array.isArray(rest.jobs))rest.jobs=rest.jobs.map(({path,...job})=>job);
      if(area==='tasks'&&!record.land)rest.repo=repo;
      const text=JSON.stringify(rest).replace(/\\+/g,'/').toLowerCase();
      if(/worktrees\/|scratch-v1\/|semantic\/e5-v1\/vectors\//.test(text))bindings.push(text);
@@ -209,6 +221,21 @@ function scratchFile(ctx,row,now){
  if(/^semantic\/e5-v1\/vectors\/[a-f0-9]{64}\/[a-f0-9]{64}\.json(?:\.[a-f0-9-]{36}\.tmp)?$/.test(name)){
   kind=name.endsWith('.tmp')?'temp':'cache';
  }else{
+  const build=/^scratch-v1\/([\w-]+)\/build\/([a-f0-9]{64})\/(.+)$/.exec(name);
+  if(build){
+   const [,owner,epoch,relative]=build;
+   requireSafe(/\.(?:dll|exe|pdb|deps\.json|runtimeconfig\.json|so|dylib)$/i.test(relative)&&
+    !/(?:approv|proof|evidence|verified|receipt|manifest|consent|checkpoint|review|adopt|승인|검증)/i.test(relative),'UNMANAGED');
+   const a=archived(ctx,owner);
+   requireSafe(generation(a.t)===epoch,'GENERATION_CHANGED');
+   requireSafe(Math.max(a.ended,row.latest)<=now-3*day&&row.bytes<=256*2**20,'RETENTION_OR_SIZE');
+   project(ctx,a.t,a.key);
+   checkReferences(ctx,name);
+   const content=fs.readFileSync(safe(ctx.home,name));
+   requireSafe(content.length===row.bytes,'FILE_CHANGED');
+   return {...row,kind:'build',action:'remove',id:owner,key:a.key,started:Date.parse(a.t.started_at),
+    verification:a.t.verify.id,sha256:hash(content)};
+  }
   const match=/^scratch-v1\/([\w-]+)\/(temp|cache|simulation|capture|backup)\/([^/]+)$/.exec(name);
   requireSafe(match,'UNMANAGED');
   [,id,kind]=match;
@@ -242,12 +269,47 @@ function code(e){
  const reason=String(e.message);
  return /^[A-Z_]+$/.test(reason)?reason:/dubious ownership|unsafe repository/i.test(reason)?'GIT_OWNERSHIP':'UNVERIFIED';
 }
-function preview(ctx,now,after=0,includeLanded=false){
- const scan=inventory(ctx.home,ctx.compare),candidates=[],held=[],duplicates=new Map();
+function taskWorkspace(ctx,id){
+ requireSafe(/^[\w-]{1,80}$/.test(id),'UNKNOWN_TASK');
+ const t=read(safe(ctx.home,'tasks/'+id+'.json'));
+ requireSafe(t.task_id===id&&!t.held&&!t.land&&(t.repo===ctx.root||t.repo===worktreePath(ctx.root,id,ctx.env)),'NOT_ACTIVE_TASK');
+ const key=contractHash(real(git(ctx.root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd()));
+ requireSafe(!t.campaign?.session||t.campaign.session===key,'PROJECT_MISMATCH');
+ const paths=layout(ctx.home,key,t);
+ for(const file of Object.values(paths.env))safe(ctx.home,path.relative(ctx.home,file));
+ return {t,paths};
+}
+function usage(ctx,scan,now){
+ const projectName=path.basename(ctx.root).toLowerCase();
+ const legacy=Object.entries(scan.groups).filter(([name])=>name.toLowerCase()===projectName).reduce((n,[,v])=>n+v,0);
+ const prefix=path.basename(path.dirname(worktreePath(ctx.root,'placeholder',ctx.env)));
+ let bytes=legacy;
+ for(const [name,row] of scan.trees)if(name.split('/')[1]===prefix)bytes+=row.bytes;
+ for(const [id,size] of scan.byTask){
+  try{
+   const t=read(safe(ctx.home,'tasks/'+id+'.json'));
+   if(t.task_id===id&&(t.repo===ctx.root||t.repo===worktreePath(ctx.root,id,ctx.env)))bytes+=size;
+  }catch{/* unknown ownership remains in the home total */}
+ }
+ try{
+  const key=contractHash(real(git(ctx.root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd()));
+  bytes+=scan.packages.get(key)??0;
+ }catch{/* inventory also works outside Git */}
+ const config=safe(ctx.dir,ctx.policy+'.limit.json');
+ const limit=fs.existsSync(config)?read(config).bytes:rules.high;
+ requireSafe(Number.isSafeInteger(limit)&&limit>0,'INVALID_STORAGE_LIMIT');
+ const previous=ctx.history().reverse().find(r=>r.project_usage&&Date.parse(r.time)<now);
+ const delta=previous?bytes-previous.project_usage.bytes:null;
+ return {bytes,limit_bytes:limit,over_limit:bytes>=limit,delta_bytes:delta,
+  bytes_per_day:previous?Math.round(delta*day/(now-Date.parse(previous.time))):null};
+}
+function preview(ctx,now,after=0,includeLanded=false,includeBuilds=false){
+ const scan=inventory(ctx.home,ctx.compare,false,ctx.audit),candidates=[],held=[],duplicates=new Map();
  const inspect=(row,fn)=>{
   try{
    const item=fn(ctx,row,now);
    requireSafe(Number.isFinite(item.started)&&item.started>=after,'PREDATES_POLICY');
+   if(after&&item.kind==='build'&&!includeBuilds)throw Error('MANUAL_REVIEW');
    if(after&&item.dirty&&!includeLanded)throw Error('MANUAL_REVIEW');
    if(item.action==='deduplicate'){
     const key=item.id+item.sha256;
@@ -261,13 +323,12 @@ function preview(ctx,now,after=0,includeLanded=false){
  for(const file of scan.scratch.sort((a,b)=>a.name.localeCompare(b.name)))inspect(file,scratchFile);
  candidates.sort((a,b)=>a.name.localeCompare(b.name));
  const level=scan.total>=rules.high?'HIGH':scan.total>=rules.warn?'WARN':'NORMAL';
- return {home:ctx.home,project:ctx.root,level,total_bytes:scan.total,files:scan.count,groups:scan.groups,
+ return {home:ctx.home,project:ctx.root,project_usage:usage(ctx,scan,now),level,total_bytes:scan.total,files:scan.count,groups:scan.groups,
   ...(ctx.compare?{duplicate_bytes_by_type:scan.redundant}:{}),extensions:scan.types,skipped:scan.issues,held,candidates,estimated_bytes:candidates.reduce((n,c)=>n+c.bytes,0),
   rules,policy:ctx.policy,digest:contractHash({policy:ctx.policy,candidates})};
 }
 function applyOne(ctx,item,now){
  const file=safe(ctx.home,item.name);
- ctx.archives=undefined;ctx.bindings=undefined;ctx.checked=undefined;
  if(item.kind==='worktree'){
   const fresh=worktree(ctx,item,now);
   const live=inventory(file,false,true);
@@ -307,7 +368,18 @@ export async function storage(args,{env=process.env,repo=process.cwd(),now=Date.
  const ctx=context(env,repo),[cmd,arg,value]=args;
  const policyFile=ctx.policy+'.json',policyPath=safe(ctx.dir,policyFile),journal=safe(ctx.dir,'history.jsonl');
  const enabled=()=>fs.existsSync(policyPath)?read(policyPath):null;
- if(cmd==='history'&&args.length===1)return fs.existsSync(journal)?fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(s=>JSON.parse(s)).filter(e=>e.project===ctx.root):[];
+ ctx.history=()=>fs.existsSync(journal)?fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(s=>JSON.parse(s)).filter(e=>e.project===ctx.root):[];
+ if(cmd==='history'&&args.length===1)return ctx.history();
+ if(cmd==='workspace'&&args.length===2)return taskWorkspace(ctx,arg).paths;
+ if(cmd==='store'&&args.length===4){
+  const {t}=taskWorkspace(ctx,arg);
+  return storeIntermediate(ctx,t,value,args[3],safe);
+ }
+ if(cmd==='audit'&&args.length===1){
+  ctx.audit={group:path.basename(ctx.root).toLowerCase(),...legacyAudit(ctx.home,safe)};
+  const report=preview(ctx,now);
+  return {...report,legacy:ctx.audit.report(),automatic:enabled()};
+ }
  ctx.compare=cmd==='status'&&args.length===2&&arg==='--duplicates';
  if(ctx.compare||(cmd==='status'&&args.length===1)||(cmd==='clean'&&args.length===2&&arg==='--dry-run')){
   const report=preview(ctx,now);
@@ -316,20 +388,27 @@ export async function storage(args,{env=process.env,repo=process.cwd(),now=Date.
  const manual=cmd==='clean'&&args.length===3&&arg==='--apply'&&hex.test(value);
  const automatic=cmd==='auto'&&(args.length===1||args.length===2&&arg==='--milestone');
  if(automatic&&!enabled())return {status:'DISABLED'};
- const enable=cmd==='enable'&&(args.length===2||args.length===3&&value==='--include-landed')&&arg===ctx.policy;
+ const flags=args.slice(2);
+ const enable=cmd==='enable'&&flags.every(f=>['--include-landed','--include-builds'].includes(f))&&arg===ctx.policy;
+ const limit=cmd==='limit'&&args.length===2&&/^[1-9]\d{0,5}$/.test(arg);
  const disable=cmd==='disable'&&args.length===1;
- requireSafe(manual||automatic||enable||disable,'USE_STATUS_OR_CLEAN_DRY_RUN_FIRST');
+ requireSafe(manual||automatic||enable||disable||limit,'USE_STATUS_OR_CLEAN_DRY_RUN_FIRST');
  safe(ctx.dir,'lock.sqlite');
  return serialized(ctx.dir,()=>projectLock(ctx.dir,async()=>{
   const audit=event=>fs.appendFileSync(safe(ctx.dir,'history.jsonl'),JSON.stringify({time:new Date(now).toISOString(),project:ctx.root,...event})+'\n',{mode:0o600});
+  if(limit){
+   const bytes=Number(arg)*GiB;
+   write(ctx,ctx.policy+'.limit.json',{bytes});
+   audit({cmd,bytes});return {limit_bytes:bytes};
+  }
   if(disable){
    fs.rmSync(policyPath,{force:true});audit({cmd});return {status:'DISABLED'};
   }
   if(enable){
-   const includeLanded=value==='--include-landed';
+   const includeLanded=flags.includes('--include-landed'),includeBuilds=flags.includes('--include-builds');
    const current=enabled();
-   if(!current||current.includeLanded!==includeLanded)write(ctx,policyFile,{policy:ctx.policy,since:now,last:0,includeLanded});
-   audit({cmd,policy:ctx.policy,includeLanded});return {status:'ENABLED',includeLanded};
+   if(!current||current.includeLanded!==includeLanded||!!current.includeBuilds!==includeBuilds)write(ctx,policyFile,{policy:ctx.policy,since:now,last:0,includeLanded,includeBuilds});
+   audit({cmd,policy:ctx.policy,includeLanded,includeBuilds});return {status:'ENABLED',includeLanded,includeBuilds};
   }
   const policy=enabled();
   if(automatic){
@@ -337,23 +416,39 @@ export async function storage(args,{env=process.env,repo=process.cwd(),now=Date.
    requireSafe(policy.policy===ctx.policy&&Number.isSafeInteger(policy.since)&&policy.since>0,'INVALID_POLICY');
    if(!arg&&now-policy.last<day)return {status:'NOT_DUE'};
   }
-  const plan=preview(ctx,now,automatic?policy.since:0,automatic&&policy.includeLanded===true);
+  const plan=preview(ctx,now,automatic?policy.since:0,automatic&&policy.includeLanded===true,automatic&&policy.includeBuilds===true);
   if(manual)requireSafe(value===plan.digest,'STORAGE_PLAN_CHANGED');
-  const result={status:'DONE',level:plan.level,
+  const result={status:'DONE',level:plan.level,project_usage:plan.project_usage,
    ...(plan.level==='HIGH'?{largest_groups:Object.entries(plan.groups).slice(0,3),held:plan.held.length}:{}),total_bytes:plan.total_bytes,estimated_bytes:plan.estimated_bytes,reclaimed_bytes:0,processed:[],failed:[]};
   audit({cmd,digest:plan.digest,level:plan.level,estimated_bytes:plan.estimated_bytes});
+  // Recheck references and Git ancestry once per task under its session
+  // lock. Still recheck each build file's live bytes before unlinking it.
+  const batches=new Map();
   for(const item of plan.candidates){
-   const run=()=>applyOne(ctx,item,now);
-   audit({action:'intent',item});
+   const group=item.kind==='build'?item.key+'/'+item.id:item.name;
+   if(!batches.has(group))batches.set(group,[]);
+   batches.get(group).push(item);
+  }
+  const failed=(item,e)=>{result.status='PARTIAL';result.failed.push({name:item.name,reason:code(e)});};
+  for(const batch of batches.values()){
+   const run=()=>{
+    ctx.archives=undefined;ctx.bindings=undefined;ctx.checked=undefined;
+    for(const item of batch){
+     try{
+      audit({action:'intent',item});
+      applyOne(ctx,item,now);
+      result.processed.push(item.name);result.reclaimed_bytes+=item.bytes;
+     }catch(e){failed(item,e);}
+    }
+   };
+   const {key}=batch[0];
    try{
-    if(item.key){
-     const dir=safe(ctx.home,'sessions-v1/'+item.key);
+    if(key){
+     const dir=safe(ctx.home,'sessions-v1/'+key);
      safe(dir,'lock.sqlite');
      await projectLock(dir,run);
-    }
-    else run();
-    result.processed.push(item.name);result.reclaimed_bytes+=item.bytes;
-   }catch(e){result.status='PARTIAL';result.failed.push({name:item.name,reason:code(e)});}
+    }else run();
+   }catch(e){for(const item of batch)failed(item,e);}
   }
   audit(result);
   if(automatic)write(ctx,policyFile,{...policy,last:now});

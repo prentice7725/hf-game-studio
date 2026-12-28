@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
+import {layout as storageLayout} from './lib/storage-layout.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {runChecks,passed,broken,checkEntry,displayCheck,quote,CHECK_TIMEOUT_MS,visualPaths} from './lib/checks.mjs';
@@ -1034,7 +1035,14 @@ function main(){
  if(cmd==='start'){
   const {plan:p,state,file:f}=start(input,{repo,warn,restart:a.restart,host});
   maintain(repo);
-  if(a.json){console.log(JSON.stringify({plan:p,state,...hybridDispatch(p)},null,2));return 0;}
+  if(a.json){
+   let storage;
+   try{
+    const common=fs.realpathSync.native(gitOut(repo,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd());
+    storage=storageLayout(homeDir(),contractHash(common),state);
+   }catch{warn('저장 경로를 확인할 수 없습니다. storage.mjs workspace로 확인하세요.');}
+   console.log(JSON.stringify({plan:p,state,storage,...hybridDispatch(p)},null,2));return 0;
+  }
   printPlan(p);
   const sb=state.static_baseline??[];
   if(sb.length)console.log(`\n정적 검사 기준선: ${sb.length}/${sb.length} 통과`);
