@@ -46,7 +46,7 @@ node scripts/dream-loop.mjs review ../history ../captures.json
 node scripts/dream-loop.mjs status ../history
 ```
 
-review는 각 화면마다 독립 Codex CLI에 목표·실제·직전 PNG와 목표 설명, 직전 판정을 보낸다. 외부 전송 허용 및 비용을 먼저 확인한다. 동일 계열도 새 세션을 사용한다. 이 기능의 비평 어댑터는 현재 Codex 전용이다. CLI가 이미지 첨부를 지원하지 않거나 응답이 불완전하면 해당 회차는 끝나지 않는다. 수동으로 재실행하면 앞서 완료한 화면도 다시 과금될 수 있다. 실행 중 강제 종료한 경우 작업이 끝났는지 확인한 뒤에만 review.lock을 해제한다.
+review는 승인한 평가자에게 화면별 목표와 캡처를 전달한다. 기존 기본 경로는 Codex이며 새 루프에서는 Claude Code, Gemini API, 검증된 agy도 선택할 수 있다. 외부 전송 범위와 비용을 먼저 확인한다. CLI가 이미지 첨부를 지원하지 않거나 응답이 불완전하면 해당 회차는 끝나지 않는다. 수동으로 재실행하면 앞서 완료한 화면도 다시 과금될 수 있다. 실행 중 강제 종료한 경우 작업이 끝났는지 확인한 뒤에만 review.lock을 해제한다.
 
 구도·조명·재질 각 3점, 세부 1점. 모든 화면이 개별 기준을 통과하고 차단 사유가 없으며 제출한 FPS도 기준을 충족해야 한다. 카메라 식별자·렌더 설정·빌드와 FPS는 제작자가 같은 조건에서 기록한다. 도구는 카메라 ID와 픽셀 크기를 확인하며 실제 변환 행렬이나 FPS를 인증하지 않는다.
 
@@ -64,6 +64,13 @@ $demo = Join-Path $env:TEMP ("hf-desk-" + [guid]::NewGuid())
 & "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" --background --factory-startup --python-exit-code 1 --python examples/dream-loop/desk.py -- $demo
 Copy-Item examples/dream-loop/project.godot,examples/dream-loop/capture.gd -Destination $demo
 godot --path $demo --script res://capture.gd
+```
+
+```bash
+demo="$(mktemp -d)/desk"
+blender --background --factory-startup --python-exit-code 1 --python examples/dream-loop/desk.py -- "$demo"
+cp examples/dream-loop/{project.godot,capture.gd} "$demo/"
+godot --path "$demo" --script res://capture.gd
 ```
 
 Blender가 만든 desk.blend와 desk.glb 중 Godot은 GLB만 런타임에 읽는다. desk.png, lift.png, cleared.png와 프레임 속도 표본을 남긴다. 세 상태는 서로 다른 게임 화면이며 승인용 목표가 아니다. 직접 보려면 `godot --path $demo --script res://capture.gd -- --interactive`로 시작한다. 클릭·스페이스는 상태 순환, 1·2·3은 상태 지정, Esc는 종료다. 상태 전환 예제이므로 집기 물리나 플레이어 반응은 따로 검증한다.

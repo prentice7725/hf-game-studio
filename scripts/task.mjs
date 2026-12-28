@@ -1122,7 +1122,7 @@ function main(){
   const sb=state.static_baseline??[];
   if(sb.length)console.log(`\n정적 검사 기준선: ${sb.length}/${sb.length} 통과`);
   console.log(`${sb.length?'':'\n'}red-first: 손대기 전 트리에서 ${state.baseline.red.length}개 실패, ${state.baseline.green.length}개 통과 (기록: ${f})`);
-  if(p.team)console.log(`전문가 위임: node "${path.join(STUDIO_ROOT,'scripts','studio.mjs')}" run ${p.task_id} — 결과를 검토하고 총괄이 통합한다.`);
+  if(p.execution?.mode==='STUDIO'&&p.team)console.log(`전문가 위임: node "${path.join(STUDIO_ROOT,'scripts','studio.mjs')}" run ${p.task_id} — 승인된 예산 안에서 외부 모델을 호출한다. 총괄이 결과를 검토하고 통합한다.`);
   if(hybridDispatch(p).delegate)console.log('다음: 호스트가 delegate 지시로 서브에이전트를 실행하고, 총괄이 통합·검증 뒤 delegation 증거를 기록한다.');
   else console.log(p.write_brief?'다음: 위 작가 brief로 consult.mjs write를 돌린 뒤 결과를 검수해 범위 안 파일로 쓸 것. 끝나면 task.mjs verify.'
    :p.owner==='lead'?'다음: 총괄이 결과를 통합하고 task.mjs verify로 확인할 것.':`다음: 담당(${p.owner})의 절차대로 만들 것. 끝나면 task.mjs verify.`);

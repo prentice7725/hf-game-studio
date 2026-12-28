@@ -1,7 +1,7 @@
 {
   "name": "hf-game-studio",
-  "version": "0.4.0",
-  "description": "멀티 모델 게임 개발 스튜디오. 호스트 모델(Claude Code, Codex, Antigravity, Gemini CLI)이 리드이자 주 구현자, 전문가 모델(Argon, asset-pipeline, 다른 계열 리뷰어)은 읽기 전용",
+  "version": "0.5.0",
+  "description": "게임 기획·제작·검증 스튜디오. 총괄이 직접 구현하거나 실행 계약에 따라 위임하고 결과를 통합·검증합니다.",
   "type": "module",
   "license": "MIT",
   "engines": {"node": ">=24"},

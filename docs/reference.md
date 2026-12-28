@@ -10,14 +10,30 @@ docs/lead/*.md             리드가 상황에 따라 읽는 상세(준비, 작�
 game-kinds.json            게임 작업 종류: 만드는 쪽, 역할, 자동 수용 검사, 규칙
 roles/*.md                 역할 규칙(리드가 따르고, 글 작업은 작가 brief의 style로 들어감. brief에는 수용 기준도 함께 들어간다)
 scripts/
-  task.mjs                 작업 컨트롤러: plan(검증·읽을 문서·규칙·검사), start(red-first·작업 전 기록),
-                           check(검사만), verify(검사·범위·기준 파일 불변 + 리뷰 명령), hold(막힌 작업 보류)
-  consult.mjs              다른 계열 전문가 호출: review, write(Argon), dispose(지적 처분 + 사람 확인), stats
-  wave.mjs                 (v4 초안) 독립인 작업을 동시에: plan(웨이브 나누기), open(작업마다 워크트리),
-                           land(본 트리로 들이고 통합 검사), close(워크트리 지우기)
-  assets.mjs               이미지·효과음: asset-pipeline MCP 서버를 직접 띄워 generate(후보 여러 개) → 사람이 고르면 pick
-  experiment.mjs           (v3 P0) 실험 카드·조사 노트 lint: 반증 조건, 측정, GDD에 건 섹션, 칸과 측정의 짝, 범위
-  setup.mjs                게임 저장소에 설치
+  setup.mjs                게임 저장소 준비
+  distribute.mjs           Git이 추적하는 파일로 배포본 생성
+  install.mjs              배포본의 설치 상태 확인·설치·갱신
+  concept.mjs              컨셉에서 GDD와 작업 계획 생성
+  references.mjs           레퍼런스 관계와 출처 등록
+  setup-semantic.mjs       로컬 임베딩 모델 준비
+  lessons.mjs              교훈 수집·판정과 패턴 신뢰도 조회
+  experiment.mjs           실험·조사 자료 검사와 닫힌 실험 수집
+  genre.mjs                장르 템플릿 생성과 전략 비교
+  check-slice.mjs          컨셉 계획의 구현 단위 검사
+  task.mjs                 작업 계획·시작·검증·증거·완료·재판정
+  studio.mjs               전문가 배정과 통합 근거 관리
+  consult.mjs              검토 준비·발송·처분·보완과 글쓰기
+  review-policy.mjs        외부 검토 전결과 전송 동의 관리
+  sources.mjs              외부 정본 동기화와 버전 확인
+  assets.mjs               후보 생성·비교·승인 반입
+  ui.mjs                   UI 제작과 검사
+  effects.mjs              셰이더·VFX·모션 제작과 검사
+  dream-loop.mjs           목표 화면 승인과 반복 비교
+  wave.mjs                 독립 작업트리 배정과 통합
+  board.mjs                Claude·Codex 공유 작업표
+  persistent.mjs           Codex Persistent 연속·병렬 실행
+  sessions.mjs             Codex Persistent 역할 배정과 로컬 전결
+  storage.mjs              저장 공간 진단과 정리 계획
   lib/                     외부 모델 CLI를 읽기 전용 전문가로 부르는 공통 부분(hyperfusion에서 옮겨 옴)
     cli.mjs                플래그 확인, 결과 JSON 꺼내기, 읽기 전용 지시문, 호출(invoke)
     adapters/              codex(리뷰, 기본 Sol), agy(글쓰기·리뷰, 기본 Gemini Argon high), claude(글쓰기·리뷰), gemini-api(글쓰기·번들 리뷰)
@@ -72,42 +88,37 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <게임 저장소> --godo
 
 ## 작업 흐름
 
-```text
-준비 변경 커밋(마일스톤 문서, 도구 갱신) → 작업 파일 작성 → task.mjs start (red-first, 작업 전 기록)
-  → 구현: Claude 직접 | consult.mjs write (Argon) | assets.mjs generate (asset-pipeline MCP) → 사람이 고르면 assets.mjs pick
-  → task.mjs verify (검사 통과 + 범위 안 + 기준 파일 불변)
-  → consult.mjs review (다른 계열) → dispose → 고칠 것이 있으면 다시 verify
-  → 그림·소리·보이는 모양은 사람이 확인하고 dispose에 AC=confirmed로 남김
-  막히면 task.mjs hold --reason "..." (다시 할 때 start --restart)
+1. 게임 저장소 밖에 [작업 파일](lead/task.md)을 둔다. `HFGS`는 설치 경로, `REPO`는 게임 저장소, `taskFile`은 작업 파일 경로다. `plan`으로 수용 기준·범위·검사·담당과 호출 예산을 확인한다.
+2. `start`로 기준선을 기록하고 승인된 범위에서 구현한다. DIRECT와 STANDARD는 총괄이 구현한다. HYBRID는 배정 결과에 따르고 명시적인 STUDIO 계약은 [전문가 팀](lead/studio.md)을 가동한다. 에셋은 [사용자 채택과 반입](lead/assets.md)을 거친다.
+3. `verify`로 시작 이후의 변경을 검사한다. 실행 계약이 없어도 시작 입력과 검증본이 고정된다. `--base`로 작업 변경을 검토에서 제외할 수 없다.
+4. [리뷰](lead/consult.md)가 필요하면 자동 실행 여부부터 확인하고, 미실행 시 수신처와 전송 동의를 확인한다. 실행 계약은 관찰·사용자 확인·검토를 기록하고 `finish`에서 DONE을 확인한다. [재판정](lead/task.md#승인과-재판정)은 기존 증거를 읽기만 한다.
+
+```sh
+node "$HFGS/scripts/task.mjs" plan "$taskFile" --repo "$REPO"
+node "$HFGS/scripts/task.mjs" start "$taskFile" --repo "$REPO"
+# 구현 후 실행
+node "$HFGS/scripts/task.mjs" verify "$taskFile" --repo "$REPO"
 ```
 
-```bash
-node ~/.claude/skills/hf-game-studio/scripts/task.mjs start tasks/merc-data.json --repo .
-```
-
-```bash
-node ~/.claude/skills/hf-game-studio/scripts/task.mjs verify tasks/merc-data.json --repo .
-```
-
-verify가 통과하면 리뷰 명령(`consult.mjs review --task <task_id>`)을 출력합니다. 리뷰는 저장소·기준 커밋·수용 기준·수용 검사를 verify가 남긴 작업 기록에서 읽으므로 bash와 PowerShell 어디서 돌려도 같습니다. 작업 도중 준비 변경을 따로 커밋했으면 `verify --base <준비 커밋>`으로 리뷰 기준을 옮깁니다(시작 커밋에서 이어진 커밋만 받습니다). 작업 상태는 `~/.hf-game-studio/tasks/<task_id>.json`(`HFGS_HOME`으로 변경)에 남고, 게임 저장소 안에는 쓰지 않습니다.
+기본 기록은 `~/.hf-game-studio`에 두며 `HFGS_HOME`으로 변경한다. 작업 ID가 여러 프로젝트에 있으면 해당 게임 루트에서 실행한다. [역할별 공유 작업표](lead/sessions.md)와 [Codex 연속 실행](lead/persistent.md)은 사용 조건이 다르다.
 
 `check`와 `verify`는 출력 끝에 사용량 한 줄을 붙입니다(`사용량: 검사 실행 12.3초 | 시작 후 1시간 5분`). `consult.mjs review`·`write`도 전문가 호출이 쓴 토큰·비용·시간을 한 줄로 알려 주고(`사용량: codex 입력 12,345 · 출력 678 토큰, 비용 미측정, 42.0초`) 보고서에 `usage`와 `duration_ms`로 남깁니다. 알려 주기만 하고 한도를 정하거나 통과 여부를 바꾸지 않습니다. CLI가 알려 주지 않은 값은 0으로 채우지 않고 "미측정"으로 둡니다(구독 로그인으로 도는 CLI는 대개 비용을 알려 주지 않습니다). `consult.mjs stats`는 리뷰어별로 잰 토큰·비용·시간의 합을 함께 보여 줍니다(`metered`는 토큰을 잰 보고서 수).
 
 전문가 호출의 시간 제한은 `consult.mjs review|write --timeout-minutes N`(1~120)으로 호출마다 정합니다. 기본은 리뷰 20분, 글 30분입니다.
 
-### 여러 작업을 동시에(웨이브, 시험 중)
+### 여러 작업을 동시에 진행하기
 
 서로 기다릴 것이 없고 범위가 겹치지 않는 작업은 작업마다 다른 git 워크트리에서 워커(리드와 같은 모델의 서브에이전트)가 동시에 할 수 있습니다. 작업 하나하나의 명령은 위와 같고 `--repo`만 그 작업의 워크트리입니다.
 
 ```text
 wave.mjs plan T1.json T2.json ...   의존(after)·범위 겹침·검사 기준 파일로 웨이브를 나눔
   → wave.mjs open <한 웨이브>        본 트리가 깨끗할 때 작업마다 워크트리(~/.hf-game-studio/worktrees/ 아래)
-  → 워커마다 start → 구현 → verify → review → dispose
+  → 워커마다 start → 구현 → verify → 필요한 검토와 증거 → 계약이 있으면 finish
   → wave.mjs land <작업들>           verify·리뷰가 끝난 변경을 본 트리로 복사(커밋 안 함) + 합친 트리에서 검사를 다시 돌림
   → 사용자에게 커밋을 물음 → wave.mjs close <작업들> → 다음 웨이브
 ```
 
-그림·소리 생성, Godot 플레이테스트, 개발 서버를 띄우는 스크린샷 검사는 한 웨이브 안에서도 차례로 합니다. 토큰이 워커 수만큼 들므로 쓸지는 사용자가 정합니다. 절차와 거절 코드는 [docs/lead/waves.md](lead/waves.md), 설계와 아직 확인하지 않은 것은 [docs/design/game-studio-v4-waves.md](design/game-studio-v4-waves.md)에 있습니다.
+브라우저 검사는 [작업별 포트와 동시 실행 한도](lead/waves.md#병렬-브라우저-검사)를 따릅니다. 고정 포트를 공유하는 스크린샷 검사는 순서대로 실행합니다. 승인된 [웨이브 전결](lead/waves.md#공용-파일과-일반-웨이브-전결)이 있으면 해당 범위에서 publish를 사용합니다.
 
 ### 작업 파일
 
@@ -206,11 +217,11 @@ GODOT_AI_PORT=8001 GODOT_AI_WS_PORT=9501 node tools/hfgs/godot-playtest.mjs test
 - **검사 도구의 exit 코드.** `tools/`의 검사 도구는 0 통과, 1 결과가 틀림(작업이 만들 파일이 아직 없는 것 포함), 2 검사를 돌릴 수 없음(사용법, 스키마·용어집 같은 검사 기준 파일이 없음, Godot·에디터 연결 실패)으로 끝납니다. 직접 적는 수용 검사도 이 규칙을 따라야 red-first가 뜻을 가집니다.
 - **테스트 이름 필터는 빈 매치도 통과합니다.** `vitest run -t 이름`은 맞는 테스트가 하나도 없으면 모두 건너뛰고 exit 0입니다. start가 `ACCEPTANCE_ALREADY_GREEN`으로 거절하지만, 새 규칙의 테스트는 새 파일에 두고 그 파일을 수용 검사로 적는 편이 낫습니다(`npm --prefix prototype test -- src/rules/hire.test.ts`).
 - **검사 기준은 범위 밖.** 스키마, 애셋 매니페스트, 대사 검사의 용어집, 참조 이미지, 정적 검사의 설정 파일(`design/structure.json`, `prototype/tsconfig.json`, `static_config`)은 `scope.paths`에 둘 수 없고(plan이 거절), `start` 때 해시를 기록해 `verify`에서 바뀌었으면 실패합니다. 기준을 느슨하게 고쳐 통과시키는 길을 막습니다.
-- **범위 검사.** `verify`는 작업 전과 비교해 바뀐 파일이 `scope.paths`(또는 `allow_out_of_scope`) 안에 있어야 통과합니다. 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 봅니다.
+- **범위 검사.** 개별 경로를 지정하고 이름 변경은 삭제·추가 두 경로를 모두 포함합니다. `verify`는 작업 전과 비교해 바뀐 파일이 `scope.paths`(또는 `allow_out_of_scope`) 안에 있어야 통과합니다. 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 봅니다.
 - **섹션 단위 읽기.** 설계 문서가 커질수록 통째로 읽는 비용이 빠르게 늘고, Read 한도(약 2.5만 토큰)를 넘으면 실패합니다(원본 템플릿 [#64](https://github.com/Donchitos/Claude-Code-Game-Studios/issues/64), [#136](https://github.com/Donchitos/Claude-Code-Game-Studios/issues/136)). `context_sections`에 섹션을 적으면 plan이 줄 범위를 찾아 그 범위만 읽게 하고, 40KB가 넘는 문서는 섹션을 안 적어도 통째로 읽지 않게 합니다. 작가 brief에도 같은 지시가 들어갑니다.
 - **효과는 노드 상태로 검사합니다.** 소리를 틀었는지는 테스트용 카운터가 아니라 `AudioStreamPlayer.playing`으로, 그림은 `texture`와 보임으로 봅니다(godot-scene 규칙). 마일스톤 3에서 리뷰어가 카운터만 보는 테스트를 잡았습니다.
 - **검사는 셸 없이 돕니다.** 자동으로 만든 검사와 배열로 적은 검사는 인자 배열 그대로 실행하고, 명령 문자열은 bash 따옴표 규칙대로 인자로 나눠 바로 실행합니다. Windows의 cmd.exe는 큰따옴표 안의 `\"`를 모르고 `%이름%`을 확장해서, `--expect "/p=\"A&B\""` 같은 기대값이 쪼개지거나 바뀌었습니다. 앞에 붙인 `NAME=값`은 환경변수가 됩니다. 셸로 도는 명령은 셸 문법이 있는 명령(따옴표 밖의 파이프·리다이렉트·`&&`·줄바꿈·글롭·`$`, 큰따옴표 안이라도 이스케이프되지 않은 `$`·백틱, 따옴표 밖의 `#` 주석, 따옴표 밖 역슬래시 뒤의 공백·따옴표처럼 bash 이스케이프로 읽히는 것)과 실행 파일을 못 찾는 명령(셸 내장 명령, 진입점을 풀 수 없는 배치 래퍼)뿐입니다.
-- **리뷰어는 결론을 받지 않습니다.** `consult.mjs review`는 작성자의 요약·테스트 주장을 리뷰어에게 주지 않고, diff·바뀐 파일·스크립트가 직접 돌린 검사 결과만 줍니다. 호출 전후 작업 트리를 비교해 전문가가 파일을 바꿨으면 답을 버립니다.
+- **작업 리뷰 범위.** 검증한 변경·수용 기준·검사 결과와 허용한 정본 발췌 및 승인된 증거만 보냅니다. [사전 확인](lead/consult.md#전송-전에-확인)에서 실제 수신처와 자료 목록을 대조합니다.
 
 ## 주의
 

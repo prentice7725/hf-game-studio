@@ -4,7 +4,7 @@
 
 Codex가 현재 대화에서 직접 작업한다. 별도 데몬을 시작하지 않는다.
 
-별도 Codex 대화에서 같은 프로젝트를 나눠 진행할 때는 [Multi-Session Studio](sessions.md)를 따른다. 활성 작업표가 있으면 그 프로젝트에서 별도 캠페인을 실행하지 않는다. [프로젝트 전결](sessions.md#m12-프로젝트-전결)은 담당자가 한 명이어도 sessions.mjs로 등록한다. 단독 persistent.mjs 실행은 기존 계획 승인을 유지한다.
+별도 Codex 대화에서 같은 프로젝트를 나눠 진행할 때는 [Multi-Session Studio](sessions.md)를 따른다. 활성 작업표가 있으면 그 프로젝트에서 별도 캠페인을 실행하지 않는다. [프로젝트 전결](sessions.md#프로젝트-전결)은 담당자가 한 명이어도 sessions.mjs로 등록한다. 단독 persistent.mjs 실행은 기존 계획 승인을 유지한다.
 
 ## 모드 판정
 
@@ -12,7 +12,7 @@ Codex가 현재 대화에서 직접 작업한다. 별도 데몬을 시작하지 
 
 셸에 앱 토글을 직접 읽는 표준 API가 없어 현재 모드는 호스트가 보고한다. 위 조건을 확인한 Codex만 아래 명령을 실행할 때 **각각 그 프로세스에서만** `HFGS_PERSISTENT_CALL`에 해당 `CODEX_TOOL_CALL_ID`를 전달한다. 앱 설정이나 프로젝트 환경 파일에는 저장하지 않는다. CLI는 도구 호출 ID 일치와 Codex 스레드, 호스트 충돌, 기존 승인과의 일치를 검사한다. 이 방식은 호스트의 올바른 모드 보고를 전제로 하며 셸 사용자의 위조를 막는 인증 수단은 아니다.
 
-## M9 학습 검토
+## 학습 검토
 
 learning이 있는 작업은 증거 저장 응답의 learning.status를 확인한다. 순차와 Parallel Studio 모두 status, NEEDS_USER, CHECKPOINT, DONE에서 해당 프로젝트의 lesson_reviews가 있으면 기존 질문과 모아 한 번에 보여 준다. 이 목록은 게임 실행을 차단하지 않는다. 사용자가 명시적으로 선택한 것만 [일괄 승인 절차](concept.md)로 처리한다. 기존 실행 질문은 persistent.mjs answer, 학습 승인만 lessons.mjs resolve를 사용한다. 서로 대체하지 않는다.
 
@@ -62,8 +62,17 @@ learning이 있는 작업은 증거 저장 응답의 learning.status를 확인�
 게임 저장소 루트에서 실행한다. PowerShell 예시에서 $HFGS는 스킬 경로, $run은 run.json 절대 경로다. 아래 접두부는 모드를 확인한 호스트가 매 도구 호출에서만 사용한다. 팀 실행과 작업 리뷰도 같은 방식으로 호출한다.
 
 ```powershell
-$env:HFGS_PERSISTENT_CALL = $env:CODEX_TOOL_CALL_ID
-node "$HFGS/scripts/persistent.mjs" plan $run
+$previous = $env:HFGS_PERSISTENT_CALL
+try {
+  $env:HFGS_PERSISTENT_CALL = $env:CODEX_TOOL_CALL_ID
+  node "$HFGS/scripts/persistent.mjs" plan $run
+} finally {
+  $env:HFGS_PERSISTENT_CALL = $previous
+}
+```
+
+```bash
+HFGS_PERSISTENT_CALL="${CODEX_TOOL_CALL_ID:?}" node "$HFGS/scripts/persistent.mjs" plan "$run"
 ```
 
 1. plan 결과로 목표, 수용 기준, 파일 범위와 예외, 페이즈 순서, 검토 방식, 공급자와 호출 상한을 한 번에 제시한다. 로컬 커밋이 필요하면 이때 함께 승인받는다. 푸시·배포 권한은 별도다.

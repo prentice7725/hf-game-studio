@@ -4,15 +4,15 @@ description: hf-game-studio 게임 스튜디오. 총괄 디렉터가 Codex·Clau
 ---
 # hf-game-studio
 
-**담당 지정이 없으면 호출 세션이 총괄이다.** [팀 운영](docs/lead/studio.md)의 기존 모델 자격과 실행 계약 v1의 로컬 정책을 적용한다.
+**담당 지정이 없으면 호출 세션이 총괄이다.** [팀 운영](docs/lead/studio.md)의 총괄 자격은 모든 작업에 적용한다.
 
 `HFGS`는 이 디렉터리, `REPO`는 게임 저장소다.
 
 해당 스킬을 읽는다. [UI](skills/gs-ui/SKILL.md) · [셰이더](skills/gs-shader/SKILL.md) · [VFX](skills/gs-vfx/SKILL.md) · [모션](skills/gs-motion/SKILL.md) · [시뮬레이션](skills/gs-simulation/SKILL.md) · [미술 방향](skills/gs-art-direction/SKILL.md). 미리보기·읽기 전용 검증에는 초기화·작업 생성이 필요 없다.
 
-Claude·Codex [공유 작업표](docs/lead/sessions.md)는 `board.mjs status` → `join 역할`로 참여한다. Codex Persistent는 `sessions.mjs status` 확인 후 전결 계획을 `register`한다. 배정된 워크트리와 M20 `storage.mjs workspace` 경로를 쓴다.
+공유 작업표는 `board.mjs status` 후 역할로 참여한다. 배정된 작업트리와 `storage.mjs workspace` 경로를 쓴다.
 
-Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](docs/lead/persistent.md)를 따른다. 단계 전환·리뷰 시작 시 진행률·예산·종료 조건을 요약하고 CHECKPOINT에 남은 작업을 기록한다.
+Codex Persistent에서만 연속·병렬 실행을 쓴다. 단계 전환·리뷰 시작 시 진행률·예산·종료 조건을 요약한다.
 
 ## 경계
 
@@ -28,10 +28,10 @@ Codex Persistent 활성 시에만 [페이즈 연속 실행·Parallel Studio](doc
 
 ## 처음 한 번
 
-1. `node $HFGS/scripts/setup.mjs $REPO`로 검사 도구(`tools/hfgs/`), 설계 문서 뼈대(`design/`), 검토 스킬(`gs-*`)을 깐다. 실험은 `--phaser`, 본편은 `--game=phaser`, `--game=babylon`, `--godot` 중 선택한다. 준비 단계에서 바뀐 것은 첫 작업 전에 커밋한다.
+1. `node $HFGS/scripts/setup.mjs $REPO`로 검사 도구, 설계 문서 뼈대(`design/`), 검토 스킬(`gs-*`)을 깐다. 실험은 `--phaser`, 본편은 `--game=phaser`, `--game=babylon`, `--godot` 중 선택한다. 준비 단계에서 바뀐 것은 첫 작업 전에 커밋한다.
 2. 사용자와 `design/glossary.md`, `design/world.md`, `design/gdd.md`, `design/art-bible.md`를 채운다. 모든 모델이 읽는 단일 원본이다. 결과물 형식은 `design/schemas/*.schema.json`과 `design/asset-manifest.json`에 먼저 적는다. 이 파일들이 수용 검사의 기준이 된다.
 3. 전문가(리뷰어 CLI, 작가 CLI, asset-pipeline MCP)가 준비됐는지 본다.
-4. 마일스톤은 `$HFGS/examples/milestone-1.md`처럼 작게 작업 목록으로 적고 사용자 승인을 받는다. 게이트는 이것 하나다.
+4. 마일스톤은 `$HFGS/examples/milestone-1.md`처럼 작게 작업 목록으로 적고 사용자 승인을 받는다.
 
 ## 작업마다
 
@@ -41,14 +41,12 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다.
 3. **위임·통합.** [실행 계약 v1](docs/lead/task.md#실행-계약-v1)은 finish까지 진행한다. 승인 후 막히면 `task.mjs reconcile`로 재판정한다. STUDIO는 `studio.mjs run TASK_ID`로 팀을 가동하고 필요시 retry 후 통합 근거를 `studio.mjs resolve`로 남긴다. 글은 `consult.mjs write` 후 검수한다(Google 리드는 직접 작성). `assets.mjs generate` 후보는 사용자가 고른다. 점검은 `task.mjs check`, 보류는 `task.mjs hold TASK.json --reason "이유"`.
 4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 통과·범위·기준 파일 불변을 점검한다. 직접 확인은 리드가 한다.
-5. **리뷰.** `review-policy.mjs status` 전결 내 새 검증본도 재질문 없이 `project_review` 미실행 시 `consult.mjs review --task ID`. Codex는 [M19.6·7](docs/lead/consult.md)에 따라 심사 사유에 `approval_certificate.justification`을 제시하고 `resume_args`로 이어간다. 거절 시 `host-hold`의 `ask_user=true`일 때만 묻는다. 지적은 `consult.mjs dispose`, act는 수정·재검증·재검토.
-6. **사람 확인.** 소리와 보이는 모양은 사용자가 확인하고, 결과를 dispose에 `"AC5=confirmed:확인 내용"`(아니면 `"AC5=rejected:이유"`)으로 남긴다.
+5. **리뷰.** 자체 검토는 계약에 맞춰 기록한다. 외부 검토는 `project_review`와 전결을 먼저 확인한다. 미실행이면 사전 확인과 전송 승인 후 `consult.mjs review --task ID`, 지적은 `consult.mjs dispose`. Claude의 긴 검증·리뷰는 백그라운드로 실행한다.
+6. **사람 확인·완료.** 그림·소리는 사용자 확인을 받는다. 계약 증거는 `task.mjs evidence`, 보고서 확인은 dispose에 기록한다. 실행 계약은 `task.mjs finish`가 DONE이어야 완료다.
 
-`check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다.
+## 여러 작업을 동시에
 
-## 여러 작업을 동시에(웨이브, 시험 중)
-
-독립 작업은 동의 후 같은 모델로 워크트리를 나눈다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~5 → M14 전결 시 `publish`, 그 외에는 `land` 후 커밋 승인 → `close`. 공용 도우미에 영향이 있으면 즉시 총괄에게 영향 범위와 수정안을 넘긴다. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
+독립 작업은 동의 후 같은 모델로 워크트리를 나눈다. `node $HFGS/scripts/wave.mjs plan`으로 나누고 `open` → 워커마다 위 2~6 → 전결 시 `publish`, 그 외에는 `land` 후 커밋 승인 → `close`. 공용 도우미에 영향이 있으면 즉시 총괄에게 영향 범위와 수정안을 넘긴다. 워커는 커밋하지 않고, 사용자가 정할 일은 hold로 리드에게 넘긴다. 절차는 [docs/lead/waves.md](docs/lead/waves.md).
 
 ## 작업 종류(kind)
 
@@ -88,16 +86,19 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 
 | 상황 | 문서 |
 |---|---|
+| 공유 작업표·역할·저장 공간 | [세션](docs/lead/sessions.md) |
+| Codex 연속·병렬 실행 | [퍼시스턴스](docs/lead/persistent.md) |
+| 전결·전송 동의·Codex 심사 | [승인](docs/lead/review-policy.md) |
 | 화면·UI·플레이테스트·규칙 정합성·에셋 감사 | [docs/lead/quality.md](docs/lead/quality.md) |
 | 레퍼런스·플레이 결과 축적, 컨셉으로 GDD와 작업 계획 생성 | [docs/lead/concept.md](docs/lead/concept.md) |
 | 장르 템플릿·전략 비교 | [docs/lead/genres.md](docs/lead/genres.md) |
 | 팀 구성·위임·통합 | [docs/lead/studio.md](docs/lead/studio.md) |
 | 저장소 준비·마일스톤 시작·검사 도구 불일치 | [docs/lead/setup.md](docs/lead/setup.md) |
-| 작업 파일·수용 검사·외부 정본(M16), start·verify 거절 | [docs/lead/task.md](docs/lead/task.md) |
+| 작업 파일·수용 검사·외부 정본, start·verify 거절 | [docs/lead/task.md](docs/lead/task.md) |
 | 글 작업·리뷰어 변경·호출 실패·Gemini API | [docs/lead/consult.md](docs/lead/consult.md) |
 | `art-image`·`art-edit`·`sfx` 작업을 한다 | [docs/lead/assets.md](docs/lead/assets.md) |
 | 셰이더·VFX·모션 | [docs/lead/effects.md](docs/lead/effects.md) |
-| gs-ui, /gs-art-direction, 목업, 토큰, SVG, 화면 비교, Godot 입력, 시뮬레이션 | [docs/lead/visual.md](docs/lead/visual.md) |
+| 목업·토큰·화면 비교·입력 | [docs/lead/visual.md](docs/lead/visual.md) |
 | 엔진 선택·웹 본편·성능 변경 전 필독 | [docs/lead/web.md](docs/lead/web.md) |
 | `web-prototype` 작업을 한다 | [docs/lead/prototype.md](docs/lead/prototype.md) |
 | `godot-code`·`godot-scene` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |

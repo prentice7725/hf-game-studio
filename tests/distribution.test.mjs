@@ -28,6 +28,8 @@ test('배포본의 두 마켓과 네 호스트 설치·갱신·사용자 파일 
   assert.ok(fs.existsSync(path.resolve(path.dirname(entry),link)),link);
  assert.equal(plan(plugin).some(([src])=>src.startsWith('skills/hf-game-studio/')),false);
  for(const dir of [plugin,root]){
+  assert.ok(fs.existsSync(path.join(dir,'docs/lead/review-policy.md')));
+  assert.ok(fs.existsSync(path.join(dir,'CHANGELOG.md')));
   assert.equal(fs.existsSync(path.join(dir,'.git')),false);
   const output=execFileSync(process.execPath,[path.join(dir,'scripts/genre.mjs'),'compare','combo'],{encoding:'utf8',cwd:home});
   assert.equal(JSON.parse(output).count,250);

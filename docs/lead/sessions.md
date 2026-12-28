@@ -2,77 +2,11 @@
 
 **읽을 때:** Claude Code 또는 Codex에서 역할을 맡거나 작업표를 만들고 인계할 때.
 
-## M17 저장 공간 관리
+- 이미 연 Claude·Codex 세션이 한 웨이브에서 협업하면 [공유 작업표](#claudecodex-공유-작업표)를 사용한다.
+- Codex Persistent에서 총괄이 자리를 비울 때도 이어가려면 [Multi-Session Studio](#multi-session-studio)를 사용한다.
+- 작업 디렉터리와 정리 후보는 [저장 공간 관리](#저장-공간-관리)에서 확인한다.
 
-게임의 본 저장소에서 실행한다. `$HFGS`는 스킬 설치 경로다. 사용량은 `HFGS_HOME` 전체(기본 `~/.hf-game-studio`)를 집계하며 작업트리 정리 권한은 현재 프로젝트로 한정한다. 별도 승인이 없으면 자동 정리는 꺼져 있다.
-
-```powershell
-node "$HFGS/scripts/storage.mjs" status
-node "$HFGS/scripts/storage.mjs" status --duplicates
-node "$HFGS/scripts/storage.mjs" clean --dry-run
-```
-
-- 위 세 명령은 파일을 변경하지 않는다. `candidates`는 실행 후보, `estimated_bytes`는 압축본 크기를 뺀 회수 예상량, `held`는 보류 항목과 사유다. 링크나 읽기 오류는 `skipped`에 표시한다. 파일 크기를 더한 값이라 실제 볼륨 할당량과 차이가 날 수 있다.
-- `--duplicates`는 작업트리 밖의 PNG·CSV·TAR 중 256MiB 이하인 같은 크기의 파일을 SHA-256으로 비교한다. 같은 내용이라도 서로 다른 검증에서 각 경로를 참조할 수 있다. 중복량은 참고치이며 삭제 승인에 포함되지 않는다.
-- 10GiB부터 WARN, 20GiB부터 HIGH로 표시한다. HIGH에서는 자동 실행 결과에 가장 큰 폴더 세 곳과 보류 건수도 표시한다. 용량이 커져도 보존 기간과 승인 요건은 유지한다.
-
-### M20 대용량 프로젝트
-
-게임 본 저장소에서 실행한다. `audit`는 읽기 전용이며, 파일 수와 디스크 속도에 따라 오래 걸린다. 작업 중인 원본을 수정하거나 압축본을 쓰지 않는다.
-
-```powershell
-$storage = "$HFGS/scripts/storage.mjs"
-node $storage audit
-node $storage workspace $taskId
-```
-
-- `estimated_bytes`와 `candidates`만 기존 승인 절차로 처리 가능하다. `legacy`는 저장소 이름과 같은 홈 하위 폴더(대소문자 무시)의 **조사 전용** 결과다. 같은 이름의 다른 프로젝트가 있을 수 있어 소유권을 가정하지 않는다. 어떤 경우에도 이 결과를 삭제 권한으로 쓰지 않는다.
-- `legacy.groups`는 상위 세 경로 단위의 분류다. `potential_bytes`는 256MiB 이하 CSV·TAR의 메모리 gzip(레벨 1) 절감량과 생성 폴더의 빌드 파일·PNG에서 SHA-256이 같은 사본의 논리 크기다. 보존본 이름이 있는 경로는 제외하지만 작업 중이거나 다른 곳에서 참조하는 자료도 포함될 수 있다. 실제 정리 전에 소유권과 검증 참조를 확인한다. `skipped`, `unreadable`도 확인한다.
-- `project_usage`는 같은 이름의 폴더, 해당 프로젝트의 작업트리, 작업표로 식별한 scratch 및 공유 패키지의 합계다. 직전 처리 이력과의 차이와 일 환산 증가량을 함께 표시한다. `node $storage limit 30`은 예시로 경고선을 30GiB로 설정한다. 기본 20GiB 또는 일 환산 1GiB 이상 증가 시 자동 점검에서 경고한다. 상한을 초과해도 작업을 중단하거나 보호 자료를 지우지 않는다.
-
-**새 작업 운영** 작업 시작 후 `workspace`의 env를 해당 작업의 하위 프로세스에 적용한다. 패키지 원본이나 자격 증명이 다른 경우 공유하지 않는다. 명시적인 기존 환경 설정을 우선한다.
-
-```powershell
-$paths = (node $storage workspace $taskId | ConvertFrom-Json).env
-# 이 작업 전용 셸에서만 사용한다
-$env:NUGET_PACKAGES = $paths.NUGET_PACKAGES
-dotnet build --artifacts-path $paths.HFGS_BUILD_DIR
-node $storage store $taskId simulation $csv
-node $storage store $taskId capture $png
-```
-
-- Git 공통 디렉터리별 NuGet 캐시를 공유한다. 빌드 출력은 작업 ID와 시작 시점별로 격리한다. 승인본과 배포본, 검사에 필요한 기준 데이터는 빌드 폴더에 두지 않는다.
-- 재생성 가능한 CSV와 캡처만 `store`에 전달한다. 반환된 `name`은 스튜디오 홈 상대 경로다. 원본은 변경하지 않는다. 임시 입력을 별도 영구 보관소에 반복 복사하지 않는다. CSV는 즉시 압축하고 해제 후 원본 해시를 확인하며 물리적 행 수를 반환한다. PNG는 작업 내 동일 바이트에 같은 경로를 반환한다. 출처가 필요한 승인·검증 화면은 별도 원래 경로로 보존한다.
-- 빌드 자동 정리는 `enable <policy> --include-builds`로 별도 승인받은 이후 시작한 작업에만 적용한다. 기존 `--include-landed`도 유지하려면 두 옵션을 함께 명시한다. 완료 보관본, 검증 ID, 통합 이력 및 참조 검사를 통과하고 최소 3일이 지난 전용 출력 파일만 대상으로 한다. 미완료·단독 작업, 공유 패키지, 임의 프로젝트 폴더와 기록 파일은 삭제하지 않는다. 기존 작업트리 정리 기간은 7일이다.
-
-### 기존 파일을 정리할 때
-
-대상과 예상 용량을 사용자에게 보여 준 뒤 **그 목록을 승인받았을 때만** `node "$HFGS/scripts/storage.mjs" clean --apply <digest>`를 실행한다. 미리보기의 `digest`를 사용한다. 목록이 바뀌면 새로 확인한다. 적용 직전 재검사가 실패한 항목은 보류한다. 일부 실패 시 `PARTIAL`과 실패 사유를 출력하며 이미 처리된 항목은 자동으로 되돌리지 않는다.
-
-### 새 작업의 자동 정리
-
-사용자가 아래 범위를 한 번 승인하면 `status`의 `policy` 값으로 `node "$HFGS/scripts/storage.mjs" enable <policy>`를 실행한다. 정책은 현재 본 저장소 경로와 스튜디오 홈, 보존 규칙에 묶인다. 승인 이전부터 진행한 작업은 수동 확인 대상으로 남는다.
-
-- 작업 시작, 작업표 등록·참여, 퍼시스턴스 승인·진행 시 CLI가 하루 한 번 확인한다. 작업표 보관과 퍼시스턴스 완료 시 추가 점검한다. 백그라운드 서비스 없이 CLI를 실행할 때 동작한다.
-- `auto`로 주기 점검을 호출할 수 있다. `history`는 해당 프로젝트의 승인·처리·실패·철회 이력을 보여 주고 `disable`은 자동 정리를 중지한다. 홈의 정리 잠금과 프로젝트 세션 잠금을 사용한다.
-- 기본은 변경이 없는 작업트리만 자동 정리한다. 담당자의 변경이 작업트리에 그대로 남는 병렬 통합 방식은 **통합본과 일치하는 변경까지 정리하는 권한**을 별도로 승인받고 `enable <policy> --include-landed`를 실행한다. 이 권한을 바꾸면 새로 시작한 작업부터 적용한다. 수동으로 적용할 때에도 `dirty: true`인 후보는 Git 강제 제거가 필요하다는 점을 알린다.
-
-### 보존 기준
-
-| 자료 | 최소 기간 | 동작 |
-| --- | --- | --- |
-| 임시 파일 | 24시간 | 전용 임시 파일만 삭제 |
-| 재생성 가능한 캐시 | 3일 | 전용 캐시 및 형식·해시가 유효한 의미 검색 벡터만 삭제 |
-| 통합 작업트리 | 7일 | 전체 완료된 세션의 보관본과 통합 커밋이 확인된 경우만 Git으로 제거 |
-| 시뮬레이션 CSV | 14일 | gzip으로 압축하고 압축 해제한 해시가 일치할 때만 원본 제거 |
-| 중간 캡처 PNG | 14일 | 동일 작업 내에서 내용이 같은 사본을 한 장 남김 |
-| 중간 백업 TAR | 30일 | CSV와 같은 방식으로 압축 |
-
-프로젝트가 재생성 가능한 중간물로 분류한 파일만 `$HFGS_HOME/scratch-v1/<task_id>/` 아래 `temp/*.tmp`, `cache/*.cache`, `simulation/*.csv`, `capture/*.png`, `backup/*.tar`에 둔다. 하위 폴더와 256MiB 초과 파일은 제외한다. 실제 승인본·검증 자료는 여기에 넣지 않는다. 임의의 프로젝트 폴더나 기존 `tmp` 전체에 규칙을 적용하지 않는다. 공용 벡터 캐시는 다른 프로젝트에서도 재생성될 수 있다.
-
-세션 보관 시각, 통합 시각, 작업 기록 및 대상의 마지막 수정 중 가장 늦은 시각부터 계산한다. 진행 중인 작업표, 보류·중단 작업, 증거 파일 연결, 승인·검토·검증 기록, 호출 예산, 학습 자료, 출처가 불분명한 파일은 보호한다. Git의 소유권 확인 실패, 무시 파일, 스테이징, 별도 커밋이나 검증 후 변경도 정리를 막는다. 보류됐다는 이유로 `--discard`나 전역 Git 예외를 쓰지 않는다.
-
-## M15 Claude·Codex 공유 작업표
+## Claude·Codex 공유 작업표
 
 **읽을 때:** 이미 열려 있는 Claude Code·Codex 세션들이 같은 게임에서 독립 작업을 맡을 때. 앱이 세션을 열고, Studio는 한 웨이브의 역할과 작업트리, 보류·보고를 관리한다. M11의 퍼시스턴스 실행과는 별개다. 아래 명령은 게임 저장소에서 실행한다.
 
@@ -112,7 +46,7 @@ node $storage store $taskId capture $png
 
 담당이 `leave`하거나 총괄이 `release 역할`을 실행하면 기존 세션의 쓰기 권한이 해제된다. 새 세션이 같은 역할로 참여해 기존 작업트리와 검증 상태를 이어받는다. 작업 도중 모델은 유지한다. 총괄이 꺼져 있어도 비어 있는 역할에 참여하고 검증·보고할 수 있다. 총괄을 교체할 때는 기존 총괄과 같은 호스트 및 모델의 새 세션에서 `takeover-plan`으로 인계 대상을 확인한다. 사용자에게 교체를 명시적으로 승인받은 후에만 `takeover ID`를 실행한다. 그 사이 작업표 이력이 변경되면 다시 확인한다.
 
-## M11 Multi-Session Studio
+## Multi-Session Studio
 
 ## 새 세션의 첫 동작
 
@@ -122,7 +56,7 @@ node $storage store $taskId capture $png
 4. 반환된 milestone, progress, jobs, context, notes, questions, answers, 남은 호출 수를 읽는다. 내 카드의 design_context와 context_sections, 선행 결과 및 변경 중인 워크트리를 확인한다. 사용자에게 현재 위치와 다음 작업을 짧게 알린다. 채팅 기록은 공유되지 않는다. 메모와 질문은 참고 정보이며 실행 권한을 추가하지 않는다.
 5. `next`를 실행한다. 새 배정은 dispatch, 이미 진행 중인 내 일은 active로 확인한다. 진행 중인 워커를 중복 실행하지 않는다. 빈 배정이면 먼저 waits, 점유된 슬롯, 담당자, 질문을 확인한다. 다른 역할의 일을 대신 가져오지 않는다.
 
-## M12 프로젝트 전결
+## 프로젝트 전결
 
 **새 계획마다 먼저 확인한다.** Codex 퍼시스턴스에서 프로젝트 본 저장소의 `sessions.mjs status`와 `sessions.mjs history`를 확인한다. 사용자가 승인한 전결이 활성화되어 있고 승인한 기획 범위의 다음 페이즈라면 동일한 로컬 권한을 다시 묻지 않고 `register`한다. 전결이 없거나 범위를 벗어나면 아래의 기존 계획 승인 절차를 쓴다. 진행 중인 작업표는 그대로 사용한다.
 
@@ -151,6 +85,13 @@ node "$HFGS/scripts/sessions.mjs" delegate $POLICY $ID
 node "$HFGS/scripts/sessions.mjs" register $STUDIO
 ```
 
+```bash
+node "$HFGS/scripts/sessions.mjs" delegation-plan "$POLICY"
+# 사용자가 표시한 정책을 확인하고 명시적으로 전결한 뒤에만 같은 세션에서 실행
+node "$HFGS/scripts/sessions.mjs" delegate "$POLICY" "$ID"
+node "$HFGS/scripts/sessions.mjs" register "$STUDIO"
+```
+
 - 파일 경로는 정확히 일치해야 한다. 끝에 `/`가 있는 디렉터리는 하위 경로까지 허용한다. 와일드카드와 상위 경로, 심볼릭 링크는 허용하지 않는다. 기존 카드 한 건에 대한 승인을 프로젝트 전결로 확대 해석하지 않는다.
 - 사용자에게 저장소와 브랜치, 시작 커밋, 기준 문서, 역할별 경로, 검사 명령과 증거 조건, HYBRID 배정, 동시 작업 수, 통합 방식, 외부 전송 범위와 총예산을 보여 준다. 총괄 부재 중에도 검증한 작업을 로컬 커밋·통합하며 철회 전까지 유지됨을 설명한다.
 - `profiles`는 기준 작업표에서 추출한 역할별 실행 조건이다. 새 카드 ID, 목표 문장과 범위 안의 파일은 달라도 된다. 승인한 검사 명령, 매핑, 검사 기준 파일 해시, 증거 유형, 위험도와 검토 조건 등이 달라지면 보류한다. 새 기획의 의미까지 자동 판별하지 않으므로 설계 변경은 별도로 승인받는다.
@@ -164,7 +105,7 @@ node "$HFGS/scripts/sessions.mjs" register $STUDIO
 
 ### 외부 검토와 이력
 
-M12와 독립적으로 [M18 외부 리뷰 전결](consult.md#m18-프로젝트-외부-리뷰-전결)을 승인할 수 있다. M12에 수신처가 없으면 새 작업표 등록 시 M18 전결 ID를 연결한다. M12에 수신처가 있으면 양쪽 조건을 모두 충족해야 한다. M18 사용량은 review-policy.mjs status에서 본다. 두 권한 모두 없으면 외부 호출은 0회다. 교차 검토가 필요한 카드는 검토를 생략하지 않고 보류한다. 사용자가 별도 전결한 경우에만 delegation.json에 예를 들어 `"review": {"reviewer":"claude","model":"claude-opus-5-6","access":"repository","calls":6}`을 추가한다. Claude Code와 Codex는 저장소 읽기 범위인 repository, Gemini API는 승인된 검토 번들을 사용하는 bundle을 명시한다. 검토할 때 해당 리뷰어와 모델을 직접 지정한다. M18에서 허용하지 않은 이미지와 지표는 [자료 전송 승인](consult.md)을 추가로 받아야 한다. STUDIO 전문가 호출은 전결에서 제외한다.
+M12와 독립적으로 [M18 외부 리뷰 전결](review-policy.md#프로젝트-외부-리뷰-전결)을 승인할 수 있다. M12에 수신처가 없으면 새 작업표 등록 시 M18 전결 ID를 연결한다. M12에 수신처가 있으면 양쪽 조건을 모두 충족해야 한다. M18 사용량은 review-policy.mjs status에서 본다. 두 권한 모두 없으면 외부 호출은 0회다. 교차 검토가 필요한 카드는 검토를 생략하지 않고 보류한다. 사용자가 별도 전결한 경우에만 delegation.json에 예를 들어 `"review": {"reviewer":"claude","model":"claude-opus-5-6","access":"repository","calls":6}`을 추가한다. Claude Code와 Codex는 저장소 읽기 범위인 repository, Gemini API는 승인된 검토 번들을 사용하는 bundle을 명시한다. 검토할 때 해당 리뷰어와 모델을 직접 지정한다. M18에서 허용하지 않은 이미지와 지표는 [자료 전송 승인](consult.md)을 추가로 받아야 한다. STUDIO 전문가 호출은 전결에서 제외한다.
 
 - `history`는 승인·등록·예외·철회 이력, 카드별 상태 전환, 검증 ID, 통합 커밋, 호출 결과를 보여 준다. `reserved`는 현재 전결에서 등록한 카드에 배정한 호출 합계, `remaining`은 다음 계획에 배정할 수 있는 횟수다. 실제 호출은 각 작업의 `spent`에서 확인한다. 보관한 계획의 미사용 배정량도 자동 반환하지 않는다. 증액은 기존 별도 승인 절차를 따른다.
 - 사용자가 철회를 요청하면 `node "$HFGS/scripts/sessions.mjs" revoke $ID`를 실행한다. 다음 작업부터 자동 배정·검증 기록·호출·통합이 차단된다. 이미 실행한 명령이나 제출한 외부 요청을 되돌리지는 않는다. 기존 작업트리와 증거는 보존한다.
@@ -196,6 +137,11 @@ M12와 독립적으로 [M18 외부 리뷰 전결](consult.md#m18-프로젝트-�
 ```powershell
 node $HFGS/scripts/sessions.mjs plan $STUDIO
 node $HFGS/scripts/sessions.mjs approve $STUDIO $DIGEST
+```
+
+```bash
+node "$HFGS/scripts/sessions.mjs" plan "$STUDIO"
+node "$HFGS/scripts/sessions.mjs" approve "$STUDIO" "$DIGEST"
 ```
 
 총괄은 계획의 기준 커밋·역할·범위·예외·예산·의존성·통합 방식을 사용자에게 보여 준다. **총괄 부재 중 각 역할의 검증 후 로컬 커밋과 통합**까지 사용자가 승인한 경우에만 같은 스레드에서 해당 digest를 등록한다. 푸시 권한은 포함하지 않는다. 등록은 작업을 시작하지 않는다. 승인 이후 담당자는 총괄이 없어도 next로 진행한다. 같은 계획에 persistent.mjs approve를 별도로 호출하지 않는다.
@@ -250,3 +196,97 @@ Claude 응답의 `CLAUDE_USAGE_LIMIT`은 검토 판정이 아니다. `reset=12am
 - 리뷰 예약 잠금 회수는 이미 기록한 호출이나 예산을 변경하지 않는다. 세션의 역할 배정과 승인도 유지된다.
 - 통합 재시도는 해당 작업표 경로의 Git 연결과 분리된 HEAD를 확인한다. 남은 통합 트리는 Git으로 별도 위치에 옮기고 `INTEGRATION_TREE_PRESERVED` 뒤에 경로를 출력한다. 보존한 파일과 커밋을 확인할 수 있으며 자동으로 재반영하지 않는다. 다른 저장소, 연결이 불명확한 경로, 브랜치에 연결된 트리, Git이 이동을 거절한 트리는 그대로 두고 중단한다.
 - 스크린샷 도구가 띄운 개발 서버는 별도 프로세스가 관리한다. 캡처 명령이 종료되면 통신 연결이 끊어져 서버 트리를 종료한다. 기존 프로젝트에서는 설치한 도구 사본을 갱신해야 적용된다. 포트 번호만으로 다른 서버를 종료하지 않는다.
+
+## 저장 공간 관리
+
+게임의 본 저장소에서 실행한다. `$HFGS`는 스킬 설치 경로다. 사용량은 `HFGS_HOME` 전체(기본 `~/.hf-game-studio`)를 집계하며 작업트리 정리 권한은 현재 프로젝트로 한정한다. 별도 승인이 없으면 자동 정리는 꺼져 있다.
+
+```powershell
+node "$HFGS/scripts/storage.mjs" status
+node "$HFGS/scripts/storage.mjs" status --duplicates
+node "$HFGS/scripts/storage.mjs" clean --dry-run
+```
+
+```bash
+node "$HFGS/scripts/storage.mjs" status
+node "$HFGS/scripts/storage.mjs" status --duplicates
+node "$HFGS/scripts/storage.mjs" clean --dry-run
+```
+
+- 위 세 명령은 파일을 변경하지 않는다. `candidates`는 실행 후보, `estimated_bytes`는 압축본 크기를 뺀 회수 예상량, `held`는 보류 항목과 사유다. 링크나 읽기 오류는 `skipped`에 표시한다. 파일 크기를 더한 값이라 실제 볼륨 할당량과 차이가 날 수 있다.
+- `--duplicates`는 작업트리 밖의 PNG·CSV·TAR 중 256MiB 이하인 같은 크기의 파일을 SHA-256으로 비교한다. 같은 내용이라도 서로 다른 검증에서 각 경로를 참조할 수 있다. 중복량은 참고치이며 삭제 승인에 포함되지 않는다.
+- 10GiB부터 WARN, 20GiB부터 HIGH로 표시한다. HIGH에서는 자동 실행 결과에 가장 큰 폴더 세 곳과 보류 건수도 표시한다. 용량이 커져도 보존 기간과 승인 요건은 유지한다.
+
+### 대용량 프로젝트
+
+게임 본 저장소에서 실행한다. `audit`는 읽기 전용이며, 파일 수와 디스크 속도에 따라 오래 걸린다. 작업 중인 원본을 수정하거나 압축본을 쓰지 않는다.
+
+```powershell
+$storage = "$HFGS/scripts/storage.mjs"
+node $storage audit
+node $storage workspace $taskId
+```
+
+```bash
+storage="$HFGS/scripts/storage.mjs"
+node "$storage" audit
+node "$storage" workspace "$taskId"
+```
+
+- `estimated_bytes`와 `candidates`만 기존 승인 절차로 처리 가능하다. `legacy`는 저장소 이름과 같은 홈 하위 폴더(대소문자 무시)의 **조사 전용** 결과다. 같은 이름의 다른 프로젝트가 있을 수 있어 소유권을 가정하지 않는다. 어떤 경우에도 이 결과를 삭제 권한으로 쓰지 않는다.
+- `legacy.groups`는 상위 세 경로 단위의 분류다. `potential_bytes`는 256MiB 이하 CSV·TAR의 메모리 gzip(레벨 1) 절감량과 생성 폴더의 빌드 파일·PNG에서 SHA-256이 같은 사본의 논리 크기다. 보존본 이름이 있는 경로는 제외하지만 작업 중이거나 다른 곳에서 참조하는 자료도 포함될 수 있다. 실제 정리 전에 소유권과 검증 참조를 확인한다. `skipped`, `unreadable`도 확인한다.
+- `project_usage`는 같은 이름의 폴더, 해당 프로젝트의 작업트리, 작업표로 식별한 scratch 및 공유 패키지의 합계다. 직전 처리 이력과의 차이와 일 환산 증가량을 함께 표시한다. `node $storage limit 30`은 예시로 경고선을 30GiB로 설정한다. 기본 20GiB 또는 일 환산 1GiB 이상 증가 시 자동 점검에서 경고한다. 상한을 초과해도 작업을 중단하거나 보호 자료를 지우지 않는다.
+
+**새 작업 운영** 작업 시작 후 `workspace`의 env를 해당 작업의 하위 프로세스에 적용한다. 패키지 원본이나 자격 증명이 다른 경우 공유하지 않는다. 명시적인 기존 환경 설정을 우선한다.
+
+```powershell
+$paths = (node $storage workspace $taskId | ConvertFrom-Json).env
+# 이 작업 전용 셸에서만 사용한다
+$env:NUGET_PACKAGES = $paths.NUGET_PACKAGES
+dotnet build --artifacts-path $paths.HFGS_BUILD_DIR
+node $storage store $taskId simulation $csv
+node $storage store $taskId capture $png
+```
+
+```bash
+paths="$(node "$storage" workspace "$taskId")" || exit 1
+read_path() { node -e 'const env = JSON.parse(process.argv[1]).env; if (!env[process.argv[2]]) process.exit(1); process.stdout.write(env[process.argv[2]])' "$paths" "$1"; }
+# 이 작업 전용 셸에서만 사용한다
+NUGET_PACKAGES="$(read_path NUGET_PACKAGES)" || exit 1
+export NUGET_PACKAGES
+buildDir="$(read_path HFGS_BUILD_DIR)" || exit 1
+dotnet build --artifacts-path "$buildDir"
+node "$storage" store "$taskId" simulation "$csv"
+node "$storage" store "$taskId" capture "$png"
+```
+
+- Git 공통 디렉터리별 NuGet 캐시를 공유한다. 빌드 출력은 작업 ID와 시작 시점별로 격리한다. 승인본과 배포본, 검사에 필요한 기준 데이터는 빌드 폴더에 두지 않는다.
+- 재생성 가능한 CSV와 캡처만 `store`에 전달한다. 반환된 `name`은 스튜디오 홈 상대 경로다. 원본은 변경하지 않는다. 임시 입력을 별도 영구 보관소에 반복 복사하지 않는다. CSV는 즉시 압축하고 해제 후 원본 해시를 확인하며 물리적 행 수를 반환한다. PNG는 작업 내 동일 바이트에 같은 경로를 반환한다. 출처가 필요한 승인·검증 화면은 별도 원래 경로로 보존한다.
+- 빌드 자동 정리는 `enable <policy> --include-builds`로 별도 승인받은 이후 시작한 작업에만 적용한다. 기존 `--include-landed`도 유지하려면 두 옵션을 함께 명시한다. 완료 보관본, 검증 ID, 통합 이력 및 참조 검사를 통과하고 최소 3일이 지난 전용 출력 파일만 대상으로 한다. 미완료·단독 작업, 공유 패키지, 임의 프로젝트 폴더와 기록 파일은 삭제하지 않는다. 기존 작업트리 정리 기간은 7일이다.
+
+### 기존 파일을 정리할 때
+
+대상과 예상 용량을 사용자에게 보여 준 뒤 **그 목록을 승인받았을 때만** `node "$HFGS/scripts/storage.mjs" clean --apply <digest>`를 실행한다. 미리보기의 `digest`를 사용한다. 목록이 바뀌면 새로 확인한다. 적용 직전 재검사가 실패한 항목은 보류한다. 일부 실패 시 `PARTIAL`과 실패 사유를 출력하며 이미 처리된 항목은 자동으로 되돌리지 않는다.
+
+### 새 작업의 자동 정리
+
+사용자가 아래 범위를 한 번 승인하면 `status`의 `policy` 값으로 `node "$HFGS/scripts/storage.mjs" enable <policy>`를 실행한다. 정책은 현재 본 저장소 경로와 스튜디오 홈, 보존 규칙에 묶인다. 승인 이전부터 진행한 작업은 수동 확인 대상으로 남는다.
+
+- 작업 시작, 작업표 등록·참여, 퍼시스턴스 승인·진행 시 CLI가 하루 한 번 확인한다. 작업표 보관과 퍼시스턴스 완료 시 추가 점검한다. 백그라운드 서비스 없이 CLI를 실행할 때 동작한다.
+- `auto`로 주기 점검을 호출할 수 있다. `history`는 해당 프로젝트의 승인·처리·실패·철회 이력을 보여 주고 `disable`은 자동 정리를 중지한다. 홈의 정리 잠금과 프로젝트 세션 잠금을 사용한다.
+- 기본은 변경이 없는 작업트리만 자동 정리한다. 담당자의 변경이 작업트리에 그대로 남는 병렬 통합 방식은 **통합본과 일치하는 변경까지 정리하는 권한**을 별도로 승인받고 `enable <policy> --include-landed`를 실행한다. 이 권한을 바꾸면 새로 시작한 작업부터 적용한다. 수동으로 적용할 때에도 `dirty: true`인 후보는 Git 강제 제거가 필요하다는 점을 알린다.
+
+### 보존 기준
+
+| 자료 | 최소 기간 | 동작 |
+| --- | --- | --- |
+| 임시 파일 | 24시간 | 전용 임시 파일만 삭제 |
+| 재생성 가능한 캐시 | 3일 | 전용 캐시 및 형식·해시가 유효한 의미 검색 벡터만 삭제 |
+| 통합 작업트리 | 7일 | 전체 완료된 세션의 보관본과 통합 커밋이 확인된 경우만 Git으로 제거 |
+| 시뮬레이션 CSV | 14일 | gzip으로 압축하고 압축 해제한 해시가 일치할 때만 원본 제거 |
+| 중간 캡처 PNG | 14일 | 동일 작업 내에서 내용이 같은 사본을 한 장 남김 |
+| 중간 백업 TAR | 30일 | CSV와 같은 방식으로 압축 |
+
+프로젝트가 재생성 가능한 중간물로 분류한 파일만 `$HFGS_HOME/scratch-v1/<task_id>/` 아래 `temp/*.tmp`, `cache/*.cache`, `simulation/*.csv`, `capture/*.png`, `backup/*.tar`에 둔다. 하위 폴더와 256MiB 초과 파일은 제외한다. 실제 승인본·검증 자료는 여기에 넣지 않는다. 임의의 프로젝트 폴더나 기존 `tmp` 전체에 규칙을 적용하지 않는다. 공용 벡터 캐시는 다른 프로젝트에서도 재생성될 수 있다.
+
+세션 보관 시각, 통합 시각, 작업 기록 및 대상의 마지막 수정 중 가장 늦은 시각부터 계산한다. 진행 중인 작업표, 보류·중단 작업, 증거 파일 연결, 승인·검토·검증 기록, 호출 예산, 학습 자료, 출처가 불분명한 파일은 보호한다. Git의 소유권 확인 실패, 무시 파일, 스테이징, 별도 커밋이나 검증 후 변경도 정리를 막는다. 보류됐다는 이유로 `--discard`나 전역 Git 예외를 쓰지 않는다.

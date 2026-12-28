@@ -1,5 +1,7 @@
 # hf-game-studio v4 초안: 웨이브(독립 작업을 동시에)
 
+> 초기 설계 기록이다. 현재 동작과 운영 방법은 [웨이브](../lead/waves.md), [세션 협업](../lead/sessions.md), [병렬 실행](../lead/persistent.md)을 따른다.
+
 작성: 2026-12-10. 상태: **초안, 시험 중.** 스크립트(`scripts/wave.mjs`)와 테스트는 있고, 실제 세션에서 워커 여럿으로 돌려 본 적은 없다. 리드가 따르는 절차는 [docs/lead/waves.md](../lead/waves.md).
 
 ## 한 줄
