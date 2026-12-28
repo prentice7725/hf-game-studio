@@ -632,6 +632,12 @@ function archive(state,env){
  try{fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n',{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
 }
 
+// Check the exact ID against local policy before comparing canonical identities.
+function contractDirector(model,host,env){
+ assertLocalDirector(model,host,env);
+ return assertDirector(model,host);
+}
+
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
 // 모두 통과하면 그 검사는 맞는 결과와 엉터리 결과를 가르지 못하므로 거절한다(baseline_green에 이유를 적으면 예외).
 export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},restart=false,campaign,approvedPlan,workerBase,env=process.env,checks=runChecks,git=gitOut,host=resolveHost({env}).host}={}){
@@ -644,8 +650,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
  if(p.execution){
-  assertLocalDirector(model,host,env);
-  const lead=assertDirector(model,host);
+  const lead=contractDirector(model,host,env);
   if(p.execution.hybrid&&p.execution.review==='cross_family'&&!lead.family)fail('REVIEW_AUTHOR_UNVERIFIED: HFGS_HOST_MODEL에 실제 작성 모델 필요');
   if(p.unclassified.length)fail('UNCLASSIFIED_CRITERIA: '+p.unclassified.join(', '));
  }else assertDirector(model,host);
@@ -789,9 +794,8 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
  const currentModel=hostModel(state.host,env);
  if(state.contract){
-  assertLocalDirector(currentModel,state.host,env);
-  const lead=assertDirector(currentModel,state.host);
-  if(state.host_model!=='unknown'&&lead.base!==assertLocalDirector(state.host_model,state.host,env).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
+  const lead=contractDirector(currentModel,state.host,env);
+  if(state.host_model!=='unknown'&&lead.base!==contractDirector(state.host_model,state.host,env).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
  }else{
   const lead=assertDirector(currentModel,state.host);
   if(lead.base!==assertDirector(state.host_model,state.host).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
