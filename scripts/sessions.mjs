@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {campaign} from './persistent.mjs';
 import {homeDir,readState,verificationIdentity} from './task.mjs';
-import {gitOut} from './wave.mjs';
+import {admitRun,gitOut} from './wave.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {approvedEvidence} from './lib/review-evidence.mjs';
@@ -177,17 +177,19 @@ async function operate(command,args,here,env){
   if(phases.some(({p})=>readState(p.task_id,env,root)))throw Error('TASK_ALREADY_EXISTS');
   if(phases.some(({p})=>p.execution.hybrid&&p.execution.review==='cross_family')&&
      !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
-  if(registering){
-   const delegation=approval.delegation;
-   if(state){
-    if(state.session!==key||state.summary.repo!==root||state.head!==live.head)throw Error('STUDIO_BASE_CHANGED');
-    fs.renameSync(file,path.join(dir,'archive-'+randomUUID()+'.json'));
+  admitRun(root,env,'sessions',()=>{
+   if(registering){
+    const delegation=approval.delegation;
+    if(state){
+     if(state.session!==key||state.summary.repo!==root||state.head!==live.head)throw Error('STUDIO_BASE_CHANGED');
+     fs.renameSync(file,path.join(dir,'archive-'+randomUUID()+'.json'));
+    }
+    log({action:'register',id:delegation.id,digest,delegation,calls:delegation.calls,milestone:approval.milestone,base:live.head});
    }
-   log({action:'register',id:delegation.id,digest,delegation,calls:delegation.calls,milestone:approval.milestone,base:live.head});
-  }
-  state={...approval,config,digest,session:key,approved_at:now(),questions:[],completed:[],notes:[],
-   members:[{role:'director',thread,seen:now(),token:randomUUID()}]};
-  parallelRun({state,repo:root,env,phases,dir,save,role:'director',command:'status'});
+   state={...approval,config,digest,session:key,approved_at:now(),questions:[],completed:[],notes:[],
+    members:[{role:'director',thread,seen:now(),token:randomUUID()}]};
+   parallelRun({state,repo:root,env,phases,dir,save,role:'director',command:'status'});
+  });
  }
  if(!state){
   if(command==='status')return {status:'NO_STUDIO',repo:root,delegation:store().active?.id};

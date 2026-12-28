@@ -276,7 +276,7 @@ function prepare(ctx,phase,job){
  if(!job.path){
   const dir=worktreePath(repo,job.id,env);
   if(fs.existsSync(dir)||readState(job.id,env,repo))throw Error('WORKER_PATH_TAKEN');
-  const opened=open([phase.task],{repo,env,host:'codex',parallel:true,expectedHead:state.head,
+  const opened=open([phase.task],{repo,env,host:'codex',parallel:true,campaignDigest:state.digest,expectedHead:state.head,
    expectedBranch:state.branch,approvedTaskHash:contractHash(phase.input)});
   job.path=opened.worktrees[0].path;
   job.base=opened.head;

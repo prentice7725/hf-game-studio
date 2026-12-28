@@ -18,6 +18,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {processLock} from './lib/process-lock.mjs';
+import {prepareLanding,withLanding} from './lib/landing.mjs';
 import {checkoutInfo,worktreeStatus} from './lib/git-state.mjs';
 import {checkSession,projectDir} from './lib/session-access.mjs';
 import {boardFile} from './lib/board-access.mjs';
@@ -25,7 +27,7 @@ import {sharedPlan,sharedCheck} from './lib/shared-files.mjs';
 import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
 import {sealed} from './lib/review-receipt.mjs';
-import {plan,check,finish,verificationIdentity,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,changedFiles,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
+import {plan,check,finish,completion,verificationIdentity,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,changedFiles,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
 import {reportsDir} from './consult.mjs';
 import {runChecks,passed,broken,quote} from './lib/checks.mjs';
 import {resolveHost,hostWarning} from './lib/host.mjs';
@@ -161,10 +163,15 @@ export function mainRoot(repo,git){
  if(!same(gitDir,shared))fail('--repo가 워크트리임: 웨이브는 본 저장소에서 연다');
  return {root:path.resolve(repo),shared,head};
 }
-// 끝나서 본 트리에 들어온 작업인지: 웨이브로 들였거나, 본 트리에서 한 작업씩 해서 verify를 통과했거나.
-const finished=(id,{repo,env})=>{
+// 작업표와 전결 통합은 본 트리 통합 검사까지 요구한다.
+export const finished=(id,{repo,env,landedOnly=false})=>{
  const s=readState(id,env,repo);
- return !!s&&(same(s.land?.repo,repo)&&s.land.integration?.ok===true||(!!s.verify?.ok&&same(s.repo,repo)));
+ if(!s||s.held)return false;
+ if(same(s.land?.repo,repo))return s.land.integration?.ok===true;
+ if(landedOnly||!s.verify?.ok||!same(s.repo,repo))return false;
+ if(!s.contract)return true;
+ const current=!!s.verify.id&&verificationIdentity(repo,s)===s.verify.id;
+ return completion(s,current,repo,env).result.done;
 };
 // git이 무시해서 워크트리에 따라오지 않는 폴더(node_modules, .godot 등). 검사에 필요하면 워커가 워크트리 안에서 다시 만든다.
 // 링크로 나눠 쓰지 않는다: 폴더만 무시하는 규칙(node_modules/)은 링크를 추적 안 된 파일로 보고, Windows의 정션은 지울 때 원본까지 따라갈 수 있다.
@@ -184,7 +191,50 @@ function hasBoard(shared,env){
  const key=contractHash(fs.realpathSync.native(shared));
  return fs.existsSync(boardFile(projectDir(home,key)));
 }
-export function open(files,{parallel=false,expectedHead,expectedBranch,approvedTaskHash,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
+// Serialize admission per Git common directory, including older runs that
+// predate the guard. No new claim survives the owner process.
+export function admitRun(repo,env,mode,run,{git=gitOut,campaignDigest}={}){
+ const {root,shared}=mainRoot(repo,git);
+ const home=homeDir(env),key=contractHash(fs.realpathSync.native(shared)),dir=projectDir(home,key);
+ const locks=path.join(home,'admission-v1');
+ fs.mkdirSync(locks,{recursive:true,mode:0o700});
+ const release=processLock(path.join(locks,key+'.lock'));
+ const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
+ try{
+  if(fs.existsSync(boardFile(dir)))fail('ACTIVE_WAVE_BOARD');
+  const session=path.join(dir,'state.json');
+  if(fs.existsSync(session)&&mode!=='sessions'&&(!campaignDigest||read(session).digest!==campaignDigest))
+   fail('ACTIVE_MULTI_SESSION_STUDIO');
+  const campaigns=path.join(home,'campaigns');
+  if(fs.existsSync(campaigns))for(const entry of fs.readdirSync(campaigns,{withFileTypes:true})){
+   if(!entry.isDirectory())continue;
+   const file=path.join(campaigns,entry.name,'state.json');
+   if(!fs.existsSync(file))continue;
+   const active=read(file);
+   if(!same(active.summary?.repo,root)||active.completed?.length===active.summary.phases.length)continue;
+   if(!campaignDigest||active.digest!==campaignDigest)fail('ACTIVE_CAMPAIGN: '+entry.name);
+  }
+  if(mode!=='wave'){
+   const folder=path.dirname(worktreePath(root,'probe',env));
+   if(fs.existsSync(folder))for(const item of fs.readdirSync(folder,{withFileTypes:true})){
+    if(!item.isDirectory())continue;
+    const prior=readState(item.name,env,root);
+    if(prior?.land?.integration?.ok&&same(prior.land.repo,root))continue;
+    fail('ACTIVE_WAVE: '+item.name);
+   }
+  }
+  return run();
+ }finally{release();}
+}
+
+export function open(files,options={}){
+ const {repo=process.cwd(),env=process.env,boardOpening=false}=options;
+ return admitRun(repo,env,boardOpening?'board':'wave',()=>{
+  const workers=openLocked(files,options);
+  return boardOpening?options.registerBoard(workers):workers;
+ },options);
+}
+function openLocked(files,{parallel=false,expectedHead,expectedBranch,approvedTaskHash,repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host}={}){
  const {root,head,shared}=mainRoot(repo,git);
  if(hasBoard(shared,env))fail('ACTIVE_WAVE_BOARD');
  if(expectedHead&&expectedHead!==head)fail('PARALLEL_BASE_CHANGED');
@@ -251,22 +301,14 @@ export function reviewGap(state,{env=process.env}={}){
  if(act.length)return `act로 처분한 지적 ${ids(act)}이 남음: 고쳐서 다시 verify와 review를 할 것`;
  return null;
 }
-// 커밋 rev에서 그 경로의 blob ID(없으면 null). 줄 끝 변환과 상관없이 "그 커밋 뒤로 바뀌었는지"를 본다.
-function blob(repo,rev,file){
- const r=spawnSync('git',['-C',repo,'rev-parse','--verify','-q',`${rev}:${file}`],{encoding:'utf8',windowsHide:true});
- return r.status===0?r.stdout.trim():null;
-}
-function copyOver(src,dst){
- fs.rmSync(dst,{force:true});
- if(!fs.lstatSync(src,{throwIfNoEntry:false}))return;
- fs.mkdirSync(path.dirname(dst),{recursive:true});
- fs.cpSync(src,dst,{verbatimSymlinks:true});
-}
-
 // 여러 작업을 한꺼번에 들인다. 하나라도 조건에 안 맞으면 아무것도 옮기지 않는다.
 // 옮긴 뒤에는 합친 트리에서 모든 작업의 정적·수용 검사를 다시 돌린다(작업끼리 서로를 깨뜨렸는지는 여기서만 드러난다).
-export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash,approvedTaskHashes,boardDigest}={}){
- const {root:sourceRoot,shared,head:sourceHead}=mainRoot(repo,git);
+export function land(files,options={}){
+ const {repo=process.cwd(),env=process.env,git=gitOut,previewRoot}=options;
+ const source=mainRoot(repo,git);
+ return withLanding(homeDir(env),previewRoot??source.root,dir=>landLocked(files,source,dir,options));
+}
+function landLocked(files,{root:sourceRoot,shared,head:sourceHead},landingDir,{repo=process.cwd(),env=process.env,git=gitOut,warn=()=>{},host=resolveHost({env}).host,checks=runChecks,unreviewed,previewRoot,approvedTaskHash,approvedTaskHashes,boardDigest}={}){
  const root=previewRoot??sourceRoot;
  const boarded=hasBoard(shared,env);
  if(previewRoot){
@@ -316,6 +358,8 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  const head=preview?.head??git(root,['rev-parse','HEAD']).trim();
  if(head!==sourceHead)fail('LAND_BASE_CHANGED');
  // Compare the two trees once per starting revision, even for large asset batches.
+ if(problems.length)fail('들이지 않음(본 트리는 그대로):\n'+problems.join('\n'));
+ const transaction=prepareLanding(landingDir,root,head,tasks,git);
  const differences=new Map([[head,new Set()]]);
  for(const t of tasks){
   if(!differences.has(t.state.head)){
@@ -326,6 +370,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  for(const t of tasks){
   const prev=same(t.state.land?.repo,root)?t.state.land.files:{};
   for(const f of new Set([...Object.keys(t.files),...Object.keys(prev)])){
+   if(transaction.entries.get(f)?.resumed)continue;
    if(mainDirty.includes(f)){if(!(f in prev)||prev[f]!==(mainHash[f]??null))problems.push(`${t.id}: LAND_CONFLICT: ${f}가 본 트리에서 커밋 안 된 채 바뀌어 있음`);}
    else if(differences.get(t.state.head).has(f))problems.push(`${t.id}: LAND_CONFLICT: ${f}가 이 작업의 시작 커밋(${t.state.head.slice(0,7)}) 뒤에 본 트리에서 바뀜`);
   }
@@ -343,23 +388,33 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
   sharedCheck(root,shared,overlay);
  }
  const at=new Date().toISOString();
- for(const t of tasks){
-  const prev=same(t.state.land?.repo,root)?t.state.land.files:{};
-  // 지난번에 들였지만 이제는 이 작업의 변경이 아닌 파일은 본 트리의 커밋 상태로 되돌린다.
-  for(const f of Object.keys(prev).filter(f=>!(f in t.files))){
-   if(blob(root,'HEAD',f))git(root,['checkout','HEAD','--',f]);else fs.rmSync(path.join(root,f),{force:true});
+ transaction.apply(()=>{
+  if(previewRoot)return;
+  const saved=[];
+  try{
+   for(const t of tasks){
+    const previous=t.state.land;
+    t.state.land={at,repo:root,head,files:t.files,...(unreviewed!==undefined?{unreviewed:unreviewed.trim()}:{})};
+    writeState(t.state,env,{integration:true});
+    saved.push({t,previous});
+   }
+  }catch(error){
+   for(const {t,previous} of saved.reverse()){
+    t.state.land=previous;
+    writeState(t.state,env,{integration:true});
+   }
+   throw error;
   }
-  for(const f of Object.keys(t.files))copyOver(path.join(t.dir,f),path.join(root,f));
-  t.state.land={at,repo:root,head,files:t.files,...(unreviewed!==undefined?{unreviewed:unreviewed.trim()}:{})};
-  if(!previewRoot)writeState(t.state,env,{integration:true});
- }
+ });
  const integration=tasks.map(t=>{
   // 합친 트리에서 작업 파일이 plan을 통과하지 못하는 것도 통합 실패다(이미 옮긴 뒤라 던지지 않고 결과로 남긴다).
   let r;
   try{r=check(t.input,{repo:root,integrationPreview:!!previewRoot,env,warn:m=>warn(`${t.id}: ${m}`),checks,host:t.state.host??host});}
   catch(e){r={ok:false,static_results:[],results:[],error:e.message};}
-  t.state.land.integration={at:new Date().toISOString(),ok:r.ok};
-  if(!previewRoot)writeState(t.state,env,{integration:true});
+  if(!previewRoot){
+   t.state.land.integration={at:new Date().toISOString(),ok:r.ok};
+   writeState(t.state,env,{integration:true});
+  }
   return {task_id:t.id,ok:r.ok,static_results:r.static_results,results:r.results,...(r.error?{error:r.error}:{})};
  });
  return {repo:root,head,landed:tasks.map(t=>({task_id:t.id,files:Object.keys(t.files)})),integration,ok:integration.every(r=>r.ok)};

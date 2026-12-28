@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {start,verify,readState,dirtyPaths} from '../scripts/task.mjs';
+import {start,verify,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
 import {open,land,close,worktreePath} from '../scripts/wave.mjs';
 import {redactText} from '../scripts/lib/redaction.mjs';
 import {privateInput} from '../scripts/lib/review-png.mjs';
 import {changeReport} from '../scripts/lib/change-report.mjs';
 import {review,reviewInputFromTask} from '../scripts/consult.mjs';
+import {runChecks} from '../scripts/lib/checks.mjs';
+import {validate} from '../tools/validate-data.mjs';
+import {godot} from '../tools/godot-check.mjs';
 const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-audit-')));
 const git=(dir,...args)=>execFileSync('git',['-C',dir,...args],{stdio:'pipe',encoding:'utf8'}).trim();
 function setup(name){
@@ -53,6 +56,7 @@ test('S1 legacy tasks pin input and verification, isolated across projects',()=>
  assert.equal(readState(x.task_id,b.env,b.repo).repo,b.repo);
  // An old project has no new fields or receipt directory. A read must not migrate it.
  const legacy=JSON.parse(saved);
+ delete legacy.tools_sha256;
  for(const key of ['project_key','review_receipts','baseline_contract'])delete legacy[key];
  delete legacy.verify.id;
  const bytes=JSON.stringify(legacy);
@@ -167,4 +171,142 @@ test('start suggests a paid studio run only for an explicit STUDIO contract',()=
  const studio={...card('team-start'),team:{pool:['codex'],specialists:[{role:'systems-designer'}]},
   execution:{version:1,mode:'STUDIO',budget:{calls:3}}};
  assert.match(run(studio),/studio\.mjs.* run team-start/);
+});
+
+
+test('S7 concurrent hold wins over a stale verification and stale snapshots cannot overwrite it',()=>{
+ const a=setup('hold-race'),x=card('hold-race',true);
+ start(x,a);
+ const stale=readState(x.task_id,a.env,a.repo);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ let paused=false;
+ const checks=(...args)=>{
+  if(!paused){hold(x,{...a,reason:'pause now'});paused=true;}
+  return runChecks(...args);
+ };
+ assert.throws(()=>verify(x,{...a,checks}),/TASK_STATE_CHANGED/);
+ assert.throws(()=>writeState(stale,a.env),/TASK_STATE_CHANGED/);
+ assert.equal(readState(x.task_id,a.env,a.repo).held.reason,'pause now');
+ const broken=path.join(a.env.HFGS_HOME,'tasks',x.task_id+'.json');
+ assert.ok(fs.existsSync(broken));
+ fs.writeFileSync(broken,'{"task_id":');
+ assert.throws(()=>readState(x.task_id,a.env,a.repo),e=>e.message.includes('TASK_STATE_INVALID')&&e.message.includes(broken));
+ assert.equal(fs.readFileSync(broken,'utf8'),'{"task_id":');
+});
+test('S7 a verified main task awaiting human approval is not a finished wave dependency',()=>{
+ const a=setup('gates'),x=card('pending',true);
+ x.success_criteria.push('AC2: user approves');
+ x.execution.evidence={AC2:['human']};
+ start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ git(a.repo,'add','src/new.txt');git(a.repo,'commit','-qm','test');
+ assert.ok(verify(x,a).ok);
+ recordEvidence(x,{...a,record:{type:'self_review',by:'lead',observation:'reviewed',boundaries:'source',risks:'none'}});
+ const next=card('dependent');
+ next.after=[x.task_id];next.scope.paths=['src/child.txt'];
+ const file=path.join(a.env.HFGS_HOME,'child.json');
+ fs.writeFileSync(file,JSON.stringify(next));
+ assert.equal(finish(x,a).status,'PENDING');
+ assert.throws(()=>open([file],a),/WAVE_DEP_PENDING/);
+ recordEvidence(x,{...a,record:{ac:'AC2',type:'human',by:'user',decision:'confirmed',observation:'looks right'}});
+ const done=finish(x,{...a,archiveDone:true});
+ assert.equal(done.status,'DONE');
+ const history=path.join(a.env.HFGS_HOME,'task-history',x.task_id);
+ const archived=JSON.parse(fs.readFileSync(path.join(history,fs.readdirSync(history)[0])));
+ assert.deepEqual(archived.observations,readState(x.task_id,a.env,a.repo).observations);
+ assert.equal(archived.completion.verification_id,done.verification_id);
+ open([file],a);close([file],{...a,discard:true});
+});
+test('S8 second copy failure restores exact bytes and allows retry without resetting other changes',()=>{
+ const a=setup('wave-fault'),x=card('wave-fault');
+ x.scope.paths.push('src/old.txt');
+ const file=path.join(a.env.HFGS_HOME,'wave.json');
+ fs.writeFileSync(file,JSON.stringify(x));
+ open([file],a);
+ const repo=worktreePath(a.repo,x.task_id,a.env),b={...a,repo};
+ start(x,b);
+ for(const f of x.scope.paths)fs.writeFileSync(path.join(repo,f),'ok');
+ assert.equal(verify(x,b).ok,true);
+ fs.writeFileSync(path.join(a.repo,'user.txt'),'keep');
+ const copy=fs.cpSync;
+ let calls=0;
+ const apply=()=>land([file],{...a,unreviewed:'synthetic test'});
+ try{
+  fs.cpSync=(src,dst,...args)=>{
+   if(src.startsWith(repo+path.sep)&&++calls===2)throw Error('synthetic IO failure');
+   return copy(src,dst,...args);
+  };
+  assert.throws(apply,/synthetic IO failure/);
+ }finally{fs.cpSync=copy;}
+ assert.equal(calls,2);
+ assert.equal(fs.existsSync(path.join(a.repo,'src/new.txt')),false);
+ assert.equal(fs.readFileSync(path.join(a.repo,'src/old.txt'),'utf8'),'old');
+ assert.equal(fs.readFileSync(path.join(a.repo,'user.txt'),'utf8'),'keep');
+ assert.equal(readState(x.task_id,a.env,a.repo).land,undefined);
+ const rename=fs.renameSync;
+ const targets=x.scope.paths.map(f=>path.join(a.repo,f));
+ let published=0;
+ try{
+  fs.renameSync=(src,dst)=>{
+   if(targets.includes(dst)&&++published===2)throw Error('publish failed');
+   return rename(src,dst);
+  };
+  assert.throws(apply,/publish failed/);
+ }finally{fs.renameSync=rename;}
+ assert.equal(published,2);
+ assert.equal(fs.existsSync(targets[0]),false);
+ assert.equal(fs.readFileSync(targets[1],'utf8'),'old');
+ const crash=`import fs from 'node:fs';
+ import {land} from './scripts/wave.mjs';
+ const [file,repo,list]=process.argv.slice(1),rename=fs.renameSync;
+ fs.renameSync=(src,dst)=>{
+  rename(src,dst);
+  if(JSON.parse(list).includes(dst))process.exit(79);
+ };
+ land([file],{repo,host:'claude',unreviewed:'synthetic test'});`;
+ assert.throws(()=>execFileSync(process.execPath,['--input-type=module','-e',crash,file,a.repo,JSON.stringify(targets)],{env:a.env,stdio:'pipe'}),{status:79});
+ const changed=targets.find(f=>fs.existsSync(f)&&fs.readFileSync(f,'utf8')==='ok');
+ assert.ok(changed);
+ fs.writeFileSync(changed,'user edit');
+ assert.throws(apply,/LAND_CONFLICT/);
+ assert.equal(fs.readFileSync(changed,'utf8'),'user edit');
+ fs.writeFileSync(changed,'ok');
+ const recovered=apply();
+ assert.equal(recovered.ok,true,JSON.stringify(recovered.integration));
+ for(const target of targets)assert.equal(fs.readFileSync(target,'utf8'),'ok');
+ assert.equal(fs.readFileSync(path.join(a.repo,'user.txt'),'utf8'),'keep');
+ close([file],a);
+});
+test('S9 exclusive bounds, unique JSON values and exactly one branch',()=>{
+ for(const [schema,data] of [
+  [{type:'number',exclusiveMinimum:1},1],[{exclusiveMaximum:2},2],
+  [{uniqueItems:true},[2,2]],[{uniqueItems:true},[{a:1,b:[0]},{b:[0],a:1}]],
+  [{oneOf:[{type:'boolean'},{type:'string'}]},3],[{oneOf:[{type:'integer'},{type:'number'}]},2]
+ ])assert.ok(validate(schema,data).length,JSON.stringify(schema));
+ assert.deepEqual(validate({items:{oneOf:[{type:'string'},{type:'number',exclusiveMinimum:1}]}},['ok',2]),[]);
+ assert.deepEqual(validate({uniqueItems:true},[1,'1',true,null,[1,2],[2,1]]),[]);
+ assert.throws(()=>validate({properties:{nested:{multipleOf:2}}},{}),/UNSUPPORTED_SCHEMA/);
+ assert.deepEqual(validate({maxLength:1},'🎮'),[]);
+ assert.throws(()=>validate({oneOf:[]},true),/INVALID_SCHEMA/);
+ assert.throws(()=>godot('fake',[],{spawn:()=>({error:{code:'EACCES',message:'permission denied'}})}),{usage:true});
+});
+
+test('S9 new verification pins local checkers without rewriting prior evidence',()=>{
+ const a=setup('tool-pin'),x=card('tool-pin',true);
+ x.static_commands=[['node','tools/hfgs/check-structure.mjs','design/structure.json']];
+ start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ assert.equal(verify(x,a).ok,true);
+ recordEvidence(x,{...a,record:{type:'self_review',by:'lead',observation:'checked',boundaries:'code',risks:'none'}});
+ const prior=readState(x.task_id,a.env,a.repo);
+ assert.equal(finish(x,a).status,'DONE');
+ const file=path.join(a.repo,'tools/hfgs/check-structure.mjs'),bytes=fs.readFileSync(file);
+ fs.writeFileSync(file,bytes.toString().replace(/\r?\n/g,'\r\n'));
+ assert.equal(finish(x,a).status,'DONE');
+ fs.appendFileSync(file,'\n// changed');
+ assert.throws(()=>verify(x,a),/CHECK_TOOLS_CHANGED/);
+ assert.equal(finish(x,a).done,false);
+ assert.deepEqual(readState(x.task_id,a.env,a.repo),prior);
+ fs.writeFileSync(file,bytes);
+ assert.equal(finish(x,a).status,'DONE');
 });

@@ -10,7 +10,7 @@ import {projectLock,safePath} from './lib/delegation.mjs';
 import {locate} from './lib/session-access.mjs';
 import {checkLinkedTree,worktreeStatus} from './lib/git-state.mjs';
 import {finish,homeDir,plan,readState} from './task.mjs';
-import {gitOut,mainRoot,open,land,waves,describePlan,worktreePath} from './wave.mjs';
+import {finished,gitOut,mainRoot,open,land,waves,describePlan,worktreePath} from './wave.mjs';
 
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const now=()=>new Date().toISOString();
@@ -45,7 +45,7 @@ function proposal(file,here,who,env){
    repo:worktreePath(repo,id,env),objective:p.objective,scope:p.scope,criteria:p.success_criteria,
    execution:p.execution,checks:[...p.static_commands,...p.acceptance_commands]};
  });
- if(waves(graph,{done:id=>readState(id,env,repo)?.land?.integration?.ok}).length!==1)throw Error('BOARD_NOT_INDEPENDENT');
+ if(waves(graph,{done:id=>finished(id,{repo,env,landedOnly:true})}).length!==1)throw Error('BOARD_NOT_INDEPENDENT');
  const board={project:key,repo,branch,base,director:who,milestone:spec.milestone,context,jobs,
   automatic_commits:false,push:false,persistent:false};
  return {plan:board,digest:contractHash(board)};
@@ -87,16 +87,17 @@ export async function board([cmd,...args],{repo=process.cwd(),env=process.env}={
    if(cmd==='plan')return spec;
    if(spec.digest!==args[1])throw Error('APPROVAL_MISMATCH');
    const {jobs,base,branch,repo:main}=spec.plan;
-   open(jobs.map(j=>j.card),{repo:main,env,host:who.host,expectedHead:base,expectedBranch:branch});
-   for(const j of jobs){
-    checkLinkedTree(main,j.repo,gitOut);
-    const status=worktreeStatus(j.repo,gitOut);
-    if(status.dirty||status.branch||status.head!==base)throw Error('BOARD_WORKTREE_CHANGED');
-    checkInputs(spec,j);
-   }
-   b={...spec,members:[{...who,role:'director'}],notes:[],history:[],
-    updates:Object.fromEntries(jobs.map(j=>[j.id,{status:'OPEN'}]))};
-   return save();
+   return open(jobs.map(j=>j.card),{boardOpening:true,repo:main,env,host:who.host,expectedHead:base,expectedBranch:branch,registerBoard(){
+    for(const j of jobs){
+     checkLinkedTree(main,j.repo,gitOut);
+     const status=worktreeStatus(j.repo,gitOut);
+     if(status.dirty||status.branch||status.head!==base)throw Error('BOARD_WORKTREE_CHANGED');
+     checkInputs(spec,j);
+    }
+    b={...spec,members:[{...who,role:'director'}],notes:[],history:[],
+     updates:Object.fromEntries(jobs.map(j=>[j.id,{status:'OPEN'}]))};
+    return save();
+   }});
   }
   if(!b&&cmd==='status')return {status:'NO_BOARD'};
   if(!b||b.plan.project!==key)throw Error('BOARD_REQUIRED');

@@ -11,7 +11,7 @@ import {completionPolicy,usage,limitReason} from './lib/review-cycle.mjs';
 import {contractHash,planContract} from './lib/execution.mjs';
 import {plan,start,finish,readState,homeDir} from './task.mjs';
 import {guardIndependent} from './lib/session-access.mjs';
-import {gitOut} from './wave.mjs';
+import {admitRun,gitOut} from './wave.mjs';
 import {parallelPlan,parallelRun} from './lib/parallel.mjs';
 import {assertLocalDirector,hostModel} from './lib/host.mjs';
 import {requireMode} from './lib/persistent-host.mjs';
@@ -104,7 +104,7 @@ function execute(command,file,arg,options={},concurrent){
       !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
    if(phases.some(({p})=>readState(p.task_id,env,repo)))throw Error('TASK_ALREADY_EXISTS');
    state={digest,thread,summary,approved_at:new Date().toISOString(),completed:[],questions:[]};
-   save();
+   admitRun(repo,env,'campaign',save);
   }else{
    if(!fs.existsSync(stateFile))throw Error('APPROVAL_REQUIRED');
    state=read(stateFile);

@@ -9,7 +9,7 @@ import {worktreeStatus,checkLinkedTree} from './git-state.mjs';
 import {assertDirector,assertLocalDirector,hostModel,resolveHost} from './host.mjs';
 import {objects,verifyPublication} from './parallel.mjs';
 import {homeDir,plan,finish,readState,writeState,hashFiles,dirtyPaths} from '../task.mjs';
-import {mainRoot,gitOut,land,worktreePath} from '../wave.mjs';
+import {finished,mainRoot,gitOut,land,worktreePath} from '../wave.mjs';
 
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const same=(a,b)=>contractHash(a)===contractHash(b);
@@ -78,8 +78,7 @@ function validate(ctx,grant,input){
    Object.keys(active.dirty_before).length||planContract(p)!==active.contract.plan_sha256)
   throw Error('WAVE_VERIFICATION_REQUIRED');
  for(const dep of p.after??[]){
-  const prior=readState(dep,env,repo);
-  if(!prior?.land?.integration?.ok||prior.land.repo!==repo)throw Error('WAVE_DEP_PENDING: '+dep);
+  if(!finished(dep,{repo,env,landedOnly:true}))throw Error('WAVE_DEP_PENDING: '+dep);
  }
  const changed=Object.keys(active.verify.changed_hashes);
  if(!changed.length||changed.some(f=>!p.scope.includes(f)||!safePath(active.repo,f)||!safePath(repo,f)))

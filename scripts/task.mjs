@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
+import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
@@ -70,6 +71,27 @@ export function toolDrift(repo,{root=STUDIO_ROOT}={}){
  walk('');
  return out;
 }
+// Bind new checks to their local tool copies, including imported helpers.
+// Older task records have no such field and keep their original digest.
+function toolDigest(repo){
+ const dir=path.join(repo,TOOLS_DIR),files=[];
+ function visit(base){
+  for(const item of fs.readdirSync(base,{withFileTypes:true})){
+   const file=path.join(base,item.name);
+   if(item.name==='node_modules')continue;
+   if(item.isSymbolicLink())fail('CHECK_TOOLS_CHANGED: '+file);
+   if(item.isDirectory())visit(file);
+   else if(item.isFile()&&/\.(?:[cm]?js|ps1)$/i.test(file))files.push(slashPath(path.relative(repo,file)));
+  }
+ }
+ if(fs.existsSync(dir))visit(dir);
+ // Git may check the same script out with LF or CRLF in another worktree.
+ return contractHash(files.sort().map(file=>[file,crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(repo,file),'utf8').replace(/\r\n/g,'\n')).digest('hex')]));
+}
+function assertTools(repo,digest){
+ if(digest&&toolDigest(repo)!==digest)fail('CHECK_TOOLS_CHANGED: tools/hfgs');
+}
 export const toolDriftWarning=files=>`게임 저장소의 검사 도구 ${files.length}개가 스킬과 다름(옛 버전): ${files.join(', ')}. `
  +`새 마일스톤 준비라면 node ${path.join(STUDIO_ROOT,'scripts','setup.mjs').replace(/\\/g,'/')} <게임 저장소> --force로 갱신하고 커밋한 뒤 start할 것(docs/lead/setup.md "도구 갱신")`;
 // 이보다 큰 설계 문서는 통째로 읽지 않는다. Claude Code의 Read는 한 번에 약 2.5만 토큰까지라
@@ -98,7 +120,7 @@ export function stateFile(taskId,env=process.env,repo){
   return file;
  }
  if(!repo&&!fs.existsSync(other))return first;
- const state=JSON.parse(fs.readFileSync(first,'utf8'));
+ const state=readSnapshot(first);
  if(!state.repo||path.resolve(state.repo)===path.resolve(repo??process.cwd()))return first;
  const key=ownerKey(repo??process.cwd());
  if((state.project_key??ownerKey(state.repo))===key)return first;
@@ -608,22 +630,36 @@ export function hashFiles(repo,paths){
 }
 const head=(repo,git)=>git(repo,['rev-parse','HEAD']).trim();
 
+// Optimistic concurrency keeps slow checks outside the lock. The snapshot
+// belongs to this read only; no revision field or migration of older files.
+const snapshots=new WeakMap();
+function readSnapshot(file){
+ const bytes=fs.readFileSync(file,'utf8');
+ let state;
+ try{state=JSON.parse(bytes);}catch{fail('TASK_STATE_INVALID: '+file+' — 원본을 보존하고 task-history에서 이전 기록을 확인하세요.');}
+ snapshots.set(state,bytes);
+ return state;
+}
 export function readState(taskId,env=process.env,repo){
  const file=stateFile(taskId,env,repo);
- return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
+ return fs.existsSync(file)?readSnapshot(file):null;
 }
-export function writeState(state,env=process.env,{integration=false,create=false}={}){
- checkSession(state,homeDir(env),env,{integration});
+export function writeState(state,env=process.env,{integration=false,create=false,previous=state}={}){
  const file=stateFile(state.task_id,env,state.repo);
  fs.mkdirSync(path.dirname(file),{recursive:true});
- const bytes=JSON.stringify(state,null,2)+'\n';
- if(create)fs.writeFileSync(file,bytes,{flag:'wx'});
- else{
-  const tmp=file+'.'+crypto.randomUUID()+'.tmp';
-  fs.writeFileSync(tmp,bytes,{flag:'wx'});
+ let unlock;
+ try{unlock=processLock(file+'.lock');}
+ catch(e){if(e.code==='EEXIST')fail('TASK_STATE_BUSY: '+state.task_id);throw e;}
+ try{
+  checkSession(state,homeDir(env),env,{integration});
+  if(create?fs.existsSync(file):!snapshots.has(previous)||!fs.existsSync(file)||fs.readFileSync(file,'utf8')!==snapshots.get(previous))
+   fail('TASK_STATE_CHANGED: '+state.task_id+' — 현재 상태와 보류 사유를 확인한 뒤 재시도하세요.');
+  const bytes=JSON.stringify(state,null,2)+'\n',tmp=file+'.'+crypto.randomUUID()+'.tmp';
+  fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});
   try{fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}
- }
- return file;
+  snapshots.set(state,bytes);
+  return file;
+ }finally{unlock();}
 }
 
 function archive(state,env){
@@ -677,6 +713,8 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   try{structureBefore=changeReport(repo,{changed:dirty,profile:p.change_profile,base:initial.head,git});}
   catch(e){structureBefore={error:String(e.message)};}
  }
+ const usesTools=[...p.static_commands,...p.acceptance_commands].some(c=>slashPath(displayCheck(c)).includes(TOOLS_DIR+'/'));
+ const tools_sha256=usesTools?toolDigest(repo):undefined;
  const criteriaBefore=hashFiles(repo,p.criteria_files);
  if(old?.contract&&restart&&(old.head!==initial.head||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
   fail('PLAN_CHANGED: v1 재시작은 기존 기준선과 파일 상태를 복원한 뒤 가능. 새 기준이 필요하면 사유를 기록하고 새 task_id로 시작');
@@ -710,7 +748,8 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const final=workerBase?worktreeStatus(repo,git):null;
  if(workerBase&&(final.head!==workerBase||final.branch!==null))fail('WORKER_BASE_CHANGED');
  if(final?.dirty)fail('WORKER_DIRTY_BEFORE_START');
- const state={review_receipts:1,project_key:ownerKey(repo),...(!p.execution?{baseline_contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)}}:{}),...(board?{board}:{}),...(binding?{campaign:binding}:{}),
+ assertTools(repo,tools_sha256);
+ const state={...(tools_sha256?{tools_sha256}:{}),review_receipts:1,project_key:ownerKey(repo),...(!p.execution?{baseline_contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)}}:{}),...(board?{board}:{}),...(binding?{campaign:binding}:{}),
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
@@ -724,7 +763,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   assemble(repo,p.shared,dirty);
  }
  if(old)archive(old,env);
- return {plan:p,state,file:writeState(state,env,{create:!old})};
+ return {plan:p,state,file:writeState(state,env,{create:!old,previous:old})};
 }
 
 // hold: 막힌 작업(외부 도구 고장, 사용자 결정 대기)을 내려놓는다. 시작 기록에 보류 이유를 남기고, 범위 안 변경은 건드리지 않는다.
@@ -749,7 +788,9 @@ export function check(input,{repo=process.cwd(),integrationPreview=false,root=ST
  if(state?.contract||state?.baseline_contract)assertContract(state,input,p);
  sharedCheck(repo,p.shared);
  // 정적 검사가 실패해도 수용 검사는 돌려 결과를 함께 보여 준다.
+ assertTools(repo,state?.tools_sha256);
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ assertTools(repo,state?.tools_sha256);
  return {plan:p,static_results,results,usage:{checks_ms:checksDuration([...static_results,...results])},ok:static_results.every(passed)&&results.every(passed)};
 }
 
@@ -819,7 +860,9 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const pinned=targets&&contractHash(approvalInputs(repo,targets));
  const context=reuse?checkContext(repo,env):null;
  const prior=reuse?verificationIdentity(repo,{...state,verify:{base:base??state.head}},git):null;
+ assertTools(repo,state?.tools_sha256);
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ assertTools(repo,state?.tools_sha256);
  if(targets&&contractHash(approvalInputs(repo,targets))!==pinned)fail('APPROVAL_INPUT_CHANGED_DURING_CHECKS');
  const static_failed=static_results.filter(r=>!passed(r)).map(r=>r.command);
  const failed=results.filter(r=>!passed(r)).map(r=>r.command);
@@ -916,9 +959,10 @@ function verificationSnapshot(repo,state,git){
 function verificationDigest(state,head,files,criteria){
  const targets=state.plan.execution?.approvals;
  const inputs=targets?approvalInputs(state.repo,targets):undefined;
- return contractHash({head,...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
+ return contractHash({head,...(state.tools_sha256?{tools:state.tools_sha256}:{}),...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
 }
 export function verificationIdentity(repo,state,git=gitOut){
+ if(state.tools_sha256&&toolDigest(repo)!==state.tools_sha256)return null;
  if(state.verify?.asset_receipt&&!receiptCurrent(state.verify.asset_receipt,repo))return null;
  const current=verificationSnapshot(repo,state,git);
  const {changed,nowHash}=changedFiles(repo,state,git,current);
@@ -972,9 +1016,9 @@ export function approvalCommand(cmd,input,{repo=process.cwd(),root=STUDIO_ROOT,e
  return requestApproval(state,home,ac,cmd==='approval-approve'?id:undefined,reason);
 }
 
-export function finish(input,{reconcile=false,repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){
- try{
-  const {state,current}=executionState(input,{repo,env,root,host,git});
+// Evaluate the same gates for main-tree dependencies without requiring
+// the original task JSON to be available in another worker's session.
+export function completion(state,current,repo,env){
   const review=state.verify?.id?matchingReview(state,path.join(homeDir(env),'reviews')):undefined;
   let studioError;
   if(state.plan.execution.mode==='STUDIO'){
@@ -988,6 +1032,12 @@ export function finish(input,{reconcile=false,repo=process.cwd(),root=STUDIO_ROO
   }
   const approvals=current&&state.verify.ok?projectApprovals(state,homeDir(env)):{};
   const result=decision(state,{current,review,records:state.observations,studioError,approvals});
+  return {result,review,approvals};
+}
+export function finish(input,{reconcile=false,archiveDone=false,repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){
+ try{
+  const {state,current}=executionState(input,{repo,env,root,host,git});
+  const {result,review,approvals}=completion(state,current,repo,env);
   result.verification_id=state.verify?.id;
   if(reconcile)result.reconciliation={
    verification_id:state.verify?.id,current,plan_sha256:state.contract.plan_sha256,
@@ -1023,6 +1073,14 @@ export function finish(input,{reconcile=false,repo=process.cwd(),root=STUDIO_ROO
      if(!result.review_bundle.bundle_ready)result.next=bundleError(result.review_bundle);
     }
    }catch{result.review_bundle={bundle_ready:null,next_actions:['consult.mjs preflight']};}
+  }
+  if(archiveDone&&!reconcile&&result.done){
+   const file=stateFile(state.task_id,env,repo);
+   const release=processLock(file+'.lock');
+   try{
+    if(fs.readFileSync(file,'utf8')!==snapshots.get(state))fail('TASK_STATE_CHANGED: '+state.task_id);
+    archive({...state,completion:result},env);
+   }finally{release();}
   }
   return result;
  }catch(e){return {task_id:input.task_id,verify_ok:false,done:false,status:'BLOCKED',missing:[{type:'contract',reason:e.message}],next:e.message};}
@@ -1150,12 +1208,7 @@ function main(){
   return 0;
  }
  if(cmd==='finish'||cmd==='reconcile'){
-  const result=finish(input,{repo,host,reconcile:cmd==='reconcile'});
-  if(cmd==='finish'&&result.done){
-   const state=readState(input.task_id,process.env,repo);
-   if(!state?.verify?.id||state.verify.id!==result.verification_id)fail('VERIFICATION_CHANGED');
-   archive({...state,completion:result},process.env);
-  }
+  const result=finish(input,{repo,host,reconcile:cmd==='reconcile',archiveDone:cmd==='finish'});
   console.log(JSON.stringify(result,null,2));
   return {DONE:0,FAILED:1,BLOCKED:2,PENDING:3}[result.status];
  }

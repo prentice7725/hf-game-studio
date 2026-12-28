@@ -537,3 +537,28 @@ test('M18 supplies verified review permission to M12 without replacing local aut
  assert.throws(call,/REVIEWER_REQUIRED|REVOKED/);
  assert.equal(policy.review,undefined);
 });
+
+test('S8 a plain wave and a multi-session board cannot own the same project',async t=>{
+ const {repo,env,approve,home}=fixture(t);
+ const {open,close}=await import('../scripts/wave.mjs');
+ const files=[path.join(home,'art.json')],opts={repo,env:env(1),host:'codex'};
+ open(files,opts);
+ await assert.rejects(approve(),/ACTIVE_WAVE/);
+ close(files,{...opts,discard:true});
+ await approve();
+ assert.throws(()=>open(files,opts),/ACTIVE_MULTI_SESSION_STUDIO/);
+});
+
+test('S8 an incomplete persistent campaign excludes other campaigns and ordinary waves',async t=>{
+ const {repo,env,home,save}=fixture(t);
+ const {run}=await import('../scripts/persistent.mjs');
+ const {open}=await import('../scripts/wave.mjs');
+ const opts={repo,env:env(1),host:'codex'};
+ const begin=id=>{
+  const file=save('campaign-'+id,{id,budget:{calls:0},phases:[{task:id+'.json',calls:0}]});
+  return run('approve',file,run('plan',file,undefined,opts).digest,opts);
+ };
+ assert.equal(begin('art').status,'CONTINUE');
+ assert.throws(()=>begin('rules'),/ACTIVE_CAMPAIGN/);
+ assert.throws(()=>open([path.join(home,'rules.json')],opts),/ACTIVE_CAMPAIGN/);
+});

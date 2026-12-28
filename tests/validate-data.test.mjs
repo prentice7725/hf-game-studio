@@ -69,3 +69,19 @@ test('CLI: 이미 있는 파일 수정 작업은 --expect로 시작 전 실패(r
  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('"hire_cost":100','"hire_cost":120'));
  assert.equal(run('--expect','/mercenaries/[id=ash]/hire_cost=120').status,0,'수정 후 통과');
 });
+
+test('S9 unsupported schema keywords cannot satisfy red-first, including unused branches',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-schema-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const schemaFile=path.join(dir,'schema.json'),data=path.join(dir,'data.json');
+ const run=s=>{
+  fs.writeFileSync(schemaFile,JSON.stringify(s));
+  return spawnSync(process.execPath,[fileURLToPath(new URL('../tools/validate-data.mjs',import.meta.url)),schemaFile,data],{encoding:'utf8'}).status;
+ };
+ assert.equal(run({properties:{unused:{multipleOf:2}}}),2);
+ assert.equal(run({type:'number'}),1);
+ fs.writeFileSync(data,'1');
+ assert.equal(run({oneOf:[true,{not:{}}]}),2);
+ assert.equal(run({exclusiveMinimum:1}),1);
+ assert.equal(run({oneOf:[{type:'number'},{type:'string'}]}),0);
+});
