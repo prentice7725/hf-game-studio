@@ -36,7 +36,7 @@ function proposal(file,here,who,env){
     !p.execution||p.execution.mode==='STUDIO'||p.unclassified.length||p.allow_out_of_scope.length||
     p.scope.some(f=>!safePath(repo,f)||context.some(c=>c.name.toLowerCase()===f.toLowerCase())))
    throw Error('INVALID_BOARD_CONTRACT: '+id);
-  if(ids.has(id.toLowerCase())||readState(id,env))throw Error('TASK_ALREADY_EXISTS: '+id);
+  if(ids.has(id.toLowerCase())||readState(id,env,repo))throw Error('TASK_ALREADY_EXISTS: '+id);
   roles.set(role,row.host);ids.add(id.toLowerCase());
   const task=describePlan(p);
   for(const k of ['criteria','writes'])task[k]=task[k].map(n=>n.normalize('NFC').toLowerCase());
@@ -45,7 +45,7 @@ function proposal(file,here,who,env){
    repo:worktreePath(repo,id,env),objective:p.objective,scope:p.scope,criteria:p.success_criteria,
    execution:p.execution,checks:[...p.static_commands,...p.acceptance_commands]};
  });
- if(waves(graph,{done:id=>readState(id,env)?.land?.integration?.ok}).length!==1)throw Error('BOARD_NOT_INDEPENDENT');
+ if(waves(graph,{done:id=>readState(id,env,repo)?.land?.integration?.ok}).length!==1)throw Error('BOARD_NOT_INDEPENDENT');
  const board={project:key,repo,branch,base,director:who,milestone:spec.milestone,context,jobs,
   automatic_commits:false,push:false,persistent:false};
  return {plan:board,digest:contractHash(board)};
@@ -54,7 +54,7 @@ function proposal(file,here,who,env){
 function view(b,who,env){
  const member=boardMember(b,who),role=member?.role;
  const jobs=b.plan.jobs.map(job=>{
-  const update=b.updates[job.id],state=readState(job.id,env);
+  const update=b.updates[job.id],state=readState(job.id,env,job.repo);
   const landed=state?.board?.digest===b.digest&&state.land?.integration?.ok&&state.land.repo===b.plan.repo;
   return {id:job.id,role:job.role,host:job.host,objective:job.objective,...update,
    status:landed?'LANDED':update.status,
@@ -161,13 +161,13 @@ export async function board([cmd,...args],{repo=process.cwd(),env=process.env}={
   }
   const job=b.plan.jobs.find(j=>j.id===target),update=b.updates[target];
   if(!job||!(cmd==='return'?director:member.role===job.role))throw Error('BOARD_NOT_ASSIGNED');
-  if(cmd==='return'&&update.status==='REPORTED'&&!readState(target,env)?.land?.integration?.ok)
+  if(cmd==='return'&&update.status==='REPORTED'&&!readState(target,env,repo)?.land?.integration?.ok)
    b.updates[target]={status:'BLOCKED',reason:message};
   else if(cmd==='block'&&update.status==='ASSIGNED')b.updates[target]={status:'BLOCKED',reason:message};
   else if(cmd==='resume'&&update.status==='BLOCKED')b.updates[target]={status:'ASSIGNED'};
   else if(cmd==='report'&&update.status==='ASSIGNED'){
    checkInputs(b,job);
-   const state=readState(target,env);
+   const state=readState(target,env,repo);
    if(state?.board?.digest!==b.digest||!finish(read(job.card),{repo:job.repo,env,host:job.host}).done)
     throw Error('BOARD_FINISH_REQUIRED');
    b.updates[target]={status:'REPORTED',verification:state.verify.id,at:now()};

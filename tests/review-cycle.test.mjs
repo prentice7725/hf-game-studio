@@ -27,7 +27,7 @@ function fixture(t){
  const commands=['node --version'];
  const plan={criteria_files:[],static_commands:[],acceptance_commands:commands,execution:{review:'cross_family',mode:'SOLO',evidence:{}}};
  const state={repo,head,started_at:new Date().toISOString(),task_id:'one',host:'codex',host_model:'gpt-6',dirty_before:{},plan,contract:{plan_sha256:planContract(plan)},
-  verify:{base:head,at:new Date().toISOString(),ok:true,check_results:[{command:commands[0],exit_code:0,output_tail:'passed'}],changed_hashes:{'main.js':'hash'}}};
+  verify:{base:head,at:new Date().toISOString(),ok:true,check_results:[{command:commands[0],exit_code:0,output_tail:'passed'}],changed_hashes:{'main.js':'a4c3ed04a95a3da14a9d235c83d868bed7c0f45cf7f3faa751ee8f50598d2211'}}};
  state.verify.id=verificationIdentity(repo,state,git);
  state.verify.receipt=receipt(state,checkContext(repo,env));
  return {env,home,repo,state,git,commands};

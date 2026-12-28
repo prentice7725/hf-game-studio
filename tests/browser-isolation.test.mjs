@@ -95,7 +95,7 @@ test('custom Playwright wrapper needs both setup and browser document proof from
  const repo=temp(t);
  fs.writeFileSync(path.join(repo,'hfgs.resources.json'),JSON.stringify({maxPlaywrightWorkers:2,
   commands:{'node runner.mjs':'playwright','node runner.mjs probe':'playwright'}}));
- fs.writeFileSync(path.join(repo,'server.mjs'),"import http from 'node:http';http.createServer((req,res)=>res.end('game')).listen(Number(process.argv[2]),'127.0.0.1',()=>process.send('ready'));");
+ fs.writeFileSync(path.join(repo,'server.mjs'),"import http from 'node:http';const server=http.createServer((req,res)=>res.end('game'));process.once('message',()=>server.close(()=>process.disconnect()));server.listen(Number(process.argv[2]),'127.0.0.1',()=>process.send('ready'));");
  const helper=new URL('../tools/browser-server.mjs',import.meta.url).href;
  const setup=new URL('../tools/playwright-setup.mjs',import.meta.url).href;
  fs.writeFileSync(path.join(repo,'runner.mjs'),[
@@ -107,7 +107,8 @@ test('custom Playwright wrapper needs both setup and browser document proof from
   "try{await Promise.race([once(child,'message'),once(child,'exit').then(()=>{throw Error('server exited')})]);",
   "await setup({workers:cfg.workers,projects:[{use:cfg.use}]});",
   "if(!process.argv[2])await new Promise((resolve,reject)=>http.get(cfg.use.baseURL,{headers:{'Sec-Fetch-Dest':'document'}},res=>res.resume().on('end',resolve)).on('error',reject));",
-  "}finally{child.kill();}"
+  // Let the server finish the document response and write its proof before shutdown.
+  "}finally{if(child.connected){const exited=once(child,'exit');child.send('close');await exited;}}"
  ].join('\n'));
  const [good,onlyProbe]=runChecks(repo,[['node','runner.mjs'],['node','runner.mjs','probe']]);
  assert.equal(good.exit_code,0,good.output_tail);

@@ -174,7 +174,7 @@ async function operate(command,args,here,env){
   }
   const digest=contractHash(approval);
   if(!registering&&args[1]!==digest)throw Error('APPROVAL_MISMATCH');
-  if(phases.some(({p})=>readState(p.task_id,env)))throw Error('TASK_ALREADY_EXISTS');
+  if(phases.some(({p})=>readState(p.task_id,env,root)))throw Error('TASK_ALREADY_EXISTS');
   if(phases.some(({p})=>p.execution.hybrid&&p.execution.review==='cross_family')&&
      !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
   if(registering){
@@ -286,7 +286,7 @@ async function operate(command,args,here,env){
   if(!Number.isSafeInteger(spec.extra)||spec.extra<1||!Number.isSafeInteger(previous+spec.extra)||
      !Number.isSafeInteger(info().budget.calls+spec.extra)||!['claude','codex','agy','gemini-api'].includes(spec.reviewer)||
      !text(spec.model)||!['RUNNING','NEEDS_USER','BLOCKED'].includes(job.status)||job.publish)throw Error('INVALID_REVIEW_EXTENSION');
-  const active=readState(task_id,env),phase=phases.find(p=>p.p.task_id===task_id);
+  const active=readState(task_id,env,root),phase=phases.find(p=>p.p.task_id===task_id);
   if(!active?.verify?.ok||active.held||active.repo!==job.path||contractHash(active.campaign)!==contractHash(job.binding)||
      active.plan.execution.review==='self'||verificationIdentity(job.path,active)!==active.verify.id)throw Error('VERIFICATION_CHANGED');
   assertContract(active,phase.input,phase.p);

@@ -21,11 +21,11 @@ function fixture(t){
  fs.cpSync(new URL('../templates/design',import.meta.url),path.join(repo,'design'),{recursive:true});
  fs.cpSync(new URL('../tools',import.meta.url),path.join(repo,'tools/hfgs'),{recursive:true});
  git('add','.');git('commit','-qm','base');
- const env=id=>({HFGS_HOME:home,CODEX_HOME:home,CODEX_THREAD_ID:'01900000-0000-7000-8000-00000000000'+id,
+ const env=id=>({HFGS_HOST_MODEL:'gpt-6.1-sol',HFGS_HOME:home,CODEX_HOME:home,CODEX_THREAD_ID:'01900000-0000-7000-8000-00000000000'+id,
   CODEX_TOOL_CALL_ID:'test',HFGS_PERSISTENT_CALL:'test'});
  const run=(id,...args)=>sessions(args,{repo,env:env(id)});
  const processRun=async(id,...args)=>{
-  const child={...process.env,...env(id),HFGS_HOST:'codex',HFGS_HOST_MODEL:'',HFGS_LESSON_LIBRARY:''};
+  const child={...process.env,...env(id),HFGS_HOST:'codex',HFGS_HOST_MODEL:'gpt-6.1-sol',HFGS_LESSON_LIBRARY:''};
   for(const key of ['CLAUDECODE','CLAUDE_CODE_SESSION_ID','GEMINI_CLI','AGY_SESSION_ID','ANTIGRAVITY_AGENT','ANTIGRAVITY_SESSION_ID'])delete child[key];
   const {stdout}=await promisify(execFile)(process.execPath,[cli,...args],{cwd:repo,env:child});
   return JSON.parse(stdout);

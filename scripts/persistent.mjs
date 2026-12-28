@@ -102,7 +102,7 @@ function execute(command,file,arg,options={},concurrent){
    if(arg!==digest||fs.existsSync(stateFile))throw Error('APPROVAL_MISMATCH_OR_EXISTS');
    if(phases.some(({p})=>p.execution.hybrid&&p.execution.review==='cross_family')&&
       !assertLocalDirector(hostModel('codex',env),'codex',env).family)throw Error('REVIEW_AUTHOR_UNVERIFIED');
-   if(phases.some(({p})=>readState(p.task_id,env)))throw Error('TASK_ALREADY_EXISTS');
+   if(phases.some(({p})=>readState(p.task_id,env,repo)))throw Error('TASK_ALREADY_EXISTS');
    state={digest,thread,summary,approved_at:new Date().toISOString(),completed:[],questions:[]};
    save();
   }else{
@@ -156,7 +156,7 @@ function execute(command,file,arg,options={},concurrent){
   const counts=usage({task_id,campaign:{digest}},homeDir(env)),spent=counts.spent;
   const info={task_id,task,...(p.execution.hybrid?{hybrid:p.execution.hybrid}:{}),progress:progress(),phase:index+1,total:phases.length,questions:pending(),calls,spent};
   if(command==='status'||command==='progress'||command==='ask'||command==='answer')return {...info,status:waiting()?'NEEDS_USER':state.checkpoint?'CHECKPOINT':'ACTIVE',checkpoint:state.checkpoint,history:state.questions,completed:state.completed};
-  const active=readState(task_id,env);
+  const active=readState(task_id,env,repo);
   const binding=bind(calls);
   if(active){
    if(active.repo!==repo||active.host!=='codex'||contractHash(active.campaign??null)!==contractHash(binding))
@@ -181,7 +181,7 @@ function execute(command,file,arg,options={},concurrent){
    if(index+1===phases.length)return done();
   }else if(waiting())return {...info,status:'NEEDS_USER'};
   const next=phases[state.completed.length];
-  if(readState(next.p.task_id,env))throw Error('TASK_ALREADY_EXISTS');
+  if(readState(next.p.task_id,env,repo))throw Error('TASK_ALREADY_EXISTS');
   start(next.input,{repo,env,campaign:bind(next.calls),approvedPlan:planContract(next.p)});
   return {status:'CONTINUE',...hybridDispatch(next.p),progress:progress(),phase:state.completed.length+1,total:phases.length,task:next.task,
    task_id:next.p.task_id,calls:next.calls,work:'IMPLEMENT',questions:pending()};

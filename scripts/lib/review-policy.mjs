@@ -128,8 +128,12 @@ export function permittedEvidence(grant,evidence){
  check(!evidence.metrics.length||grant.spec.metrics,'PROJECT_METRICS_NOT_APPROVED');
 }
 // Authenticate the previous local report against the shared dispatch ledger.
-export function completedTransfer(grant,report){
- return transact(grant,false,(db,active)=>active?.id===grant.id&&!!db.prepare(
+export function historicalTransfer(home,report){
+ if(!report.project_grant)return true;
+ return completedTransfer({...project(home,report.repo),id:report.project_grant},report,true);
+}
+export function completedTransfer(grant,report,historical=false){
+ return transact(grant,false,(db,active)=>!!db&&(historical||active?.id===grant.id)&&!!db.prepare(
   "SELECT 1 FROM calls WHERE grant_id=? AND task=? AND verification=? AND reviewer=? AND model=? AND manifest IS ? AND bundle=? AND status='completed'"
  ).get(grant.id,report.task_id,report.verification_id,report.adapter,report.model,
   report.review_evidence?.manifest_sha256??null,hash(report.bundle_manifest)));
@@ -171,6 +175,10 @@ export function dispatch(grant,state,route,evidence,bundle,automatic,reserve,cer
     db.exec('CREATE TABLE IF NOT EXISTS certificates(id TEXT PRIMARY KEY,call_id TEXT UNIQUE NOT NULL)');
     check(!db.prepare('SELECT 1 FROM certificates WHERE id=?').get(certificate.id),'REVIEW_CERTIFICATE_USED');
     db.prepare('INSERT INTO certificates VALUES(?,?)').run(certificate.id,id);
+   }
+   if(host&&hasTable(db,'host_scopes')&&db.prepare('SELECT 1 FROM host_scopes WHERE cert=?').get(host.cert)){
+    const used=db.prepare('UPDATE host_scopes SET used=1 WHERE cert=? AND used=0').run(host.cert);
+    check(used.changes===1,'HOST_REPLY_USED');
    }
    permittedEvidence(active,evidence);
    db.prepare("INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,'dispatched')").run(id,active.id,at,state.task_id,state.verify.id,route.reviewer,route.model,evidence?.manifest_sha256??null,hash(bundle));
@@ -263,9 +271,16 @@ export function transfer(p,cmd,{expires,id,reply,certificate}={}){
   validTime(consent,now);
   check(consent?.id===body.authority.transfer_consent?.id,'TRANSFER_CONSENT_CHANGED');
   db.exec('CREATE TABLE IF NOT EXISTS host_holds(request TEXT,grant_id TEXT,cert TEXT PRIMARY KEY,held_at TEXT,reply TEXT UNIQUE,answered_at TEXT,blocked_at TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS host_scopes(cert TEXT PRIMARY KEY,scope TEXT NOT NULL,used INTEGER NOT NULL DEFAULT 0)');
   const key=requestKey(certificate);
   const old=db.prepare('SELECT * FROM host_holds WHERE cert=?').get(cert);
   if(cmd==='host-hold'){
+   const prior=hostState(db,certificate);
+   if(!old&&prior?.status==='HOST_REPLY_RECORDED'){
+    db.prepare('UPDATE host_holds SET blocked_at=? WHERE cert=?').run(now,prior.cert);
+    return {...hostState(db,certificate),ask_user:false};
+   }
+   db.prepare('INSERT OR IGNORE INTO host_scopes(cert,scope) VALUES(?,?)').run(cert,stableScope(certificate));
    if(!old)db.prepare('INSERT INTO host_holds VALUES(?,?,?,?,NULL,NULL,NULL)').run(key,grant.id,cert,now);
    else if(old.reply&&!old.blocked_at)db.prepare('UPDATE host_holds SET blocked_at=? WHERE cert=?').run(now,cert);
    return {...hostState(db,certificate),ask_user:!old};
@@ -279,14 +294,21 @@ export function transfer(p,cmd,{expires,id,reply,certificate}={}){
  });
 }
 // Budget snapshots can change while another session works. Never use a
-// previous one-shot answer for a newly minted certificate.
+// previous answer if any authority, scope, card budget or route changed.
+function stableScope({id,justification,budget,...fixed}){
+ const {utc_day,remaining,...limits}=budget;
+ return hash([fixed,limits]);
+}
 const requestKey=c=>hash([c.project,c.authority.id,c.task_id,c.verification_id,c.recipient,c.scope.payload_sha256,c.scope.manifest_sha256,c.scope.parent]);
 function hostState(db,c){
  if(!hasTable(db,'host_holds'))return null;
  const row=db.prepare('SELECT * FROM host_holds WHERE request=? ORDER BY rowid DESC LIMIT 1').get(requestKey(c));
  if(!row)return null;
- return row.cert!==c.id?{status:'HOST_CERTIFICATE_CHANGED'}:row.blocked_at?{status:'HOST_REJECTED'}:row.reply?
-  {status:'HOST_REPLY_RECORDED',reply_ref:replyRef(row.reply),answered_at:new Date(row.answered_at).toISOString()}:
+ const saved=hasTable(db,'host_scopes')&&db.prepare('SELECT * FROM host_scopes WHERE cert=?').get(row.cert);
+ if(row.cert!==c.id&&saved?.scope!==stableScope(c))return {status:'HOST_CERTIFICATE_CHANGED'};
+ if(saved?.used)return {status:'HOST_REPLY_USED'};
+ return row.blocked_at?{status:'HOST_REJECTED'}:row.reply?
+  {status:'HOST_REPLY_RECORDED',cert:row.cert,reply_ref:replyRef(row.reply),answered_at:new Date(row.answered_at).toISOString()}:
   {status:'HOST_CONSENT_REQUIRED',held_at:row.held_at};
 }
 export function hostReview(grant,c){

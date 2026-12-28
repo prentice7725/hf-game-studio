@@ -83,7 +83,7 @@ test('real Git start and verify use session metadata and keep Codex-only gates',
  const high={...input,task_id:'risk',execution:{version:1,mode:'HYBRID',risk:'high',budget:{calls:1}}};
  const opts={repo,env};
  assert.throws(()=>start(input,opts),/LEAD_MODEL_BELOW_MINIMUM/);
- assert.throws(()=>start(high,opts),/REVIEW_AUTHOR_UNVERIFIED/);
+ assert.throws(()=>start(high,opts),/LEAD_MODEL_BELOW_MINIMUM/);
  fs.writeFileSync(file,turn('us.anthropic.claude-opus-5-6-v1:0'));
  assert.equal(start(input,opts).state.host,'claude');
  assert.equal(start(high,opts).plan.execution.review,'cross_family');

@@ -148,7 +148,9 @@ export async function stopServer(child){
 
 async function killTree(child){
  if(process.platform==='win32'){
-  spawnSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore'});
+  if(child.exitCode!==null||child.signalCode!==null)return;
+  const result=spawnSync(path.join(process.env.SystemRoot,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'pipe'});
+  if(result.status!==0&&child.exitCode===null)throw Error('SERVER_STOP_FAILED: '+(result.error?.code??result.status));
   await Promise.race([child.exited,sleep(5000)]);
   return;
  }

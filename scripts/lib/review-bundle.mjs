@@ -21,7 +21,7 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,crit
  for(const name of names){
   const parts=name.split('/'),file=path.resolve(root,name);
   const requiredFile=requiredSet.has(name),omit=(reason,sensitive=false)=>excluded.push({file:sensitive?'excluded-'+hash(name).slice(0,12):name,reason,required:requiredFile});
-  if(delegated&&privateInput(name)){omit('private-input',true);continue;}
+  if(privateInput(name)){omit('private-input',true);continue;}
   if(isPrivate(name)){omit('source-via-excerpt-only',true);continue;}
   if(path.isAbsolute(name)||parts.some(p=>p==='..'||secret.test(p))||parts.includes('.git')){omit('sensitive-or-invalid-path',true);continue;}
   if(!requiredFile){omit('outside-task-scope');continue;}
@@ -47,7 +47,7 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,crit
    if(stat.size>limit*4){omit('file-size-limit');continue;}
    const bytes=fs.readFileSync(file);
    if(bytes.includes(0)||!isUtf8(bytes)){omit('binary-file');continue;}
-   if(delegated&&hash(bytes)!==delegated.hashes[name]){omit('file-hash-mismatch');continue;}
+   if(delegated?.hashes&&hash(bytes)!==delegated.hashes[name]){omit('file-hash-mismatch');continue;}
    content=redactText(bytes.toString('utf8'));
   }else if(!patch||delegated&&delegated.hashes[name]!==null){omit('missing-file');continue;}
   if((content?.length??0)+patch.length>limit*2){omit('bundle-size-limit');continue;}
@@ -62,7 +62,7 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,crit
  for(const source of sources){
   const name=source.path??'unavailable-source';
   const omit=reason=>excluded.push({file:'source-'+hash(name).slice(0,12),reason,required:source.required});
-  if(delegated&&privateInput(name)){omit('private-input');continue;}
+  if(privateInput(name)){omit('private-input');continue;}
   if(!source.ref&&isPrivate(name))throw Error('SOT_REFERENCE_REQUIRED');
   if(source.status!=='verified'||source.allow_review!==true){omit('source-not-approved');continue;}
   const file=path.resolve(root,name),rel=path.relative(root,file);
@@ -86,10 +86,10 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,crit
 // All three callers inspect the same verified paths, never unrelated changes.
 export function projectBundle(state,grant,home,git,env,evidence){
  const {plan,verify:v}=state,hashes=v.changed_hashes,required=Object.keys(hashes);
- const png=required.some(n=>/\.png$/i.test(n))?approvedPng(state,grant,home,git):null;
+ const png=grant&&required.some(n=>/\.png$/i.test(n))?approvedPng(state,grant,home,git):null;
  return buildReviewBundle({repo:state.repo,base:v.base,git,changed:[],untracked:[],required,
-  criteria:plan.success_criteria,checks:v.check_results.map(({exit_code},i)=>({check:i+1,exit_code})),
-  sources:plan.execution.sources??[],verificationId:v.id,
+  criteria:plan.success_criteria??[],checks:(v.check_results??[]).map(({exit_code},i)=>({check:i+1,exit_code})),
+  sources:plan.execution?.sources??[],verificationId:v.id,
   delegated:{png,hashes,frames:new Set(evidence?.frames.map(f=>f.sha256))},
   limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)});
 }

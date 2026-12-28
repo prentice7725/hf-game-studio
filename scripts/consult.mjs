@@ -25,6 +25,7 @@ import {projectApprovals} from './lib/approval-ledger.mjs';
 //   node scripts/consult.mjs stats
 // 보고서는 HFGS_HOME(기본 ~/.hf-game-studio)/reviews/에 남는다. 게임 저장소 안에 쓰지 않는다.
 // 종료 코드: review는 pass면 0, 아니면 1. 사용법 오류·실행 실패는 2.
+import {sealReview} from './lib/review-receipt.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +39,7 @@ import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mj
 import {normalizeUsage,formatCallUsage} from './lib/usage.mjs';
 import {assertFresh,registryFile} from './lib/source-registry.mjs';
 import {bindPng} from './lib/review-png.mjs';
-import {buildReviewBundle,projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
+import {projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
 import {checkSession} from './lib/session-access.mjs';
 import {readState,verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
 import {approvedEvidence,evidenceSummary,stageVisual} from './lib/review-evidence.mjs';
@@ -79,10 +80,11 @@ function gitOut(repo,args){
 
 const finding={type:'object',properties:{file:{type:'string'},line:{type:'integer',minimum:0},severity:{type:'string',enum:['blocker','major','minor','nit']},issue:{type:'string'},suggestion:{type:'string'}},required:['file','line','severity','issue','suggestion'],additionalProperties:false};
 export const REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},verdict:{type:'string',enum:['pass','redo','decision']},blocking_criteria:{type:'array',items:blockerSchema},findings:{type:'array',items:finding},confidence:{type:'string',enum:['low','medium','high']}},required:['summary','verdict','blocking_criteria','findings','confidence'],additionalProperties:false};
+const WORKSPACE_ORDER='Open every changed file before you judge it. Untracked new files are listed by path and are not in the diff: read them directly.';
 const REVIEW_ORDERS=[
  'You are an independent reviewer from a different model family than the author. Find what is wrong or missing in this change against the success criteria.',
  'You get no summary, test claims or risk notes from the author on purpose. Judge only from the diff, the files you read yourself and the check results the controller ran.',
- 'Open every changed file before you judge it. Untracked new files are listed by path and are not in the diff: read them directly.',
+ WORKSPACE_ORDER,
  'verdict: pass only if every success criterion is met by code you read and nothing in scope regresses; redo when the change must be fixed; decision only when a human must choose or confirm a criterion.',
  reviewRules,
  'severity: blocker breaks a success criterion, major is a real bug or risk, minor is worth fixing, nit is style. Ground a redo in a specific blocker or major finding at a real line.',
@@ -169,9 +171,9 @@ function guarded(repo,run,{git=gitOut}={}){
 }
 
 // review --task: verify가 남긴 작업 기록에서 리뷰 입력을 읽는다. 수용 검사는 저장된 형태(문자열이나 인자 배열) 그대로 runChecks에 간다.
-export function reviewInputFromTask(taskId,{env=process.env}={}){
+export function reviewInputFromTask(taskId,{env=process.env,repo}={}){
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(taskId??''))fail(`task_id 형식이 아님: ${taskId}`);
- const file=stateFile(taskId,env);
+ const file=stateFile(taskId,env,repo);
  if(!fs.existsSync(file))fail(`작업 기록 없음: ${file} (task.mjs start·verify를 먼저)`);
  const state=JSON.parse(fs.readFileSync(file,'utf8'));
  if(!state.verify?.ok)fail(`verify를 통과하지 않은 작업: ${taskId}. task.mjs verify가 통과한 뒤 리뷰할 것`);
@@ -187,7 +189,7 @@ export function reviewInputFromTask(taskId,{env=process.env}={}){
  ];
  // 작성자는 그 작업을 시작한 리드다. 예전 기록에는 host가 없다.
  // 검사 시간 제한도 작업 파일에서 정한 값을 그대로 쓴다. verify에서 통과한 검사가 리뷰에서 시간 초과로 실패하지 않는다.
- return {repo:state.repo,...(state.contract?{taskState:state}:{}),base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),...(state.host_model?{authorModel:state.host_model}:{}),
+ return {repo:state.repo,...(state.contract?{taskState:state}:state.baseline_contract?{legacyState:state}:{}),base:state.verify.base??state.head,criteria:state.plan.success_criteria,checks:[...(state.plan.static_commands??[]),...state.plan.acceptance_commands],notes,...(state.host?{author:state.host}:{}),...(state.host_model?{authorModel:state.host_model}:{}),
   ...(state.plan.check_timeout_minutes?{checkTimeoutMs:state.plan.check_timeout_minutes*60*1000}:{})};
 }
 
@@ -241,6 +243,11 @@ export function supplementBudget(cmd,task,parent,id,env=process.env){
  const home=homeDir(env),grant=currentGrant(home,repo);
  if(!grant?.spec.screenshots)fail('SUPPLEMENT_APPROVAL_REQUIRED');
  const {request}=supplementContext(state,home,grant,parent);
+ if(!Number.isSafeInteger(state.plan.execution.budget?.calls)){
+  if(cmd!=='budget-status')fail('SUPPLEMENT_EXTENSION_UNAVAILABLE');
+  const route=routeFor(grant,state,request.reviewer,request.model,env);
+  return {remaining:available(grant,state,route,false,parent),transfer_approved:false};
+ }
  const dir=callDirectory(state,home);
  const read=()=>cardBudget(state,dir,grant.id,request);
  const budget=read();
@@ -251,7 +258,7 @@ export function supplementBudget(cmd,task,parent,id,env=process.env){
  const remaining=available(grant,state,route,false,parent);
  if(cmd==='budget-request')return {...budget,remaining,transfer_approved:false};
  if(!id||id!==budget.id)fail('SUPPLEMENT_BUDGET_MISMATCH');
- const live=readState(task,env);
+ const live=readState(task,env,repo);
  if(contractHash(live)!==contractHash(state)||verificationIdentity(repo,live)!==state.verify.id||
    currentGrant(home,repo)?.id!==grant.id)fail('SUPPLEMENT_BUDGET_MISMATCH');
  supplementContext(live,home,grant,parent);
@@ -259,10 +266,12 @@ export function supplementBudget(cmd,task,parent,id,env=process.env){
  return {...read(),status:'APPROVED',transfer_approved:false};
 }
 
-function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,evidenceFile,evidenceApproval,parent,automatic=false,preflight=false,certificateId},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
+function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:commands=[],notes=[],model,effort,host,timeoutMs,checkTimeoutMs,taskState,legacyState,evidenceFile,evidenceApproval,parent,automatic=false,preflight=false,certificateId},{invoke=invokeCli,git=gitOut,spawn=spawnSync,dir,env=process.env},stage){
  host??=resolveHost({env}).host;
  const home=homeDir(env);
  const grant=currentGrant(home,repo,{requireExplicit:!!taskState&&(!reviewer||reviewer==='auto')});
+ const scopedState=taskState??legacyState;
+ if(legacyState&&(!legacyState.verify.id||legacyState.held||verificationIdentity(repo,legacyState,git)!==legacyState.verify.id))fail('VERIFICATION_CHANGED');
  const explicitManifest=evidenceApproval;
  if(certificateId!==undefined&&(!grant||!taskState||preflight||!/^[a-f0-9]{64}$/.test(certificateId)))fail('INVALID_REVIEW_CERTIFICATE');
  if(taskState?.verify.review_reuse&&!grant)fail('PROJECT_REVIEW_REVOKED');
@@ -302,7 +311,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
     if(reason)fail(reason);
     if(!taskState.campaign&&!taskState.board&&Number.isSafeInteger(limit))
      card=cardBudget(taskState,callDirectory(taskState,home),grant.id,request);
-    if(!Number.isSafeInteger(limit)||(card?card.card_remaining<1:counts.spent>=limit))fail('STUDIO_BUDGET_EXHAUSTED');
+    if(Number.isSafeInteger(limit)?(card?card.card_remaining<1:counts.spent>=limit):(taskState.campaign||taskState.board))fail('STUDIO_BUDGET_EXHAUSTED');
    }
    remaining=available(grant,taskState,route,automatic,parent);
    if(reused&&(reused.grant!==grant.id||reused.reviewer!==reviewer||reused.model!==model))fail('REVIEW_REUSE_ROUTE_CHANGED');
@@ -352,11 +361,11 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  if(taskState&&reviewer==='agy'&&env.HFGS_AGY_BUNDLE_VERIFIED_VERSION){
   options.payloadMode='temp-dir';options.verifiedVersion=env.HFGS_AGY_BUNDLE_VERIFIED_VERSION;
  }
- if(grant){
+ if(scopedState){
   options.delegated=true;
   if(parent)options.supplementOf=parent;
   if(reviewer==='claude')options.visionOnly=true;
-  if(reviewer==='agy'&&adapter.selectModel(options).model!==model)fail('PROJECT_REVIEW_MODEL_NOT_PINNED');
+  if(grant&&reviewer==='agy'&&adapter.selectModel(options).model!==model)fail('PROJECT_REVIEW_MODEL_NOT_PINNED');
  }
  if(unsupportedModel(model))fail('지원하지 않는 리뷰 모델');
  const reviewerModel=model??adapter.DEFAULT_MODEL??null;
@@ -373,7 +382,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  if(grant)permittedEvidence(grant,evidence);
  if(parent)checkSupplement(original,request,evidence);
  const prepare=state=>projectBundle(state,grant,home,git,env,evidence);
- const verified=grant?prepare(taskState):null;
+ const verified=scopedState?prepare(scopedState):null;
  const readiness=()=>{
   const review=matchingReview(taskState,reportsDir(env));
   const summary=evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval,!!parent,
@@ -381,6 +390,11 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   if(parent)summary.supplement_of=parent;
   if(card)Object.assign(summary,{card_remaining:card.card_remaining,card_spent:card.card_spent,card_limit:card.card_limit,approval:card.approval});
   if(!verified)return summary;
+  if(!grant){
+   const info=bundleSummary(verified);
+   if(!info.bundle_ready)summary.missing.push(bundleError(info));
+   return {...summary,...info,ready:summary.ready&&info.bundle_ready};
+  }
   const info=bundleSummary(verified);
   const evidence_ready=summary.ready;
   if(!info.bundle_ready)summary.missing.push(bundleError(info));
@@ -410,7 +424,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  };
  if(preflight)return readiness();
  function requireReady(){
-  if(!taskState)return;
+  if(!taskState){if(verified&&!bundleSummary(verified).bundle_ready)fail(bundleError(bundleSummary(verified)));return;}
   const summary=readiness();
   if(summary.bundle_ready===false)fail(bundleError(summary));
   if(!summary.ready)fail('REVIEW_EVIDENCE_REQUIRED: '+summary.missing.join(', '));
@@ -418,21 +432,26 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   return summary;
  }
  const initialReadiness=requireReady();
- const before=grant?{}:changes(repo,base,git);
- if(!grant&&!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
+ const before=scopedState?{}:changes(repo,base,git);
+ if(!scopedState&&!before.diff.trim()&&!before.untracked.length)fail(`${base} 이후 바뀐 것이 없음`);
  const reused=reusable(taskState,commands,env);
  const checks=reused?taskState.verify.check_results:runChecks(repo,commands,{spawn,...(checkTimeoutMs?{timeoutMs:checkTimeoutMs}:{})});
- if(taskState&&!reused&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,taskState,git)!==taskState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
+ if(scopedState&&!reused&&(checks.some(r=>r.exit_code!==0)||verificationIdentity(repo,scopedState,git)!==scopedState.verify.id))fail('VERIFICATION_CHANGED: 검토 전 검사 실패 또는 검증본 변경');
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
- const {diff,changed,untracked}=!grant&&commands.length&&!reused?changes(repo,base,git):before;
+ const {diff,changed,untracked}=!scopedState&&commands.length&&!reused?changes(repo,base,git):before;
  // Keep local screenshot paths, raw logs and free-form inputs out of external checks.
- const sharedChecks=taskState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
- const isolated=!!grant||taskState&&fs.existsSync(path.join(repo,registryFile));
- const bundle=verified??(isolated||adapter.reader==='inline'||options.payloadMode==='temp-dir'?buildReviewBundle({repo,base,git,changed,untracked,required:Object.keys(taskState.verify.changed_hashes),criteria,checks:sharedChecks,sources:taskState.plan.execution.sources??[],verificationId:taskState.verify.id,limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)}):null);
+ const sharedChecks=scopedState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
+ const isolated=!!scopedState;
+ const bundle=verified;
  const sources=taskState?.plan.execution.sources??[];
  const sourceNotes=sources.filter(s=>s.status==='verified'&&s.allow_review).map(s=>'Approved source excerpt: '+s.path+' (version '+s.version+', section '+s.section+'). Read only this section.');
  const sourceMissing=sources.some(s=>s.required&&(s.status!=='verified'||!s.allow_review));
- const basePrompt=bundle?JSON.stringify({task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
+ const controllerNotes=[
+  ...(scopedState?.plan.no_visual_check?['No visual check was run. Verify whether this affects acceptance.']:[]),
+  ...(scopedState?.plan.static_off?['Automatic static checks were disabled. Account for missing coverage.']:[])
+ ];
+ const basePrompt=bundle?JSON.stringify({instructions:REVIEW_ORDERS.map(line=>line===WORKSPACE_ORDER?'Inspect every supplied file and patch. Do not access the workspace.':line),
+  ...(controllerNotes.length?{controller_notes:controllerNotes}:{}),task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,controller_checks:sharedChecks,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
  const pairTask='Map frames in order by id, pair, role, scene, viewport and ac. Reference is an alternative only. Compare current to adopted. Check whether the adopted content, labels and interaction guidance remain visible in current. If comparison evidence is missing use decision and EVIDENCE_MISSING for the affected AC and pair.';
  const scoped=parent?{parent,needs:request.needs,manifest_sha256:evidence.manifest_sha256,frames:evidence.frames}:null;
  const rawPrompt=parent?JSON.stringify({task:'Reassess only the requested comparisons. Return pass only if every comparison is resolved. '+pairTask,
@@ -444,57 +463,65 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    local_decisions:initialReadiness.local.filter(r=>r.type==='human').map(({ac,status})=>({ac,status}))}:{})});
  // A supplemental approval covers one attempt, including transient failures.
  const invokeOnce=parent||certificateId?(run=>run()):retrying;
- const r=invokeOnce(()=>reviewAttempt(taskState,home,env,reserve=>guarded(repo,()=>{
+ const r=invokeOnce(()=>reviewAttempt(taskState,home,env,reserve=>{
   let ticket;
-  const beforeDispatch=()=>{
-   requireReady();
-   if(taskState&&(taskState.campaign?.session||evidence||isolated)){
-    assertFresh(repo,taskState.plan.execution.sources);
-    if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-    approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env,source);
-   }
-   if(taskState?.plan.execution.approvals&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
-   if(!grant)return reserve();
-   if(currentGrant(home,repo)?.id!==grant.id)fail('PROJECT_REVIEW_REVOKED');
-   const live=readState(taskState.task_id,env);
-   if(!live||live.held||!live.verify?.ok||live.verify.id!==taskState.verify.id||
-      JSON.stringify(live.verify.review_reuse)!==JSON.stringify(taskState.verify.review_reuse)||
-      live.repo!==repo||planContract(live.plan)!==taskState.contract.plan_sha256||
-      JSON.stringify(live.observations)!==JSON.stringify(taskState.observations))fail('PROJECT_REVIEW_STATE_CHANGED');
-   const fresh=prepare(live),info=bundleSummary(fresh);
-   if(!info.bundle_ready)fail(bundleError(info));
-   if(JSON.stringify(fresh)!==JSON.stringify(verified))fail('PROJECT_REVIEW_BUNDLE_CHANGED');
-   if(parent&&JSON.stringify(matchingReview(live,reportsDir(env)))!==JSON.stringify(original))fail('SUPPLEMENT_PARENT_MISMATCH');
-   ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve,certificateId?initialReadiness.approval_certificate:undefined,initialReadiness.approval_certificate);
-   return ticket.cancel;
-  };
-  if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
   try{
-   if(invoke!==invokeCli)beforeDispatch();
-   const isolatedDir=isolated?fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-source-review-')):null;
-   let response;
-   try{
-    if(isolatedDir&&reviewer==='codex')gitOut(isolatedDir,['init','-q']);
-    response=invoke(adapter,{repo:isolatedDir??repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
-   }finally{if(isolatedDir)fs.rmSync(isolatedDir,{recursive:true,force:true});}
-   const actual=response.model_version?familyOf(null,response.model_version):null;
-   if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
-   if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
-   if(grant&&response.model_version&&response.model_version!==model)fail('PROJECT_REVIEW_MODEL_MISMATCH');
-   const blockers=response.result?.blocking_criteria;
-   if(!Array.isArray(blockers)||!blockers.every(validBlocker))fail('INVALID_REVIEW_BLOCKERS');
-   ticket?.finish('completed',response.result);
-   return response;
+   const checked=guarded(repo,()=>{
+    const beforeDispatch=()=>{
+     requireReady();
+     if(taskState){
+      assertFresh(repo,taskState.plan.execution.sources);
+      if(verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
+      approvedEvidence(evidenceFile,evidenceApproval,taskState,reviewer,{...options},env,source);
+     }
+     if(!grant){
+      if(scopedState&&(verificationIdentity(repo,scopedState,git)!==scopedState.verify.id||
+        JSON.stringify(prepare(scopedState))!==JSON.stringify(verified)))fail('VERIFICATION_CHANGED');
+      return reserve();
+     }
+     if(currentGrant(home,repo)?.id!==grant.id)fail('PROJECT_REVIEW_REVOKED');
+     const live=readState(taskState.task_id,env,repo);
+     if(!live||live.held||!live.verify?.ok||live.verify.id!==taskState.verify.id||
+        JSON.stringify(live.verify.review_reuse)!==JSON.stringify(taskState.verify.review_reuse)||
+        live.repo!==repo||planContract(live.plan)!==taskState.contract.plan_sha256||
+        JSON.stringify(live.observations)!==JSON.stringify(taskState.observations))fail('PROJECT_REVIEW_STATE_CHANGED');
+     const fresh=prepare(live),info=bundleSummary(fresh);
+     if(!info.bundle_ready)fail(bundleError(info));
+     if(JSON.stringify(fresh)!==JSON.stringify(verified))fail('PROJECT_REVIEW_BUNDLE_CHANGED');
+     if(parent&&JSON.stringify(matchingReview(live,reportsDir(env)))!==JSON.stringify(original))fail('SUPPLEMENT_PARENT_MISMATCH');
+     ticket=dispatch(grant,taskState,route,evidence,scoped??bundle.manifest,automatic,reserve,certificateId?initialReadiness.approval_certificate:undefined,initialReadiness.approval_certificate);
+     return ticket.cancel;
+    };
+    if(taskState&&verificationIdentity(repo,taskState,git)!==taskState.verify.id)fail('VERIFICATION_CHANGED');
+     if(invoke!==invokeCli)beforeDispatch();
+     const isolatedDir=isolated?fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-source-review-')):null;
+     let response;
+     try{
+      if(isolatedDir&&reviewer==='codex')gitOut(isolatedDir,['init','-q']);
+      response=invoke(adapter,{repo:isolatedDir??repo,prompt,schema:REVIEW_SCHEMA,options,beforeDispatch,timeoutMs:timeoutMs??INVOKE_TIMEOUT_MS});
+     }finally{if(isolatedDir)fs.rmSync(isolatedDir,{recursive:true,force:true});}
+     const actual=response.model_version?familyOf(null,response.model_version):null;
+     if(taskState&&actual&&reviewerFamily!=='unknown'&&actual!==reviewerFamily)fail('REVIEW_MODEL_MISMATCH');
+     if(taskState&&taskState.plan.execution.review==='independent'&&adapter.reader!=='inline'&&!response.session_id)fail('INDEPENDENT_SESSION_UNVERIFIED');
+     if(grant&&response.model_version&&response.model_version!==model)fail('PROJECT_REVIEW_MODEL_MISMATCH');
+     const blockers=response.result?.blocking_criteria;
+     if(!Array.isArray(blockers)||!blockers.every(validBlocker))fail('INVALID_REVIEW_BLOCKERS');
+     if(scopedState&&verificationIdentity(repo,scopedState,git)!==scopedState.verify.id)fail('VERIFICATION_CHANGED');
+     return response;
+   },{git});
+   ticket?.finish('completed',checked.result);
+   return checked;
   }catch(e){ticket?.finish('failed');throw e;}
- },{git}),card?.approval?{standalone:request,approval:card.approval,reviewer,model:reviewerModel,manifest_sha256:evidence.manifest_sha256}:
+ },card?.approval?{standalone:request,approval:card.approval,reviewer,model:reviewerModel,manifest_sha256:evidence.manifest_sha256}:
   taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
  const {verdict,advisory}=judge(r.result);
- const report={review_format:2,...(certificateId?{approval_certificate_id:certificateId}:{}),kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+ const report={review_format:2,...(legacyState?{task_id:legacyState.task_id,verification_id:legacyState.verify.id,coverage:bundle.manifest.coverage,bundle_manifest:bundle.manifest}:{}),...(certificateId?{approval_certificate_id:certificateId}:{}),kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
  if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
  report.backlog=followUps(report);
+ if(scopedState?.review_receipts&&!parent)sealReview(home,report);
  return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
 }
 
@@ -610,7 +637,7 @@ export function stats(reports){
 function print(report,file,warnings=[]){
  for(const w of warnings)console.error('경고: '+w);
  if(['review','review-supplement'].includes(report.kind)){
-  console.log(`판정: ${report.verdict}${report.advisory?' (근거 있는 blocker·major 지적이 없어 권고로만 봄)':''}, 확신: ${report.confidence}`);
+  console.log(`판정: ${report.verdict}${report.advisory?' (근거가 부족해도 redo는 완료를 차단함)':''}, 확신: ${report.confidence}`);
   console.log(report.summary);
   for(const b of report.blocking_criteria??[])if(validBlocker(b))
    console.log(b.criterion+' ['+b.category+(b.pair?' P'+b.pair:'')+'] '+b.description);
@@ -665,6 +692,7 @@ async function main(){
   if(a.task!==undefined){
    if(a.base||a.repo||a.criteria.length||a.criteria_file||a.check.length)fail('--task는 저장소·기준 커밋·수용 기준·검사를 작업 기록에서 읽으므로 --repo·--base·--criteria·--check와 함께 쓰지 않음');
    input=reviewInputFromTask(a.task);
+   if(!input.taskState&&!input.legacyState)fail('REVERIFY_REQUIRED');
    if(cmd==='auto-review'&&(!input.taskState||a.verification_id!==input.taskState.verify.id||
       !a.project_grant||a.project_grant!==currentGrant(homeDir(),input.repo)?.id))fail('PROJECT_REVIEW_BINDING_CHANGED');
   }else{
@@ -672,7 +700,7 @@ async function main(){
    const criteria=[...a.criteria,...(a.criteria_file?fs.readFileSync(a.criteria_file,'utf8').split(/\r?\n/).filter(l=>/^AC\d+:/.test(l.trim())).map(l=>l.trim()):[])];
    input={repo,base:a.base,criteria,checks:a.check};
   }
-  const prepareOnly=cmd!=='preflight'&&a.certificate===undefined&&input.taskState&&host==='codex'&&inCodex(process.env)&&currentGrant(homeDir(),input.repo);
+  const prepareOnly=cmd!=='preflight'&&a.certificate===undefined&&input.taskState&&inCodex(process.env)&&currentGrant(homeDir(),input.repo);
   const outcome=review({...input,certificateId:a.certificate,parent:a.supplement_of,automatic:cmd==='auto-review',preflight:cmd==='preflight'||!!prepareOnly,evidenceFile:a.evidence,evidenceApproval:a.approve_evidence,reviewer:a.reviewer,author:a.author??input.author,authorModel:a.author_model??input.authorModel,model:a.model,effort:a.effort,host,timeoutMs});
   if(prepareOnly){
    const cert=outcome.approval_certificate;
@@ -705,7 +733,7 @@ async function main(){
   if(!file||!entries.length)fail('사용법: consult.mjs dispose <report.json> F1=act "F2=dismissed:이유" ...');
   const original=JSON.parse(fs.readFileSync(file,'utf8'));
   if(original.task_id){
-   const state=readState(original.task_id);
+   const state=readState(original.task_id,process.env,original.repo);
    if(state?.board){
     checkSession(state,homeDir(),process.env,{working:true});
     if(original.verification_id!==state.verify?.id||original.repo!==state.repo)fail('VERIFICATION_CHANGED');

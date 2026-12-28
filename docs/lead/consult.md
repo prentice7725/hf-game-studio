@@ -1,5 +1,14 @@
 # 전문가 호출(리뷰, 글쓰기)
 
+## 작업 리뷰의 전송 범위와 복구
+
+전결 여부와 관계없이 `review --task`는 검증된 작업의 파일과 패치, 허용된 정본 발췌, 수용 기준과 검사 결과만 격리된 환경에 제공한다. 승인된 첨부만 추가한다. 전결이 없는 경우에도 필수 자료가 빠지면 실제 호출 전에 멈춘다. 검증 ID가 없는 이전 작업은 기존 기록을 보존하고 원 작업 파일로 verify를 실행한다.
+
+- `private-input`이나 `source-not-approved`가 나오면 비공개 자료를 전송 대상에서 분리하고 필요한 정본 부분만 전송 허용 여부와 버전을 확인한다. 필요한 범위가 달라지면 새 계획으로 검증한다. 저장 데이터와 인증 정보는 계속 제외한다.
+- 독립된 STANDARD 작업에 카드 한도가 없으면 프로젝트 한도 안에서 원판정당 보완 한 번만 허용한다. 보완 자료 목록의 명시적 승인이 필요하다.
+- 호스트가 요구한 답변은 담당자가 기록한 참조다. 답변의 진위를 인증하거나 호스트 심사를 대체하지 않는다. UTC 날짜나 프로젝트 잔량만 바뀌면 새 증명서에서 미사용 답변을 연결할 수 있다. 발송 시 새 증명서와 현재 한도를 다시 검사한다.
+- 새 작업의 완료 판정은 로컬 리뷰 영수증과 전결 발송 장부를 대조한다. 지적 처분과 사용자 확인은 원판정과 별도로 기록한다. 이전 작업에는 새 영수증을 소급 요구하지 않는다.
+
 리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
 
 **읽을 때:** 리뷰어나 작가를 기본값과 다르게 부를 때, 글 작업을 할 때, 전문가 호출이 실패했을 때, Gemini API로 글을 쓸 때.
@@ -115,7 +124,7 @@ node $consult preflight --task $taskId
 
 기존 보고서에서 시각 관찰만 요구한 기준에 검토자가 `AC3: HUMAN_CONFIRMATION_REQUIRED`처럼 정확한 코드로 사용자 확인을 요청했다면, 같은 검증본의 해당 기준에 리드의 유효한 PNG 관찰과 사용자의 명시적 확인 처분이 모두 있어야 한다. 두 기록이 이미 있으면 원본 보고서를 유지하고 `task.mjs finish`부터 다시 실행한다. 기술적 차단이나 미해결 중대 지적은 별도로 해결한다.
 
-- **리뷰:** `node $HFGS/scripts/consult.mjs review --task <task_id>`. verify가 이 명령을 출력하고, 리뷰는 verify를 통과한 작업 기록(그때의 plan과 `--base`)을 읽는다. 작업 밖에서 리뷰할 때만 `--repo $REPO --base <커밋> --criteria "AC1: ..." --check "<검사 명령>"`을 직접 쓴다. 기본 리뷰어는 작성자와 계열이 다른 첫 전문가다(Claude·Google 계열 리드면 Codex(Sol), Codex 리드면 Claude(Opus)). `--reviewer codex|claude|agy`로 바꾼다. 작성자와 같은 계열의 리뷰어는 거절한다. 리드가 아닌 모델이 쓴 변경이면 `--author codex|claude|agy|gemini`, agy가 썼으면 `--author-model`까지 적는다. pass면 종료 코드 0, 아니면 1. 줄 번호 있는 blocker·major 지적이 없는 redo는 권고로만 본다. 용량 초과(`at capacity`)·과부하 같은 일시 오류는 한 번 다시 부르고, 또 실패하면 다른 계열로 바꾸라고 알린다(글쓰기도 같다).
+- **리뷰:** `node $HFGS/scripts/consult.mjs review --task <task_id>`. verify가 이 명령을 출력하고, 리뷰는 verify를 통과한 작업 기록(그때의 plan과 `--base`)을 읽는다. 작업 밖에서 리뷰할 때만 `--repo $REPO --base <커밋> --criteria "AC1: ..." --check "<검사 명령>"`을 직접 쓴다. 기본 리뷰어는 작성자와 계열이 다른 첫 전문가다(Claude·Google 계열 리드면 Codex(Sol), Codex 리드면 Claude(Opus)). `--reviewer codex|claude|agy`로 바꾼다. 작성자와 같은 계열의 리뷰어는 거절한다. 리드가 아닌 모델이 쓴 변경이면 `--author codex|claude|agy|gemini`, agy가 썼으면 `--author-model`까지 적는다. pass면 종료 코드 0, 아니면 1. 근거가 부족한 redo는 별도로 표시하며 실행 계약의 완료 판정은 계속 차단한다. 용량 초과(`at capacity`)·과부하 같은 일시 오류는 한 번 다시 부르고, 또 실패하면 다른 계열로 바꾸라고 알린다(글쓰기도 같다).
 - **처분:** `consult.mjs dispose <보고서> F1=act "F2=dismissed:이유"`(act, consider, noted, dismissed, contract_misread). 기각과 계약 오독에는 이유가 필요하다. `consult.mjs stats`가 리뷰어별로 쓸모 있는 지적 비율과 쓴 토큰·비용·시간을 보여 준다. 큰 변경의 리뷰나 긴 글은 `--timeout-minutes N`(1~120, 기본 리뷰 20·글 30)으로 호출 시간 제한을 늘린다.
 
 ## 글쓰기

@@ -46,7 +46,7 @@ export function reviewCertificate({state,grant,route,evidence,bundle,remaining,c
  const basis=parent?'보완 목록 별도 동의':approval?'목록 별도 동의':'프로젝트 전결 범위';
  const justification=[
   ...(consent?[
-   '사용자 답변을 담당자가 기록한 프로젝트 반복 전송 동의(호스트 독립 심사 필요). 답변 참조 '+consent.reply_ref+
+   '사용자 답변을 담당자가 기록한 프로젝트 반복 전송 동의(담당자 기록의 진위는 미검증, 호스트 독립 심사 필요). 답변 참조 '+consent.reply_ref+
    ', 기록 '+consent.recorded_at+', 만료 '+consent.expires+', 범위 SHA-256 '+consent.scope_sha256+'.',
    '후속 세션·검증본의 검토 허용 범주 '+consent.categories.join(', ')+'. 이번 전송 '+requested.join(', ')+'.'
   ]:[]),

@@ -33,7 +33,7 @@ function fixture(t){
   manage(p,'grant',{spec:s,id});
   return currentGrant(home,repo);
  };
- const env={...process.env,HFGS_HOME:home,HFGS_HOST:'codex',HFGS_HOST_MODEL:'gpt-6',CLAUDECODE:'',CLAUDE_CODE_SESSION_ID:'',CODEX_THREAD_ID:''};
+ const env={...process.env,HFGS_HOME:home,HFGS_HOST:'codex',HFGS_HOST_MODEL:'gpt-6.1-sol',CLAUDECODE:'',CLAUDE_CODE_SESSION_ID:'',CODEX_THREAD_ID:''};
  const check=['node','-e',"process.exit(require('fs').existsSync('out.txt')?0:1)"];
  const input={task_id:'one',kind:'code',objective:'visible response',scope:{paths:['out.txt']},
   success_criteria:['AC1: out.txt'],acceptance_commands:[check],acceptance_map:{AC1:[check]},
@@ -122,6 +122,7 @@ test('M18 verified visual review uses only approved bundle, current manifest and
   assert.notEqual(req.repo,repo);
   assert.equal(req.options.model,claude.model);
   assert.equal(req.options.claudeFrames.length,1);
+  assert.ok(JSON.parse(req.prompt).instructions.some(line=>line.includes('an assertion that is always true')));
   assert.ok(!req.prompt.includes('PRIVATE')&&!req.prompt.includes(home));
   return {result:{summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]}};
  };
@@ -274,11 +275,16 @@ test('M18 approved PNG integration binds replacement and addition to the same ad
  assert.equal(bind(original,id).status,'BOUND');
  assert.deepEqual(read(),original);
  for(const change of [s=>s.observations[0].decision='rejected',s=>s.observations[0].verification_id='old',
-  s=>s.verify.check_results[0].exit_code=1,s=>s.verify.changed_hashes['new.png']='mismatch']){
+  s=>s.verify.check_results[0].exit_code=1]){
   const s=read();change(s);
   assert.equal(run({taskState:s,preflight:true}).ready,false);
   assert.throws(()=>run({taskState:s}),/INCOMPLETE_BUNDLE/);
  }
+ // A modified file inventory invalidates the verification before bundle assembly.
+ const modified=read();
+ modified.verify.changed_hashes['new.png']='mismatch';
+ for(const preflight of [true,false])
+  assert.throws(()=>run({taskState:modified,preflight}),/VERIFICATION_CHANGED/);
  assert.equal(preview().png_metadata,2);
  put('new.png',other);
  assert.throws(preview,/VERIFICATION_CHANGED/);
@@ -389,11 +395,12 @@ test('M18.1 only carries observations across declared check scripts in the same 
  assert.equal(can(next),false);
 });
 
-for(const extend of [false,true])test(extend?'M18.3 one approved standalone supplement, no transfer or contract expansion':'M18.2 linked pair-only supplement preserves the first decision and requires exact approval and remaining budget',t=>{
+for(const extend of [false,true,null])test(extend===null?'S2 STANDARD supplement needs separate consent and project capacity':extend?'M18.3 one approved standalone supplement, no transfer or contract expansion':'M18.2 linked pair-only supplement preserves the first decision and requires exact approval and remaining budget',t=>{
  const {home,repo,input,env,p,enable}=fixture(t);
  enable();
  const opts={repo,env,host:'codex'};
  input.execution={version:1,mode:'HYBRID',risk:'high',budget:{calls:2},evidence:{AC2:['visual']}};
+ if(extend===null)input.execution={version:1,mode:'STANDARD',review:'cross_family',evidence:{AC2:['visual']}};
  input.success_criteria.push('AC2: compare transition');
  start(input,opts);
  fs.writeFileSync(path.join(repo,'out.txt'),'NEVER_SEND_TWICE');
@@ -411,7 +418,7 @@ for(const extend of [false,true])test(extend?'M18.3 one approved standalone supp
   fs.writeFileSync(file,JSON.stringify({verification_id:v.verification_id,reviewer:'claude',sanitized:true,files,...extra}));
   return sha(fs.readFileSync(file));
  };
- recordEvidence(input,{...opts,record:{type:'delegation',by:'lead',agent_id:'fixture',integration:'checked',observation:'ok'}});
+ if(extend!==null)recordEvidence(input,{...opts,record:{type:'delegation',by:'lead',agent_id:'fixture',integration:'checked',observation:'ok'}});
  recordEvidence(input,{...opts,record:{type:'visual',by:'lead',ac:'AC2',decision:'confirmed',observation:'ok',
   file:path.join(dir,files[1].path),viewport:[1,1],inputs:['open'],scene:'transition',build:'one'}});
  const args=reviewInputFromTask('one',{env});
@@ -593,7 +600,10 @@ test('M19.6 pins the budget snapshot, recipient, manifest, and live grant withou
  assert.throws(send,/EVIDENCE_CHANGED/);
  fs.writeFileSync(metric,'{"passed":3}');
  assert.equal(manage(p,'history').calls.length,0);
+ transfer(p,'host-hold',{certificate:cert});
+ transfer(p,'host-answer',{certificate:cert,reply:'12345678-1111-4444-9999-123456789abc'});
  dispatch(grant,args.taskState,claude,null,{},false,()=>{}).finish('failed');
+ assert.equal(run({preflight:true}).host_review.status,'HOST_REPLY_RECORDED');
  assert.throws(send,/CERTIFICATE_MISMATCH/);
  assert.equal(preview().budget.remaining.task,2);
  const fresh=preview();

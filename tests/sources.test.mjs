@@ -89,12 +89,12 @@ for(const approved of [true,false])test('M16 verified source review, allow_revie
   return {session_id:'mock',result:{summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]}};
  };
  const args={...reviewInputFromTask(input.task_id,{env}),reviewer:'codex'};
- const {report}=review(args,{invoke,env});
- assert.equal(report.coverage,approved?'FULL':'PARTIAL');
+ if(approved)assert.equal(review(args,{invoke,env}).report.coverage,'FULL');
+ else assert.throws(()=>review(args,{invoke,env}),/source-not-approved/);
  write('rules.md',body+'version changed');
  assert.equal(finish(input,opts).status,'BLOCKED');
  assert.throws(()=>review(args,{invoke,env}),/SOT_/);
- assert.equal(seen,1);
+ assert.equal(seen,approved?1:0);
 });
 
 test('M16 opt-in Drive export checks both versions and shares newer observations across Git worktrees',async t=>{

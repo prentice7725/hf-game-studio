@@ -24,7 +24,8 @@ import {boardFile} from './lib/board-access.mjs';
 import {sharedPlan,sharedCheck} from './lib/shared-files.mjs';
 import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
-import {plan,check,finish,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
+import {sealed} from './lib/review-receipt.mjs';
+import {plan,check,finish,verificationIdentity,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,changedFiles,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
 import {reportsDir} from './consult.mjs';
 import {runChecks,passed,broken,quote} from './lib/checks.mjs';
 import {resolveHost,hostWarning} from './lib/host.mjs';
@@ -162,8 +163,8 @@ export function mainRoot(repo,git){
 }
 // 끝나서 본 트리에 들어온 작업인지: 웨이브로 들였거나, 본 트리에서 한 작업씩 해서 verify를 통과했거나.
 const finished=(id,{repo,env})=>{
- const s=readState(id,env);
- return !!s&&(same(s.land?.repo,repo)||(!!s.verify?.ok&&same(s.repo,repo)));
+ const s=readState(id,env,repo);
+ return !!s&&(same(s.land?.repo,repo)&&s.land.integration?.ok===true||(!!s.verify?.ok&&same(s.repo,repo)));
 };
 // git이 무시해서 워크트리에 따라오지 않는 폴더(node_modules, .godot 등). 검사에 필요하면 워커가 워크트리 안에서 다시 만든다.
 // 링크로 나눠 쓰지 않는다: 폴더만 무시하는 규칙(node_modules/)은 링크를 추적 안 된 파일로 보고, Windows의 정션은 지울 때 원본까지 따라갈 수 있다.
@@ -231,8 +232,7 @@ export function open(files,{parallel=false,expectedHead,expectedBranch,approvedT
 // ── 들이기 ──
 // 워크트리에서 이 작업이 바꾼 파일과 해시(task.mjs verify와 같은 규칙).
 function changedIn(dir,state,git){
- const now=dirtyPaths(dir,{git}),hash=hashFiles(dir,now);
- const files=now.filter(f=>!(f in (state.dirty_before??{}))||state.dirty_before[f]!==hash[f]);
+ const {changed:files,nowHash:hash}=changedFiles(dir,state,git);
  return Object.fromEntries(files.map(f=>[f,hash[f]??null]));
 }
 const sameFiles=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(f=>f in b&&a[f]===b[f]);
@@ -241,7 +241,7 @@ const sameFiles=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.key
 export function reviewGap(state,{env=process.env}={}){
  const dir=reportsDir(env);
  const reports=(fs.existsSync(dir)?fs.readdirSync(dir):[]).filter(f=>f.endsWith('.json')).map(f=>{try{return JSON.parse(fs.readFileSync(path.join(dir,f),'utf8'));}catch{return null;}})
-  .filter(r=>r?.kind==='review'&&same(r.repo,state.repo)&&r.created_at>state.verify.at).sort((a,b)=>a.created_at<b.created_at?-1:1);
+  .filter(r=>r?.kind==='review'&&(!state.review_receipts||r.task_id===state.task_id&&r.verification_id===state.verify.id&&r.coverage==='FULL'&&r.base===state.verify.base&&sealed(homeDir(env),r))&&same(r.repo,state.repo)&&r.created_at>state.verify.at).sort((a,b)=>a.created_at<b.created_at?-1:1);
  const last=reports.at(-1);
  if(!last)return `마지막 verify(${state.verify.at}) 뒤에 한 리뷰가 없음: ${state.verify.review_command}`;
  if(last.verdict==='pass')return null;
@@ -282,7 +282,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  const tasks=files.map((file,index)=>{
   if(approvedTaskHashes&&typeof approvedTaskHashes[index]!=='string')fail('INVALID_TASK_HASHES');
   const input=readTask(file,approvedTaskHashes?approvedTaskHashes[index]:approvedTaskHash),id=input?.task_id;
-  const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env):fail(`task_id가 없거나 형식이 틀림: ${file}`);
+  const state=typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id)?readState(id,env,sourceRoot):fail(`task_id가 없거나 형식이 틀림: ${file}`);
   const dir=worktreePath(sourceRoot,id,env);
   if(!state)fail(`LAND_NOT_STARTED: ${id}의 시작 기록이 없음`);
   if(boarded&&(!state.board||state.board.digest!==boardDigest||previewRoot||unreviewed!==undefined))fail('ACTIVE_WAVE_BOARD');
@@ -297,7 +297,7 @@ export function land(files,{repo=process.cwd(),env=process.env,git=gitOut,warn=(
  else if(state.contract&&!finish(input,{repo:dir,env,host,git}).done)problems.push(`${id}: LAND_INCOMPLETE: finish 미완료`);
   else{
    const now=changedIn(dir,state,git);
-   if(!state.verify.changed_hashes||!sameFiles(now,state.verify.changed_hashes))problems.push(`${id}: LAND_STALE: verify 뒤에 워크트리가 바뀜. 다시 verify와 review를 할 것`);
+   if(state.baseline_contract&&verificationIdentity(dir,state,git)!==state.verify.id||!state.verify.changed_hashes||!sameFiles(now,state.verify.changed_hashes))problems.push(`${id}: LAND_STALE: verify 뒤에 워크트리가 바뀜. 다시 verify와 review를 할 것`);
    else if(!state.contract&&unreviewed===undefined){const gap=reviewGap(state,{env});if(gap)problems.push(`${id}: LAND_REVIEW: ${gap}`);}
    for(const f of Object.keys(now)){
     if(owner.has(f))problems.push(`LAND_OVERLAP: ${f}를 ${owner.get(f)}와 ${id}가 모두 바꿈`);
@@ -373,7 +373,7 @@ export function close(files,{repo=process.cwd(),env=process.env,git=gitOut,disca
  const todo=files.map(file=>{
   const id=JSON.parse(fs.readFileSync(file,'utf8'))?.task_id;
   if(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id))fail(`task_id가 없거나 형식이 틀림: ${file}`);
-  const dir=worktreePath(root,id,env),state=readState(id,env);
+  const dir=worktreePath(root,id,env),state=readState(id,env,root);
   if(fs.existsSync(dir)&&!discard){
    if(!same(state?.land?.repo,root))fail(`WAVE_NOT_LANDED: ${id}를 본 트리에 들이지 않았음. land 하거나, 버릴 것이면 --discard`);
    if(!sameFiles(changedIn(dir,state,git),state.land.files))fail(`WAVE_UNLANDED_CHANGES: ${id}의 워크트리가 들인 뒤에 더 바뀜. 다시 verify·review·land 하거나, 버릴 것이면 --discard`);

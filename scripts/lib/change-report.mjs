@@ -51,16 +51,17 @@ const LINE_MANIFESTS=[
  {match:/(^|\/)go\.mod$/,name:l=>/^(?:require\s+)?([a-z0-9][\w.-]*\.[a-z]{2,}\/\S+)\s+v\d/.exec(l)?.[1]},
  {match:/(^|\/)Cargo\.toml$/,name:l=>/^([A-Za-z0-9_-]+)\s*=\s*(?:"|\{)/.exec(l)?.[1],section:/^\[(?:dev-|build-)?dependencies\]/}
 ];
-const CREATE_TABLE=/\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([A-Za-z_][\w.]*)/gi;
-const CREATE_PROCEDURE=/\bCREATE\s+(?:OR\s+REPLACE\s+)?(PROCEDURE|FUNCTION|TRIGGER)\s+[`"[]?([A-Za-z_][\w.]*)/gi;
+const CREATE_TABLE=/\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([A-Za-z_][\w.]*)[\x60"\]]?(?=\s*(?:\(|AS\b|LIKE\b|PARTITION\b|$))/gim;
+const CREATE_PROCEDURE=/\bCREATE\s+(?:OR\s+REPLACE\s+)?(PROCEDURE|FUNCTION|TRIGGER)\s+[`"[]?([A-Za-z_][\w.]*)[\x60"\]]?(?=\s*(?:\(|AS\b|BEFORE\b|AFTER\b|INSTEAD\b|ON\b|RETURNS\b|BEGIN\b|$))/gim;
 const JS_EXPORT=/^\s*export\s+(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gm;
 const JS_EXPORT_LIST=/^\s*export\s*\{([^}]*)\}/gm;
 // 기준 내용을 읽는 것은 git 호출이다. 파일이 많은 라운드에서 끝없이 부르지 않게 상한을 둔다.
 const MAX_BASE_READS=60;
 const MAX_FILE_BYTES=2*1024*1024;
 
-const tables=text=>[...(text??'').matchAll(CREATE_TABLE)].map(m=>m[1]);
-const procedures=text=>[...(text??'').matchAll(CREATE_PROCEDURE)].map(m=>`${m[1].toLowerCase()} ${m[2]}`);
+const sql=text=>(text??'').replace(/\/\*[\s\S]*?\*\//g,' ').replace(/(?:\/\/|--|#).*$/gm,'');
+const tables=text=>[...sql(text).matchAll(CREATE_TABLE)].map(m=>m[1]);
+const procedures=text=>[...sql(text).matchAll(CREATE_PROCEDURE)].map(m=>`${m[1].toLowerCase()} ${m[2]}`);
 function exportsOf(text) {
  const names=new Set([...(text??'').matchAll(JS_EXPORT)].map(m=>m[1]));
  for(const m of (text??'').matchAll(JS_EXPORT_LIST))for(const part of m[1].split(',')){const name=part.trim().split(/\s+as\s+/).pop()?.trim();if(name)names.add(name);}
