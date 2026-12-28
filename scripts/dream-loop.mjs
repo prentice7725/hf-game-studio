@@ -1,4 +1,5 @@
 // A scene is a set of camera-matched views. Keep evidence outside the game tree.
+import {processLock} from './lib/process-lock.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -152,7 +153,7 @@ export function judge({files,goal,view,prior,evaluator,roles},call=invoke){
 
 export function review(dir,file,critic=judge){
  const lock=path.join(dir,'review.lock');
- fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
+ const unlock=processLock(lock);
  try{
   const {target,rounds,state,previous}=status(dir);
   check(['CAPTURE_REQUIRED','REVISE'].includes(state),state);
@@ -224,7 +225,7 @@ export function review(dir,file,critic=judge){
    fps:input.fps,views:results,passed:input.fps>=target.min_fps&&results.every(r=>r.passed)};
   write(path.join(dir,'round-'+record.n+'.json'),{record,sha256:hash(record)});
   return {state:status(dir).state,record};
- }finally{fs.unlinkSync(lock);}
+ }finally{unlock();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{

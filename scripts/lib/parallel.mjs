@@ -1,6 +1,7 @@
 // The Codex lead launches the returned assignments concurrently. Only the lead
 // changes this queue, under the same approval lock as the serial runner.
 import fs from 'node:fs';
+import {withIntegrationTree} from './integration-tree.mjs';
 import {isUtf8} from 'node:buffer';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
@@ -41,20 +42,9 @@ function clean(repo,expectedBranch){
  return snapshot.head;
 }
 
-// One deterministic, exclusively created location per locked board. A retry
-// can use the exact directory the user inspected during assignment.
-function scratchPath(ctx){
- if(!ctx.state.session)return fs.mkdtempSync(path.join(ctx.dir,'integration-'));
- const tree=path.join(ctx.dir,'integration-'+ctx.state.digest);
- fs.mkdirSync(tree,{mode:0o700});
- return tree;
-}
 function probeIntegration(ctx){
  if(!ctx.state.session||ctx.probed)return;
- const tree=scratchPath(ctx);
- gitOut(ctx.repo,['worktree','add','--detach','--no-checkout',tree,ctx.state.head]);
- try{checkLinkedTree(ctx.repo,tree,gitOut);}
- finally{gitOut(ctx.repo,['worktree','remove','--force',tree]);}
+ withIntegrationTree(ctx,gitOut,true,()=>{});
  ctx.probed=true;
 }
 
@@ -64,10 +54,7 @@ function integrate(ctx,items){
  const {repo,env,state,save}=ctx;
  const base=clean(repo,state.branch);
  if(base!==state.head)throw Error('PARALLEL_BASE_CHANGED');
- const scratch=scratchPath(ctx);
- gitOut(repo,['worktree','add','--detach',scratch,base]);
- try{
-  if(state.session)checkLinkedTree(repo,scratch,gitOut);
+ return withIntegrationTree(ctx,gitOut,false,scratch=>{
   const result=land(items.map(i=>i.phase.task),{repo,env,previewRoot:scratch,
    approvedTaskHashes:items.map(i=>i.active.contract.input_sha256)});
   if(!result.ok)throw Error('INTEGRATION_FAILED: '+JSON.stringify(result.integration.filter(r=>!r.ok)).slice(0,1200));
@@ -97,9 +84,7 @@ function integrate(ctx,items){
   else items[0].job.publish={base,...records[0]};
   save();
   publish(ctx,items,journal,true);
- }finally{
-  gitOut(repo,['worktree','remove','--force',scratch]);
- }
+ });
 }
 
 // Persist Git's clean-filter output separately from the verified worktree bytes.

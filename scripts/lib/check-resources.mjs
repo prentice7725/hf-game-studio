@@ -1,3 +1,4 @@
+import {processLock} from './process-lock.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -35,15 +36,14 @@ export function resourceRoot(repo){
  return path.join(os.tmpdir(),'hfgs-checks',createHash('sha256').update(root).digest('hex'));
 }
 
-// Worktrees contend for the same slots. Never steal a slow (or stale) owner's lock.
+// Worktrees contend for the same slots. Only expired local owners can be reclaimed.
 export function acquire(root,kind,limit,deadline){
  fs.mkdirSync(root,{recursive:true});
  do{
   for(let i=0;i<limit;i++){
    const file=path.join(root,kind+'-'+i+'.lock');
-   try{fs.writeFileSync(file,JSON.stringify({pid:process.pid,start:Date.now()}),{flag:'wx'});}
+   try{return processLock(file);}
    catch(e){if(e.code==='EEXIST')continue;throw e;}
-   return ()=>fs.unlinkSync(file);
   }
   if(Date.now()>=deadline)throw Error('RESOURCE_WAIT_TIMEOUT: '+kind+' '+root);
   Atomics.wait(pause,0,0,50);

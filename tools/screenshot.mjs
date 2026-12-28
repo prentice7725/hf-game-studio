@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {spawn,spawnSync} from 'node:child_process';
+import {fork,spawn,spawnSync} from 'node:child_process';
 import {loadPlaywright} from './playwright.mjs';
 import {pathToFileURL} from 'node:url';
 
@@ -107,16 +107,51 @@ export async function runSteps(page,steps,{timeout,shot}){
  return null;
 }
 
-// 서버 명령을 셸로 띄운다. POSIX에서는 새 프로세스 그룹으로 띄워 나중에 그룹째 종료한다.
+// The supervisor owns the shell. IPC closes even when the screenshot runner
+// is killed without a signal handler (including a spawnSync timeout).
 export function startServer(command,{cwd=process.cwd(),env=process.env}={}){
  const id=randomUUID();
- const child=spawn(command,{cwd,env:serverEnv(env.HFGS_CHECK_ROOT??cwd,id,env),windowsHide:true,shell:true,detached:process.platform!=='win32',stdio:['ignore','ignore','pipe']});
+ const child=fork(new URL(import.meta.url),['--server-guard'],{
+  cwd:os.tmpdir(),env,execArgv:[],windowsHide:true,detached:true,
+  stdio:['ignore','ignore','pipe','ipc']
+ });
  child.serverId=id;
  let stderr='';
  child.stderr.on('data',d=>{stderr=(stderr+d).slice(-2000);});
- child.exited=new Promise(r=>child.once('exit',code=>r(code)));
- child.stderrTail=()=>stderr;
+ child.exited=new Promise(resolve=>{
+  child.once('exit',resolve);
+  child.once('error',e=>{stderr=e.message;resolve(2);});
+ });
+ child.stderrTail=()=>stderr.trimEnd();
+ child.send({command,id,cwd:path.resolve(cwd)},e=>{if(e)stderr=e.message;});
  return child;
+}
+
+function supervise(){
+ let server,closing=false;
+ const close=async()=>{
+  if(closing)return;
+  closing=true;
+  try{if(server?.pid)await killTree(server);}
+  catch(e){server?.unref();console.error(e.message);process.exitCode=2;}
+  finally{
+   server?.stderr.destroy();
+   if(process.connected)process.disconnect();
+  }
+ };
+ process.stderr.on('error',close);
+ process.once('disconnect',close);
+ process.once('SIGTERM',close);
+ process.once('SIGINT',close);
+ process.once('message',({command,id,cwd})=>{
+  if(closing||!process.connected)return;
+  server=spawn(command,{cwd,env:serverEnv(process.env.HFGS_CHECK_ROOT??cwd,id),
+   windowsHide:true,shell:true,detached:process.platform!=='win32',stdio:['ignore','ignore','pipe']});
+  server.stderr.pipe(process.stderr,{end:false});
+  server.once('error',e=>{console.error(e.message);close();});
+  server.exited=new Promise(resolve=>server.once('exit',resolve));
+  server.exited.then(close);
+ });
 }
 
 // 주소가 응답할 때까지 기다린다. 서버가 먼저 죽으면 바로 실패한다.
@@ -141,7 +176,11 @@ const groupAlive=pid=>{try{process.kill(-pid,0);return true;}catch(e){return e.c
 // 서버를 자식·손자 프로세스까지 종료한다. 남은 프로세스가 있으면 다음 검사나 리뷰에 섞인다.
 export async function stopServer(child){
  if(!child?.pid)return;
- try{await killTree(child);}
+ try{
+  if(child.connected)child.disconnect();
+  const status=await child.exited;
+  if(status!==0)throw Error('SERVER_STOP_FAILED: '+child.stderrTail());
+ }
  // 남은 프로세스가 파이프를 붙잡아 이 도구가 끝나지 않는 일이 없게 한다.
  finally{child.stderr?.destroy();}
 }
@@ -151,7 +190,11 @@ async function killTree(child){
   if(child.exitCode!==null||child.signalCode!==null)return;
   const result=spawnSync(path.join(process.env.SystemRoot,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'pipe'});
   if(result.status!==0&&child.exitCode===null)throw Error('SERVER_STOP_FAILED: '+(result.error?.code??result.status));
-  await Promise.race([child.exited,sleep(5000)]);
+  let timer;
+  try{
+   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('SERVER_STOP_TIMEOUT')),5000);});
+   await Promise.race([child.exited,timeout]);
+  }finally{clearTimeout(timer);}
   return;
  }
  if(!groupAlive(child.pid))return;
@@ -296,4 +339,7 @@ async function main(){
  console.log('OK');
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href)main().catch(e=>{console.error(e.message);process.exit(2);});
+if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
+ if(process.send&&process.argv[2]==='--server-guard')supervise();
+ else main().catch(e=>{console.error(e.message);process.exit(2);});
+}

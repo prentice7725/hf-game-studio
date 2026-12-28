@@ -1,4 +1,5 @@
 // 팀 운영 명령과 복구 절차는 docs/lead/studio.md 참조.
+import {processLock} from './lib/process-lock.mjs';
 import {PROVIDERS} from './lib/team.mjs';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
@@ -299,7 +300,7 @@ export async function main([cmd,taskId,...extra],env=process.env){
  const file=path.join(dir,taskId+'-'+randomUUID()+'.json');
  const prior=state.studio;
  const lock=path.join(dir,taskId+'-'+digest(state.started_at).slice(0,16)+'.lock');
- fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
+ const unlock=processLock(lock);
  try{
   const current=readState(taskId,env);
   if(JSON.stringify(current)!==JSON.stringify(state))throw Error('STUDIO_TASK_CHANGED');
@@ -318,7 +319,7 @@ export async function main([cmd,taskId,...extra],env=process.env){
    latest.studio=link;
    writeState(latest,env);
   }
- }finally{fs.unlinkSync(lock);}
+ }finally{unlock();}
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
