@@ -275,11 +275,16 @@ test('M18 approved PNG integration binds replacement and addition to the same ad
  assert.equal(bind(original,id).status,'BOUND');
  assert.deepEqual(read(),original);
  for(const change of [s=>s.observations[0].decision='rejected',s=>s.observations[0].verification_id='old',
-  s=>s.verify.check_results[0].exit_code=1,s=>s.verify.changed_hashes['new.png']='mismatch']){
+  s=>s.verify.check_results[0].exit_code=1]){
   const s=read();change(s);
   assert.equal(run({taskState:s,preflight:true}).ready,false);
   assert.throws(()=>run({taskState:s}),/INCOMPLETE_BUNDLE/);
  }
+ // A modified file inventory invalidates the verification before bundle assembly.
+ const modified=read();
+ modified.verify.changed_hashes['new.png']='mismatch';
+ for(const preflight of [true,false])
+  assert.throws(()=>run({taskState:modified,preflight}),/VERIFICATION_CHANGED/);
  assert.equal(preview().png_metadata,2);
  put('new.png',other);
  assert.throws(preview,/VERIFICATION_CHANGED/);
