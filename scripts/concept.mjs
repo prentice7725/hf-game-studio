@@ -1,4 +1,4 @@
-import {advice} from './lib/pattern-confidence.mjs';
+import {advice,genericHypothesis} from './lib/pattern-confidence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -61,7 +61,7 @@ function lessonSection(d,label){
  const outcome={supported:'지지',refuted:'기각',inconclusive:'판단 유보'};
  return ['### 이전 프로젝트의 설계 검증','기록은 과거 조건에서의 결과다. 각 판정의 대표 사례와 이번에 다시 확인할 내용을 표시한다.',
   ...d.lessons.map(r=>'- **'+label(r.mechanic)+' · '+outcome[r.outcome]+' '+r.count+'건** — '+r.project+' / '+r.genre+' / '+r.kind+
-   (r.match==='semantic'?' · 유사도 '+r.similarity:'')+' · '+r.id.slice(0,12)+'\n  - 가설 — '+clean(r.hypothesis)+
+   (r.match==='semantic'?' · 유사도 '+r.similarity:'')+' · '+r.id.slice(0,12)+'\n  - 가설 — '+clean(r.hypothesis)+(r.falsified_if?'\n  - 반증 조건 — '+clean(r.falsified_if):'')+
    '\n  - 관찰 — '+clean(r.summary)+'\n  - 재검증 — '+clean(r.retest))];
 }
 
@@ -88,9 +88,10 @@ export async function draftSemantic(input,options={}){
  const text=[spec.concept,spec.loop,spec.goal,...(spec.experiences?base.experiences.map(x=>x.behavior):[])].filter(Boolean).join(' ');
  const settings={library,encode:options.encode??await encoder(),cacheRoot:options.cacheRoot};
  index.semantic=await search(index,text,settings);
- if(index.lessons.length){
+ const specific=index.lessons.filter(r=>!genericHypothesis(r));
+ if(specific.length){
   // Search hypotheses separately so failure records cannot masquerade as endorsements.
-  const relations=index.lessons.map(r=>({...r,statement:r.hypothesis,evidence:r.id,eligible:true}));
+  const relations=specific.map(r=>({...r,statement:r.hypothesis,evidence:r.id,eligible:true}));
   const ranked=await search({relations},text,settings);
   if(ranked.reason==='candidate')index.lessonHit=ranked.results[0];
  }

@@ -566,7 +566,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
    context_docs:docs,...(Object.keys(picked).length?{context_sections:picked}:{})};
  }
  // 예전 표기(owner: claude)는 리드를 뜻한다.
- const planned={...(shared?{shared}:{}),...(input.wave_role?{wave_role:input.wave_role}:{}),task_id:input.task_id,kind:input.kind,...(execution?{execution,...(execution.mode==='STUDIO'?{team:planTeam(input,role,r=>roleDirectives(r,root))}:{})}:{team:planTeam(input,role,r=>roleDirectives(r,root))}),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
+ const planned={...(input.design_context?{design_context:input.design_context}:{}),...(shared?{shared}:{}),...(input.wave_role?{wave_role:input.wave_role}:{}),task_id:input.task_id,kind:input.kind,...(execution?{execution,...(execution.mode==='STUDIO'?{team:planTeam(input,role,r=>roleDirectives(r,root))}:{})}:{team:planTeam(input,role,r=>roleDirectives(r,root))}),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
   ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};

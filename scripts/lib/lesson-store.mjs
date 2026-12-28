@@ -1,4 +1,4 @@
-import {patternConfidence,planPatterns} from './pattern-confidence.mjs';
+import {patternConfidence,planPatterns,genericHypothesis} from './pattern-confidence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash} from './execution.mjs';
@@ -12,7 +12,8 @@ const identity=row=>contractHash([row.project,row.source,row.mechanic]);
 const fields=['project','genre','mechanic','hypothesis','summary','retest'];
 const sentence=s=>typeof s==='string'&&s.trim().length>=3&&s.length<=300&&!/[\x00-\x1f<>]/.test(s);
 export function checkMeta(meta){
- if(!meta||Object.keys(meta).some(k=>!fields.includes(k))||!fields.every(k=>sentence(meta[k]))||
+ if(!meta||Object.keys(meta).some(k=>k!=='falsified_if'&&!fields.includes(k))||!fields.every(k=>sentence(meta[k]))||
+    Object.hasOwn(meta,'falsified_if')&&!sentence(meta.falsified_if)||
     !/^[a-z][a-z0-9-]{0,63}$/.test(meta.project))throw Error('INVALID_LESSON_METADATA');
  if(!catalog.genres.some(g=>g.id===meta.genre))throw Error('UNKNOWN_LESSON_GENRE');
  if(!catalog.mechanics.some(m=>m.id===meta.mechanic))throw Error('UNKNOWN_LESSON_MECHANIC');
@@ -56,7 +57,7 @@ export const category=kind=>kind.startsWith('human')?'human':kind==='sim'?'sim':
 // A strong prior result and a web analogy compete for the same optional slot.
 export function proposeLesson(index,query,selected,add){
  const hit=index?.lessonHit;
- if(!hit||hit.row.outcome!=='supported'||selected.has(hit.row.mechanic))return false;
+ if(!hit||genericHypothesis(hit.row)||hit.row.outcome!=='supported'||selected.has(hit.row.mechanic))return false;
  const {row}=hit;
  if(query.hit&&(query.hit.row.mechanic===row.mechanic||hit.score-query.hit.score<index.semantic.margin))return false;
  if(index.lessons.some(r=>r.mechanic===row.mechanic&&r.genre===row.genre&&r.outcome!=='supported'))return false;

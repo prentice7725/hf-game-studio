@@ -7,7 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {draft,emit} from '../scripts/concept.mjs';
 import {infer,knowledge,validateGraph} from '../scripts/lib/concept-graph.mjs';
-import {verify} from '../scripts/task.mjs';
+import {hybridDispatch} from '../scripts/lib/hybrid.mjs';
+import {plan,verify} from '../scripts/task.mjs';
 import {run} from '../scripts/persistent.mjs';
 
 function fixture(t){
@@ -129,4 +130,30 @@ test('Godot 4 slice uses a real headless SceneTree when available',t=>{
  fs.writeFileSync(spec,'extends SceneTree\nfunc _initialize():\n    if preload("res://state.gd").initial() == 0:\n        print("HFGS_PASS")\n    quit()\n');
  const r=spawnSync(cmd,args,{cwd:opts.repo,encoding:'utf8'});
  assert.equal(r.status,0,r.stderr);
+});
+
+test('S5 Korean words, English exclusions and engine names respect boundaries',t=>{
+ const opts=fixture(t);
+ const shop=draft('장비 거래가 핵심인 상점 경영 게임',opts);
+ assert.equal(shop.status,'PROPOSED');
+ assert.ok(shop.design.required.includes('trade'));
+ const card=shop.project.tasks.find(t=>t.task_id.endsWith('-trade'));
+ const {delegate}=hybridDispatch(plan(card,{repo:opts.repo,host:'codex',baselineWarning:false}));
+ assert.ok(card.design_context);
+ assert.deepEqual(delegate.design_context,card.design_context);
+ assert.ok(!shop.design.forbidden.includes('trade'));
+ for(const concept of ['A cozy farming game without any combat','Farming with no real-time combat','Farming: exclude all direct combat']){
+  const x=draft(concept,opts);
+  assert.equal(x.status,'PROPOSED');
+  assert.ok(x.design.forbidden.includes('combat'),concept);
+  assert.ok(!x.project.tasks.some(a=>a.task_id.endsWith('-combat')));
+ }
+ const mixed=infer({concept:'Farming without any combat but with trade and inventory'});
+ assert.deepEqual(mixed.forbidden,['combat']);
+ assert.ok(mixed.required.includes('trade')&&mixed.required.includes('inventory'));
+ assert.ok(infer({concept:'without any combat',required:['combat']}).required.includes('combat'));
+ assert.equal(draft('A community garden management game',opts).status,'PROPOSED');
+ assert.equal(draft('A Unity game about farming',opts).status,'BLOCKED');
+ assert.equal(draft('Unreal Engine 5 farming',opts).status,'BLOCKED');
+ assert.equal(infer({concept:'비전투 중심 탐험'}).forbidden.includes('combat'),true);
 });

@@ -5,6 +5,13 @@ import {contractHash} from './execution.mjs';
 const hypothesisOf=row=>row.hypothesis.normalize('NFC').trim().replace(/ +/g,' ');
 export const patternId=row=>contractHash([row.genre,row.mechanic,hypothesisOf(row)]);
 
+export const integrationHypothesis='시작부터 목표 달성과 재시작까지 진행할 수 있다.';
+export const experienceHypothesis='사용자 플레이에서 의도한 경험이 확인된다.';
+export function genericHypothesis(row){
+ const text=hypothesisOf(row);
+ return text.endsWith('의 사전 기대 조건을 만족한다.')||[integrationHypothesis,experienceHypothesis].some(t=>text===t||text.endsWith(' · '+t));
+}
+
 const guidance={
  replicated:'기존 설계를 기준안으로 삼고 새 조건에서도 효과가 유지되는지 확인한다.',
  tentative:'작은 사례에서 먼저 재현하고 적용 전후의 차이를 기록한다.',
@@ -51,13 +58,14 @@ function summarize(id,rows){
  const n=s+f+m;
  // Laplace smoothing, mixed units split one vote. This is directional
  // support, not the probability that a player will enjoy the next game.
- const score=n?Math.round(100*(1+s+m/2)/(2+n)):null;
- const generic=hypothesis.endsWith('의 사전 기대 조건을 만족한다.')||
-  hypothesis==='사용자 플레이에서 의도한 경험이 확인된다.';
+ const generic=genericHypothesis(rows[0]);
+ const criteria=new Set(rows.map(r=>r.falsified_if?.normalize('NFC').trim()).filter(Boolean));
+ const score=n&&!generic&&criteria.size<=1?Math.round(100*(1+s+m/2)/(2+n)):null;
  const played=rows.some(r=>r.outcome==='supported'&&r.kind!=='sim');
  const limits=[];
  if(s<3)limits.push('지지 묶음 3개 미만');
  if(!played)limits.push('시뮬레이션 외 지지 없음');
+ if(criteria.size>1)limits.push('반증 조건이 서로 다름');
  if(generic)limits.push('포괄적 기본 가설');
  if(rows.some(r=>r.outcome==='inconclusive'))limits.push('판단 유보 기록 있음');
  let level=limits.length?'tentative':'replicated';

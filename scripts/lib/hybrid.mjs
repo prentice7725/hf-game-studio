@@ -45,5 +45,6 @@ export function hybridDispatch(plan){
  if(!route)return {};
  const worker=route.implementation==='subagent';
  return {hybrid:route,...(worker?{delegate:{action:'spawn_agent',task_id:plan.task_id,objective:plan.objective,
+  ...(plan.design_context?{design_context:plan.design_context}:{}),
   paths:plan.scope,criteria:plan.success_criteria,restrictions:['scope_only','no_external_calls','no_commit','return_changes_and_tests']}}:{})};
 }
