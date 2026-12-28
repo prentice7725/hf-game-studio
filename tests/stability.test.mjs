@@ -151,3 +151,20 @@ test('agy verify resumes the original contract with normalized effort and retain
  const after=JSON.parse(fs.readFileSync(file,'utf8'));
  for(const key of ['host_model','started_at','contract','head'])assert.deepEqual(after[key],saved[key]);
 });
+
+test('start suggests a paid studio run only for an explicit STUDIO contract',()=>{
+ const {repo,env}=setup('start-guidance');
+ const run=input=>{
+  const file=path.join(tmp,input.task_id+'.json');
+  fs.writeFileSync(file,JSON.stringify(input));
+  return execFileSync(process.execPath,['scripts/task.mjs','start',file,'--repo',repo],{env,encoding:'utf8'});
+ };
+ for(const input of [card('legacy-start'),card('standard-start',true)]){
+  const output=run(input);
+  assert.doesNotMatch(output,/studio\.mjs.* run /);
+  assert.match(output,/task\.mjs verify/);
+ }
+ const studio={...card('team-start'),team:{pool:['codex'],specialists:[{role:'systems-designer'}]},
+  execution:{version:1,mode:'STUDIO',budget:{calls:3}}};
+ assert.match(run(studio),/studio\.mjs.* run team-start/);
+});

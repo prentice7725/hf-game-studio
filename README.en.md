@@ -1,10 +1,10 @@
 # hf-game-studio
 
-[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.4.0`.
+[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.5.0`.
 
 [한국어](README.md) · [日本語](README.ja.md)
 
-**A skill for making games with an AI coding tool.** The model of the tool you are using (Claude Code, Codex, Antigravity or Gemini CLI) is the lead: it assigns specialists from Codex, Claude and Gemini, appoints zero to two deputies and owns integration and verification.
+**A skill for making games with an AI coding tool.** An eligible host model leads implementation and verification. HYBRID may delegate work to a host subagent. STUDIO runs a specialist team within an approved budget.
 
 | Work | Done by |
 |---|---|
@@ -22,6 +22,10 @@ Add `"execution": {"version":1,"mode":"STANDARD","review":"self"}` to a task to 
 EXPERIMENT protects its experiment card and records a separate hypothesis result. STUDIO requires explicit roles and an additional-call budget. Experimental parallel writing uses isolated Git worktrees, protected interfaces and integration checks.
 
 [Execution contract](docs/lead/task.md#실행-계약-v1) · [Inventory example](examples/vnext-inventory/README.md)
+
+## Planning and collaboration
+
+Start with a [concept and genre](docs/lead/concept.md) or a [genre template](docs/lead/genres.md). Review the proposed GDD and tasks before execution. [Shared boards](docs/lead/sessions.md) support Claude Code and Codex. [Persistent campaigns](docs/lead/persistent.md) require Codex Persistent mode. Check [review scope](docs/lead/consult.md) and [transfer consent](docs/lead/review-policy.md) before sharing evidence.
 
 ## Dream Loop
 

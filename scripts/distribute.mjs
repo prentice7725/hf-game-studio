@@ -7,7 +7,7 @@ import {seal,verify} from './install.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const runtime=['agents','docs','examples','roles','schemas','scripts','skills','templates','tools',
- 'game-kinds.json','GLOSSARY.md','LICENSE','NOTICE.md','package.json','README.md','README.en.md','README.ja.md','SKILL.md'];
+ 'game-kinds.json','CHANGELOG.md','GLOSSARY.md','LICENSE','NOTICE.md','package.json','README.md','README.en.md','README.ja.md','SKILL.md'];
 function write(base,key,data){
  const file=path.join(base,key);
  fs.mkdirSync(path.dirname(file),{recursive:true});

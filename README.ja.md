@@ -1,10 +1,10 @@
 # hf-game-studio
 
-[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.4.0` でビルドできます。
+[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.5.0` でビルドできます。
 
 [한국어](README.md) · [English](README.en.md)
 
-**AI コーディングツールでゲームを作るためのスキルです。** いま使っているツール(Claude Code、Codex、Antigravity、Gemini CLI)のモデルがリードになり、Codex・Claude・Gemini の専門家と最大2名の副責任者を編成し、統合と検証を担当します。
+**AI コーディングツールでゲームを作るためのスキルです。** 資格を満たすホストモデルが実装と検証を担当します。HYBRID では必要に応じてサブエージェントに委任し、STUDIO では承認済みの予算で専門家チームを起動します。
 
 | 仕事 | 担当 |
 |---|---|
@@ -22,6 +22,10 @@
 EXPERIMENT は実験カードを保護し、仮説の判定を別に記録します。STUDIO は明示的な役割と追加呼び出し回数の上限を要求します。試験的な並列編集は独立した Git ワークツリーでインターフェースを保護し、統合検査を実行します。
 
 [実行契約](docs/lead/task.md#실행-계약-v1) · [インベントリの実例](examples/vnext-inventory/README.md)
+
+## 企画と共同作業
+
+[コンセプト](docs/lead/concept.md)または[ジャンル別テンプレート](docs/lead/genres.md)から始め、実行前に GDD と作業計画を確認します。[共有ボード](docs/lead/sessions.md)は Claude Code と Codex に対応し、[連続実行](docs/lead/persistent.md)には Codex Persistent モードが必要です。資料を送る前に[レビュー範囲](docs/lead/consult.md)と[送信同意](docs/lead/review-policy.md)を確認してください。
 
 ## Dream Loop
 

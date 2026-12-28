@@ -1,15 +1,15 @@
 # 작업 파일과 검사
 
+**읽을 때:** 작업을 만들거나, 시작·검증이 거절됐거나, 기존 승인으로 완료 판정을 다시 확인할 때.
+
+`HFGS`는 설치 디렉터리, `REPO`는 게임 저장소다. 예시의 `taskFile`은 작업 JSON 경로다.
+
 ## 시작 기록과 검증본을 이어 쓰는 법
 
-- 실행 계약이 없는 작업도 시작 시 총괄 모델과 작업 입력, 검사 기준을 고정한다. 모델을 감지하지 못하면 실제 모델 ID로 `HFGS_HOST_MODEL`을 지정한다. `LEAD_MODEL_BELOW_MINIMUM`이면 총괄 자격을 갖춘 모델로 인계한다.
+- 실행 계약이 없는 작업도 시작 시 총괄 모델과 작업 입력, 검사 기준을 고정한다. 모델을 감지하지 못하면 실제 모델 ID로 `HFGS_HOST_MODEL`을 지정한다. `LEAD_MODEL_BELOW_MINIMUM`이면 총괄 자격을 갖춘 모델로 인계한다. [모델 비교 오류 복구](hosts.md#시작-또는-검증이-멈췄을-때)를 참고한다.
 - 범위는 개별 파일 경로로 적는다. 와일드카드는 허용하지 않는다. 이름 변경은 원본 삭제와 새 파일 추가를 모두 범위에 넣는다. 시작 뒤 커밋도 검사한다. 작업 변경을 제외하는 `--base`는 거절한다.
 - 같은 작업 ID가 여러 게임에 있으면 해당 게임 루트에서 명령을 실행한다. 첫 작업의 기존 위치를 유지하고 다른 프로젝트는 Git 공통 디렉터리로 구분한다. 이전 형식에 시작 입력 해시가 없으면 저장한 계획과 비교한다.
 - 다시 검증하거나 재시작할 때 이전 상태를 `HFGS_HOME/task-history/<task_id>/`에 보존한다. CLI `finish` 성공 시 완료 판정도 보존한다. `reconcile`은 읽기 전용이다. 커밋으로 HEAD가 바뀌면 기존 승인을 새 검증본의 판정으로 간주하지 않는다.
-
-리드가 필요할 때 읽는 문서다. 언제나 필요한 것은 [SKILL.md](../../SKILL.md)에 있다. `HFGS`는 스킬 디렉터리, `REPO`는 게임 저장소다.
-
-**읽을 때:** 작업 파일을 쓸 때, `start`·`verify`가 거절했을 때, 수용 검사 명령을 직접 적을 때.
 
 ## 작업 파일 작성
 
@@ -47,7 +47,7 @@
 {"type":"delegation","by":"lead","agent_id":"<실제 워커 ID>","observation":"<결과와 검사>","integration":"<검토하고 반영한 내용>"}
 ```
 
-4. 자체 검토이면 self_review를 남긴다. 외부 검토이면 승인된 범위에서 verify의 `review_command`를 즉시 실행한다. `--reviewer auto`가 독립성 조건에 맞는 설치·설정된 리뷰어를 선택한다. 검증본이 바뀌어도 M18 전결 범위 안에서는 전송을 다시 묻지 않는다. 자동 검토와 [자료 재사용 결과](consult.md#M181-검증본-변경과-자료-재사용)를 먼저 확인한다. 리뷰어가 없거나 예산 소진 시 자체 검토로 낮추지 않는다. `HYBRID_RISK_CHANGED`는 실제 변경 경로에 고위험 파일이 추가된 경우다. 새 고위험 작업으로 재계획한다. finish의 기존 승인·증거·구조 검사도 모두 충족해야 한다.
+4. 자체 검토이면 self_review를 남긴다. 외부 검토이면 승인된 범위에서 verify의 `review_command`를 즉시 실행한다. `--reviewer auto`가 독립성 조건에 맞는 설치·설정된 리뷰어를 선택한다. 검증본이 바뀌어도 M18 전결 범위 안에서는 전송을 다시 묻지 않는다. 자동 검토와 [자료 재사용 결과](review-policy.md#검증본-변경과-자료-재사용)를 먼저 확인한다. 리뷰어가 없거나 예산 소진 시 자체 검토로 낮추지 않는다. `HYBRID_RISK_CHANGED`는 실제 변경 경로에 고위험 파일이 추가된 경우다. 새 고위험 작업으로 재계획한다. finish의 기존 승인·증거·구조 검사도 모두 충족해야 한다.
 
 ## 실행 계약 v1
 
@@ -65,7 +65,7 @@
 
 [인벤토리 검증 예제](../../examples/vnext-inventory/README.md)는 10개에서 12개로 상한을 바꾸고 경고를 관찰하는 흐름이다.
 
-## M19 승인과 재판정
+## 승인과 재판정
 
 `plan --json`의 `authorities`에는 수용 기준별 자동 검사 연결, 직접 관찰, 사용자 판단, 파일 동일성 확인, 기술 검토 방식이 표시된다. 이 값은 `acceptance_map`, `execution.evidence`, `execution.approvals`, `execution.review`에서 계산한다. 한 기준에 여러 조건이 있으면 모두 충족해야 한다. 사용자가 디자인을 선택해도 구현 결함과 필수 검사는 남는다.
 
@@ -76,6 +76,11 @@
 ```powershell
 $task = Join-Path $HFGS 'scripts/task.mjs'
 node $task reconcile $taskFile --repo $repo --json
+```
+
+```bash
+task="$HFGS/scripts/task.mjs"
+node "$task" reconcile "$taskFile" --repo "$REPO" --json
 ```
 
 - `reconcile`은 원 계약과 현재 파일을 대조하고 `finish`와 같은 판정 엔진을 실행한다. 새 검사, 외부 호출, 예산 차감, 기록 수정, 커밋은 하지 않는다. `reconciliation`에 기존 검증 ID, 검토 내용의 정규화 해시, 원판정, 근거와 남은 조건이 나온다.
@@ -112,18 +117,30 @@ node $task reconcile $taskFile --repo $repo --json
 - 작업이 검증된 뒤 아래 순서로 진행한다. 사용자에게 범위와 파일 목록을 보여 주고 실제 승인한 요청 ID만 사용한다. `--reason`에는 사용자 판단의 근거를 간단히 남긴다.
 
 ```powershell
+$task = Join-Path $HFGS 'scripts/task.mjs'
 node $task approval-request $taskFile --repo $repo --ac AC4
 # 사용자가 이 요청을 승인한 뒤 실행
 node $task approval-approve $taskFile --repo $repo --ac AC4 --id $requestId --reason "두 해상도 모두 채택"
 node $task approval-history $taskFile --repo $repo
 node $task reconcile $taskFile --repo $repo --json
 # 사용자가 철회하면 이력에서 해당 승인 이벤트의 id를 사용
-node $task approval-revoke $taskFile --repo $repo --id $approvalId --reason "배치 변경으로 재검수"
+# node $task approval-revoke $taskFile --repo $repo --id $approvalId --reason "배치 변경으로 재검수"
+```
+
+```bash
+task="$HFGS/scripts/task.mjs"
+node "$task" approval-request "$taskFile" --repo "$REPO" --ac AC4
+# 사용자가 이 요청을 승인한 뒤 실행
+node "$task" approval-approve "$taskFile" --repo "$REPO" --ac AC4 --id "$requestId" --reason "두 해상도 모두 채택"
+node "$task" approval-history "$taskFile" --repo "$REPO"
+node "$task" reconcile "$taskFile" --repo "$REPO" --json
+# 사용자가 철회하면 이력에서 해당 승인 이벤트의 id를 사용
+# node "$task" approval-revoke "$taskFile" --repo "$REPO" --id "$approvalId" --reason "배치 변경으로 재검수"
 ```
 
 승인과 철회는 스튜디오 홈의 `approvals/<project>/history.sqlite`에 순서대로 추가된다. 최초 승인 검증본, 대상 지문, 근거와 철회 이력은 유지한다. 이 장부는 로컬 사용자 판단만 처리한다. PNG 반입·기술 검사·원본 전송 제한·검토용 목록 승인·외부 리뷰 전결과 예산·통합 권한은 각각 기존 규칙을 따른다.
 
-## M16 외부 정본 관리
+## 외부 정본 관리
 
 같은 기획 문서를 여러 카드가 참조하면 게임 저장소에 `design/sources.json`을 만든다. 기존 카드별 직접 기록도 계속 사용할 수 있다. 등록한 원본과 생성된 발췌본은 반드시 `ref`로 지정한다.
 
@@ -147,6 +164,12 @@ node "$HFGS/scripts/sources.mjs" status
 node "$HFGS/scripts/sources.mjs" check
 ```
 
+```bash
+node "$HFGS/scripts/sources.mjs" sync combat
+node "$HFGS/scripts/sources.mjs" status
+node "$HFGS/scripts/sources.mjs" check
+```
+
 `sync`는 ID를 생략하면 로컬 Markdown만 갱신한다. `status`는 현황을 출력하고 `check`는 필수 정본이 최신이 아니거나 읽기 오류가 있으면 실패한다. 기본값은 필수다. 선택 정본이 없으면 미확인으로 남긴다. 카드는 선택 항목을 필수로 강화할 수 있다.
 
 ### Google 문서 확인
@@ -156,6 +179,15 @@ node "$HFGS/scripts/sources.mjs" check
 ```powershell
 Get-Secret DriveReadToken -AsPlainText | node "$HFGS/scripts/sources.mjs" sync game --drive
 Get-Secret DriveReadToken -AsPlainText | node "$HFGS/scripts/sources.mjs" check game --drive
+```
+
+```bash
+read -rs -p "Drive token: " driveToken
+printf %s "$driveToken" | node "$HFGS/scripts/sources.mjs" sync game --drive
+unset driveToken
+read -rs -p "Drive token: " driveToken
+printf %s "$driveToken" | node "$HFGS/scripts/sources.mjs" check game --drive
+unset driveToken
 ```
 
 `--drive`와 정본 ID를 함께 지정한 경우에만 네트워크를 쓴다. `check`는 [Drive 버전](https://developers.google.com/workspace/drive/api/reference/rest/v3/files)을 조회한다. `sync`는 [Google 문서를 Markdown으로 내보내고](https://developers.google.com/workspace/drive/api/guides/ref-export-formats) 전후 버전이 같은 경우에만 발췌를 저장한다. [내보내기 한도는 10MB다.](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export)
@@ -171,7 +203,7 @@ Get-Secret DriveReadToken -AsPlainText | node "$HFGS/scripts/sources.mjs" check 
 
 ## 작업 도중
 
-구현은 담당(`owner`)에 따라 다르다. `lead`면 [총괄이 팀을 편성](studio.md)하고 전문가 산출물을 통합한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
+구현은 담당(`owner`)에 따라 다르다. `lead`면 총괄이 직접 구현하거나 HYBRID의 배정에 따라 위임하고 결과를 검증한다. [전문가 팀 실행](studio.md)은 STUDIO 계약에서만 다음 단계로 안내한다. plan의 읽기 지시대로 문서 섹션만 읽고, 규칙을 따른다. 글 담당은 [consult.md](consult.md), `asset-pipeline` 담당은 [assets.md](assets.md)를 따른다.
 
 - 작업 도중 검사만 돌려 보려면 `task.mjs check TASK.json --repo $REPO`(정적 검사와 수용 검사를 나눠 보여 준다).
 - 검사 하나의 시간 제한은 기본 10분이다. 원래 더 걸리는 검사(긴 플레이테스트, 내보내기)가 있으면 작업 파일에 `check_timeout_minutes`(1~120)를 적는다. `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다(못 잰 값은 "미측정").
