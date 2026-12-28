@@ -17,6 +17,10 @@ export function maintain(repo=process.cwd(),milestone=false){
   const result=JSON.parse(output.stdout);
   if(result.status==='DONE'&&(result.level!=='NORMAL'||result.processed.length))
    console.error('[storage] '+result.level+' '+(result.total_bytes/2**30).toFixed(2)+' GiB, '+result.processed.length+' processed. See storage.mjs status.');
+  const usage=result.project_usage;
+  if(usage&&(usage.over_limit||usage.bytes_per_day>=2**30))
+   console.error('[storage] project '+(usage.bytes/2**30).toFixed(2)+' GiB / '+(usage.limit_bytes/2**30)+' GiB'+
+    (usage.bytes_per_day===null?'':' (growth '+(usage.bytes_per_day/2**30).toFixed(2)+' GiB/day)')+'. See storage.mjs audit.');
   if(result.largest_groups)console.error('[storage] '+result.largest_groups.map(([name,size])=>name+' '+(size/2**30).toFixed(2)+' GiB').join(', '));
  }catch{console.error('[storage] 자동 정리 미완료. storage.mjs history 및 status 확인 필요');}
 }

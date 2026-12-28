@@ -16,6 +16,35 @@ node "$HFGS/scripts/storage.mjs" clean --dry-run
 - `--duplicates`는 작업트리 밖의 PNG·CSV·TAR 중 256MiB 이하인 같은 크기의 파일을 SHA-256으로 비교한다. 같은 내용이라도 서로 다른 검증에서 각 경로를 참조할 수 있다. 중복량은 참고치이며 삭제 승인에 포함되지 않는다.
 - 10GiB부터 WARN, 20GiB부터 HIGH로 표시한다. HIGH에서는 자동 실행 결과에 가장 큰 폴더 세 곳과 보류 건수도 표시한다. 용량이 커져도 보존 기간과 승인 요건은 유지한다.
 
+### M20 대용량 프로젝트
+
+게임 본 저장소에서 실행한다. `audit`는 읽기 전용이며, 파일 수와 디스크 속도에 따라 오래 걸린다. 작업 중인 원본을 수정하거나 압축본을 쓰지 않는다.
+
+```powershell
+$storage = "$HFGS/scripts/storage.mjs"
+node $storage audit
+node $storage workspace $taskId
+```
+
+- `estimated_bytes`와 `candidates`만 기존 승인 절차로 처리 가능하다. `legacy`는 저장소 이름과 같은 홈 하위 폴더(대소문자 무시)의 **조사 전용** 결과다. 같은 이름의 다른 프로젝트가 있을 수 있어 소유권을 가정하지 않는다. 어떤 경우에도 이 결과를 삭제 권한으로 쓰지 않는다.
+- `legacy.groups`는 상위 세 경로 단위의 분류다. `potential_bytes`는 256MiB 이하 CSV·TAR의 메모리 gzip(레벨 1) 절감량과 생성 폴더의 빌드 파일·PNG에서 SHA-256이 같은 사본의 논리 크기다. 보존본 이름이 있는 경로는 제외하지만 작업 중이거나 다른 곳에서 참조하는 자료도 포함될 수 있다. 실제 정리 전에 소유권과 검증 참조를 확인한다. `skipped`, `unreadable`도 확인한다.
+- `project_usage`는 같은 이름의 폴더, 해당 프로젝트의 작업트리, 작업표로 식별한 scratch 및 공유 패키지의 합계다. 직전 처리 이력과의 차이와 일 환산 증가량을 함께 표시한다. `node $storage limit 30`은 예시로 경고선을 30GiB로 설정한다. 기본 20GiB 또는 일 환산 1GiB 이상 증가 시 자동 점검에서 경고한다. 상한을 초과해도 작업을 중단하거나 보호 자료를 지우지 않는다.
+
+**새 작업 운영** 작업 시작 후 `workspace`의 env를 해당 작업의 하위 프로세스에 적용한다. 패키지 원본이나 자격 증명이 다른 경우 공유하지 않는다. 명시적인 기존 환경 설정을 우선한다.
+
+```powershell
+$paths = (node $storage workspace $taskId | ConvertFrom-Json).env
+# 이 작업 전용 셸에서만 사용한다
+$env:NUGET_PACKAGES = $paths.NUGET_PACKAGES
+dotnet build --artifacts-path $paths.HFGS_BUILD_DIR
+node $storage store $taskId simulation $csv
+node $storage store $taskId capture $png
+```
+
+- Git 공통 디렉터리별 NuGet 캐시를 공유한다. 빌드 출력은 작업 ID와 시작 시점별로 격리한다. 승인본과 배포본, 검사에 필요한 기준 데이터는 빌드 폴더에 두지 않는다.
+- 재생성 가능한 CSV와 캡처만 `store`에 전달한다. 반환된 `name`은 스튜디오 홈 상대 경로다. 원본은 변경하지 않는다. 임시 입력을 별도 영구 보관소에 반복 복사하지 않는다. CSV는 즉시 압축하고 해제 후 원본 해시를 확인하며 물리적 행 수를 반환한다. PNG는 작업 내 동일 바이트에 같은 경로를 반환한다. 출처가 필요한 승인·검증 화면은 별도 원래 경로로 보존한다.
+- 빌드 자동 정리는 `enable <policy> --include-builds`로 별도 승인받은 이후 시작한 작업에만 적용한다. 기존 `--include-landed`도 유지하려면 두 옵션을 함께 명시한다. 완료 보관본, 검증 ID, 통합 이력 및 참조 검사를 통과하고 최소 3일이 지난 전용 출력 파일만 대상으로 한다. 미완료·단독 작업, 공유 패키지, 임의 프로젝트 폴더와 기록 파일은 삭제하지 않는다. 기존 작업트리 정리 기간은 7일이다.
+
 ### 기존 파일을 정리할 때
 
 대상과 예상 용량을 사용자에게 보여 준 뒤 **그 목록을 승인받았을 때만** `node "$HFGS/scripts/storage.mjs" clean --apply <digest>`를 실행한다. 미리보기의 `digest`를 사용한다. 목록이 바뀌면 새로 확인한다. 적용 직전 재검사가 실패한 항목은 보류한다. 일부 실패 시 `PARTIAL`과 실패 사유를 출력하며 이미 처리된 항목은 자동으로 되돌리지 않는다.
