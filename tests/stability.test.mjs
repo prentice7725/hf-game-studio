@@ -126,3 +126,28 @@ test('S1/S2 avoid SQL, private path and typed token false positives',()=>{
  const code='func place_token(token: Token) -> void:';
  assert.equal(redactText(code),code);
 });
+
+test('agy verify resumes the original contract with normalized effort and retains raw model restrictions',()=>{
+ const a=setup('agy-resume'),input=card('agy-resume',true);
+ const model='gemini-4-neon-high';
+ const options=(value,allow)=>({repo:a.repo,host:'agy',env:{...a.env,CLAUDECODE:'',HFGS_HOST:'agy',
+  HFGS_HOST_MODEL:value,HFGS_DIRECTOR_ALLOWLIST:allow}});
+ const {file}=start(input,options(model));
+ const original=fs.readFileSync(file,'utf8'),saved=JSON.parse(original);
+ assert.equal(saved.host_model,model);
+ assert.ok(saved.contract);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ assert.throws(()=>verify(input,options('gemini-4-carbon-high')),/DIRECTOR_CHANGED/);
+ assert.throws(()=>verify(input,options('gemini-4-argon-high')),/LEAD_MODEL_BELOW_MINIMUM/);
+ assert.throws(()=>verify(input,options('gemini-4-neon',model)),/DIRECTOR_NOT_ALLOWED/);
+ assert.throws(()=>verify(input,options('gemini-4-neon','gemini-4-neon')),/DIRECTOR_NOT_ALLOWED/);
+ assert.equal(fs.readFileSync(file,'utf8'),original);
+ const result=verify(input,options(model,model));
+ assert.equal(result.ok,true);
+ assert.match(result.verification_id,/^[0-9a-f]{64}$/);
+ for(const value of ['gemini-4-neon','gemini-4-neon (high)','gemini-4-neon-medium']){
+  assert.equal(verify(input,options(value)).verification_id,result.verification_id);
+ }
+ const after=JSON.parse(fs.readFileSync(file,'utf8'));
+ for(const key of ['host_model','started_at','contract','head'])assert.deepEqual(after[key],saved[key]);
+});
