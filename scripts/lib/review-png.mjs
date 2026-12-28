@@ -10,7 +10,14 @@ import {planContract} from './execution.mjs';
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const hash=obj=>digest(JSON.stringify(obj));
 const ensure=(ok,reason)=>{if(!ok)throw Error(reason);};
-export const privateInput=name=>/(^|\/)(?:saves?|savegames?|userdata|user-data|profiles?|private|secrets?|credentials|logs?|\.git|\.env)(?:\/|\.|$)|\.(?:sav|log|sqlite|db)$/i.test(name);
+export function privateInput(name){
+ // Source names are allowed only outside hard-private paths. Save data,
+ // credential directories and unknown formats still fail closed.
+ if(/(?:^|\/)(?:secret|saves|profile|log)\//i.test(name))return true;
+ if(/(?:^|\/)(?:\.git|\.env|private|secrets|credentials|user-?data|savegames?|logs|profiles)(?:\/|\.|$)/i.test(name))return true;
+ if(/\.(?:gd|gdshader|tscn|cs|ts|tsx|js|jsx|mjs|cpp|h|py)$/i.test(name))return false;
+ return /(^|\/)(?:saves?|savegames?|userdata|user-data|profiles?|private|secrets?|credentials|logs?|\.git|\.env)(?:\/|\.|$)|\.(?:sav|log|sqlite|db)$/i.test(name);
+}
 function regular(root,name,limit){
  ensure(typeof name==='string'&&!name.includes('\\')&&!name.includes(':')&&!path.isAbsolute(name)&&
   !name.split('/').some(p=>!p||p==='.'||p==='..'),'invalid-path');

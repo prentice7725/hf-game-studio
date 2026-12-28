@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {worktreeStatus} from './lib/git-state.mjs';
+import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -74,8 +75,37 @@ export const toolDriftWarning=files=>`게임 저장소의 검사 도구 ${files.
 // 이보다 큰 설계 문서는 통째로 읽지 않는다. Claude Code의 Read는 한 번에 약 2.5만 토큰까지라
 // 큰 문서는 읽기가 실패해 나눠 다시 읽고, 작업마다 반복되면 토큰이 크게 늘어난다(원본 템플릿 #64, #136).
 export const LARGE_DOC_BYTES=40*1024;
-export const homeDir=(env=process.env)=>env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio');
-export const stateFile=(taskId,env=process.env)=>path.join(homeDir(env),'tasks',`${taskId}.json`);
+export const homeDir=(env=process.env)=>env.HFGS_HOME?.trim()||path.join(os.homedir(),'.hf-game-studio');
+// Keep the original path for the first owner. A second checkout gets its own
+// record; worktrees sharing a Git common directory belong to one project.
+function ownerKey(repo){
+ const root=path.resolve(repo);
+ try{
+  const git=path.join(root,'.git');
+  if(fs.statSync(git).isDirectory())return contractHash(fs.realpathSync.native(git));
+  const common=gitOut(root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd();
+  return contractHash(fs.realpathSync.native(common));
+ }catch{return contractHash(root);}
+}
+export function stateFile(taskId,env=process.env,repo){
+ if(!TASK_ID.test(taskId??''))fail('잘못된 task_id');
+ const dir=path.join(homeDir(env),'tasks'),first=path.join(dir,taskId+'.json');
+ const other=path.join(dir,'projects',taskId);
+ if(!fs.existsSync(first)&&!fs.existsSync(other))return first;
+ if(!fs.existsSync(first)){
+  const file=path.join(other,ownerKey(repo??process.cwd())+'.json');
+  if(!repo&&!fs.existsSync(file))fail('AMBIGUOUS_TASK_ID');
+  return file;
+ }
+ if(!repo&&!fs.existsSync(other))return first;
+ const state=JSON.parse(fs.readFileSync(first,'utf8'));
+ if(!state.repo||path.resolve(state.repo)===path.resolve(repo??process.cwd()))return first;
+ const key=ownerKey(repo??process.cwd());
+ if((state.project_key??ownerKey(state.repo))===key)return first;
+ const file=path.join(other,key+'.json');
+ if(!repo&&!fs.existsSync(file))fail('AMBIGUOUS_TASK_ID: run in the project root');
+ return file;
+}
 
 export function loadKinds(root=STUDIO_ROOT){
  return JSON.parse(fs.readFileSync(path.join(root,'game-kinds.json'),'utf8'));
@@ -409,6 +439,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  if(!TASK_ID.test(input.task_id??''))fail('task_id는 영문·숫자·_-로 80자 이내');
  if(!str(input.objective))fail('objective 필요');
  if(!Array.isArray(input.scope?.paths)||!input.scope.paths.length)fail('scope.paths 필요');
+ if([...input.scope.paths,...(Array.isArray(input.allow_out_of_scope)?input.allow_out_of_scope:[])].some(f=>typeof f!=='string'||/[*?\[\]]/.test(f)))fail('INVALID_SCOPE: scope.paths requires exact file names');
  if(!Array.isArray(input.success_criteria)||!input.success_criteria.length)fail('success_criteria 필요');
  const noId=input.success_criteria.find(c=>!/^AC\d+:/.test(c));
  if(noId)fail(`수용 기준은 "AC1: ..."처럼 ID로 시작해야 함: ${noId}`);
@@ -555,12 +586,12 @@ function gitOut(repo,args){
 }
 // 작업 트리에서 HEAD와 다른 경로(수정·추가·삭제·추적되지 않은 파일). -z로 받아 한글 이름도 그대로 쓴다.
 export function dirtyPaths(repo,{git=gitOut}={}){
- const parts=git(repo,['status','--porcelain=v1','-uall','-z']).split('\0').filter(Boolean),out=[];
+ const parts=git(repo,['status','--porcelain=v1','--no-renames','-uall','-z']).split('\0').filter(Boolean),out=[];
  for(let i=0;i<parts.length;i++){
   const entry=parts[i];
   out.push(entry.slice(3));
   // 이름 바꾸기·복사는 다음 토큰이 원래 이름이다.
-  if(/^[RC]/.test(entry))i++;
+  if(/^R/.test(entry))out.push(parts[++i]);else if(/^C/.test(entry))i++;
  }
  return out;
 }
@@ -577,16 +608,28 @@ export function hashFiles(repo,paths){
 }
 const head=(repo,git)=>git(repo,['rev-parse','HEAD']).trim();
 
-export function readState(taskId,env=process.env){
- const file=stateFile(taskId,env);
+export function readState(taskId,env=process.env,repo){
+ const file=stateFile(taskId,env,repo);
  return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 }
-export function writeState(state,env=process.env,{integration=false}={}){
+export function writeState(state,env=process.env,{integration=false,create=false}={}){
  checkSession(state,homeDir(env),env,{integration});
- const file=stateFile(state.task_id,env);
+ const file=stateFile(state.task_id,env,state.repo);
  fs.mkdirSync(path.dirname(file),{recursive:true});
- fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n');
+ const bytes=JSON.stringify(state,null,2)+'\n';
+ if(create)fs.writeFileSync(file,bytes,{flag:'wx'});
+ else{
+  const tmp=file+'.'+crypto.randomUUID()+'.tmp';
+  fs.writeFileSync(tmp,bytes,{flag:'wx'});
+  try{fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}
+ }
  return file;
+}
+
+function archive(state,env){
+ const file=path.join(homeDir(env),'task-history',state.task_id,contractHash(state)+'.json');
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ try{fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n',{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
 }
 
 // start: red-first와 작업 전 기록. 손대기 전 트리에서 수용 검사를 돌려 적어도 하나는 실패해야 한다.
@@ -601,19 +644,20 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const p=plan(input,{repo,root,warn,host});
  if(approvedPlan&&planContract(p)!==approvedPlan)fail("CAMPAIGN_PLAN_CHANGED");
  if(p.execution){
-  const lead=assertLocalDirector(model,host,env);
+  assertLocalDirector(model,host,env);
+  const lead=assertDirector(model,host);
   if(p.execution.hybrid&&p.execution.review==='cross_family'&&!lead.family)fail('REVIEW_AUTHOR_UNVERIFIED: HFGS_HOST_MODEL에 실제 작성 모델 필요');
   if(p.unclassified.length)fail('UNCLASSIFIED_CRITERIA: '+p.unclassified.join(', '));
  }else assertDirector(model,host);
- const old=readState(p.task_id,env);
+ const old=readState(p.task_id,env,repo);
  if(old?.campaign?.session)throw Error('SESSION_RESTART_FORBIDDEN');
  if(old?.contract)assertContract(old,input,p);
  if(p.execution?.hybrid?.calls&&!campaign&&!old?.campaign&&!input.execution.budget)fail('HYBRID_BUDGET_APPROVAL_REQUIRED: execution.budget.calls 또는 승인된 캠페인 필요');
  if(old?.contract&&!p.execution)fail('PLAN_CHANGED: 실행 계약 제거 불가');
  if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
- if(old&&!old.verify?.ok&&!restart)fail(`이미 시작한 작업: ${stateFile(p.task_id,env)}. 이어서 하려면 check·verify를, 처음부터 다시 하려면 --restart`);
- if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env)}. 다시 열려면 --restart`);
- const initial=p.execution?verificationSnapshot(repo,{},git):null;
+ if(old&&!old.verify?.ok&&!restart)fail(`이미 시작한 작업: ${stateFile(p.task_id,env,repo)}. 이어서 하려면 check·verify를, 처음부터 다시 하려면 --restart`);
+ if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env,repo)}. 다시 열려면 --restart`);
+ const initial=verificationSnapshot(repo,{},git);
  if(workerBase&&(initial?.head!==workerBase||initial.branch!==null))fail('WORKER_BASE_CHANGED');
  if(workerBase&&initial.dirty)fail('WORKER_DIRTY_BEFORE_START');
  const dirty=initial?.paths??dirtyPaths(repo,{git});
@@ -628,7 +672,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   try{structureBefore=changeReport(repo,{changed:dirty,profile:p.change_profile,base:initial.head,git});}
   catch(e){structureBefore={error:String(e.message)};}
  }
- const criteriaBefore=p.execution?hashFiles(repo,p.criteria_files):null;
+ const criteriaBefore=hashFiles(repo,p.criteria_files);
  if(old?.contract&&restart&&(old.head!==initial.head||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
   fail('PLAN_CHANGED: v1 재시작은 기존 기준선과 파일 상태를 복원한 뒤 가능. 새 기준이 필요하면 사유를 기록하고 새 task_id로 시작');
  // 정적 검사는 수용 검사보다 먼저, 손대기 전 트리에서 모두 통과해야 한다. 원래 있던 위반을 눈감아 주는 기준선은 두지 않는다.
@@ -661,7 +705,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const final=workerBase?worktreeStatus(repo,git):null;
  if(workerBase&&(final.head!==workerBase||final.branch!==null))fail('WORKER_BASE_CHANGED');
  if(final?.dirty)fail('WORKER_DIRTY_BEFORE_START');
- const state={...(board?{board}:{}),...(binding?{campaign:binding}:{}),
+ const state={review_receipts:1,project_key:ownerKey(repo),...(!p.execution?{baseline_contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)}}:{}),...(board?{board}:{}),...(binding?{campaign:binding}:{}),
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
@@ -674,29 +718,30 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
   }
   assemble(repo,p.shared,dirty);
  }
- return {plan:p,state,file:writeState(state,env)};
+ if(old)archive(old,env);
+ return {plan:p,state,file:writeState(state,env,{create:!old})};
 }
 
 // hold: 막힌 작업(외부 도구 고장, 사용자 결정 대기)을 내려놓는다. 시작 기록에 보류 이유를 남기고, 범위 안 변경은 건드리지 않는다.
 // 보류한 작업은 verify를 거절하고 start --restart로만 다시 연다.
-export function hold(input,{reason,env=process.env}={}){
+export function hold(input,{reason,env=process.env,repo}={}){
  if(!str(reason))fail('hold에는 --reason "이유"가 필요함');
- const state=readState(input?.task_id,env);
- if(!state)fail(`시작 기록이 없음: ${stateFile(input?.task_id,env)} (시작하지 않은 작업은 보류할 것이 없다)`);
+ const state=readState(input?.task_id,env,repo);
+ if(!state)fail(`시작 기록이 없음: ${stateFile(input?.task_id,env,repo)} (시작하지 않은 작업은 보류할 것이 없다)`);
  if(state.verify?.ok&&!state.contract)fail('이미 verify를 통과한 작업이라 보류할 수 없음');
  state.held={at:new Date().toISOString(),reason:reason.trim()};
  return {state,file:writeState(state,env)};
 }
 
 export function check(input,{repo=process.cwd(),integrationPreview=false,root=STUDIO_ROOT,warn=()=>{},checks=runChecks,env=process.env,host=resolveHost({env}).host}={}){
- const state=TASK_ID.test(input?.task_id??'')?readState(input.task_id,env):null;
+ const state=TASK_ID.test(input?.task_id??'')?readState(input.task_id,env,repo):null;
  const integrating=state?.board&&state.repo!==path.resolve(repo);
  checkSession(state,homeDir(env),env,{working:true,integration:!!integrating});
  if(state?.campaign?.session&&!integrationPreview&&state.repo!==path.resolve(repo))fail('SESSION_WORKTREE_REQUIRED');
  // Legacy callers can still use check before start.
- if(state?.contract)assertContract(state,input);
+ if(state?.contract||state?.baseline_contract)assertContract(state,input);
  const p=plan(input,{repo,root,warn,baselineWarning:false,host:state?.contract?state.host:host});
- if(state?.contract)assertContract(state,input,p);
+ if(state?.contract||state?.baseline_contract)assertContract(state,input,p);
  sharedCheck(repo,p.shared);
  // 정적 검사가 실패해도 수용 검사는 돌려 결과를 함께 보여 준다.
  const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
@@ -734,17 +779,18 @@ export function reviewCommand(taskId,{studio=STUDIO_ROOT}={}){
 
 export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},env=process.env,checks=runChecks,git=gitOut,base,host=resolveHost({env}).host}={}){
  // 작업을 시작한 호스트가 기록돼 있으면 그것을 쓴다. 검증을 다른 셸에서 돌려도 계획(작가를 따로 부르는지)이 달라지지 않는다.
- let started=null;try{started=readState(input?.task_id,env);}catch{/* task_id 형식 오류는 아래 plan이 알린다 */}
+ let started=null;try{started=readState(input?.task_id,env,repo);}catch{/* task_id 형식 오류는 아래 plan이 알린다 */}
  checkSession(started,homeDir(env),env,{working:true});
  assertContract(started,input);
  const p=plan(input,{repo,root,warn,baselineWarning:false,host:started?.host??host});
  assertContract(started,input,p);
- const state=readState(p.task_id,env);
- if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env)})`);
+ const state=readState(p.task_id,env,repo);
+ if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env,repo)})`);
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
  const currentModel=hostModel(state.host,env);
  if(state.contract){
-  const lead=assertLocalDirector(currentModel,state.host,env);
+  assertLocalDirector(currentModel,state.host,env);
+  const lead=assertDirector(currentModel,state.host);
   if(state.host_model!=='unknown'&&lead.base!==assertLocalDirector(state.host_model,state.host,env).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
  }else{
   const lead=assertDirector(currentModel,state.host);
@@ -757,6 +803,11 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   base=git(repo,['rev-parse','--verify',`${base}^{commit}`]).trim();
   try{git(repo,['merge-base','--is-ancestor',state.head,base]);}
   catch{fail(`--base ${base}가 시작 커밋(${state.head.slice(0,7)})에서 이어진 커밋이 아님`);}
+ }
+ if(base&&base!==state.head){
+  git(repo,['merge-base','--is-ancestor',base,'HEAD']);
+  const skipped=git(repo,['diff','--name-only','--no-renames','-z',state.head,base,'--']).split('\0').filter(Boolean);
+  if(skipped.some(f=>inScope(f,[...p.scope,...p.allow_out_of_scope])))fail('REVIEW_BASE_EXCLUDES_TASK_CHANGE');
  }
  if(state.contract&&Object.entries(hashFiles(repo,p.criteria_files)).some(([f,d])=>d!==(state.criteria_before[f]??null)))fail('PLAN_CHANGED: 검사 기준 파일 변경');
  const reuse=state.contract&&p.execution.review!=='self'&&checks===runChecks;
@@ -775,13 +826,19 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const criteriaChanged=p.criteria_files.filter(f=>criteriaNow[f]!==(state.criteria_before[f]??null));
  if(criteriaChanged.length)errors.push(`검사 기준 파일이 바뀜: ${criteriaChanged.join(', ')} (되돌리고, 기준을 고쳐야 하면 별도 작업으로)`);
  // 범위: 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 본다.
- const snapshot=state.contract?verificationSnapshot(repo,state,git):null;
- const now=snapshot?.paths??dirtyPaths(repo,{git}),nowHash=hashFiles(repo,now);
- const changed=now.filter(f=>!(f in state.dirty_before)||state.dirty_before[f]!==nowHash[f]);
+ const snapshot=verificationSnapshot(repo,state,git);
+ const {changed,nowHash}=changedFiles(repo,state,git,snapshot);
  const allowed=[...p.scope,...p.allow_out_of_scope];
  if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
  const outOfScope=changed.filter(f=>!inScope(f,allowed));
  if(outOfScope.length)errors.push(`범위 밖 변경: ${outOfScope.join(', ')} (scope.paths에 넣을 것이면 작업 파일을 고치고, 아니면 되돌릴 것)`);
+ let assetProof;
+ if(input.asset_pipeline){
+  try{
+   assetProof=pickProof(input,repo,homeDir(env));
+   if(nowHash[assetProof.destination]!==undefined&&nowHash[assetProof.destination]!==assetProof.sha256)errors.push('ASSET_PICK_CHANGED');
+  }catch(e){errors.push(e.message.startsWith('ASSET_PICK_')?e.message:'ASSET_PICK_INVALID');}
+ }
  const ac=acTable(p,results);
  const ok=!static_failed.length&&!failed.length&&!errors.length;
  // 변경 종류 보고(관측 전용): 새 의존성·테이블·소스 파일 같은 구조 변경을 알려 준다. 통과 여부는 바꾸지 않고, 실패해도 verify는 그대로다.
@@ -803,17 +860,17 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const review=state.contract&&p.execution.review==='self'?null:reviewCommand(p.task_id)+(p.execution?.hybrid?' --reviewer auto':'');
  // 리뷰는 이 plan(지금 작업 파일 기준)과 base를 읽는다. start 뒤에 작업 파일의 기준·검사를 고쳤어도 리뷰가 verify와 같은 것을 본다.
  // base는 기본으로 start 때의 HEAD다. 작업 도중 준비 변경(도구 갱신 등)을 따로 커밋했으면 verify --base로 그 커밋을 준다.
- if(!state.contract)state.plan=p;
+ if(state.verify)archive(state,env);
+ if(!state.contract)state.baseline_contract??={input_sha256:contractHash(input),plan_sha256:planContract(p)};
  // 사용량(알림 전용): 검사 실행에 든 시간과 start부터 지금까지의 경과. 통과 여부와 무관하고, 재지 못한 값은 null이다.
  const at=new Date(),since=at.getTime()-Date.parse(state.started_at);
  const usage={checks_ms:checksDuration([...static_results,...results]),since_start_ms:Number.isFinite(since)&&since>=0?since:null};
  // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
  const previous=state.verify?.ok?state.verify:state.last_review_verification;
- state.verify={at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ state.verify={...(assetProof?{asset_receipt:assetProof}:{}),at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ state.verify.check_results=[...static_results,...results];
+ state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
  if(state.contract){
-  state.verify.check_results=[...static_results,...results];
-  // Bind to exactly the files checked above. Evidence and finish always take a fresh snapshot.
-  state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
   if(!ok&&previous?.id)state.last_review_verification=previous;
   if(ok){
    delete state.last_review_verification;
@@ -834,10 +891,15 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  }:{};
  if(preflight.preflight)Object.assign(state.verify,{preflight_command:preflight.preflight_command,preflight:preflight.preflight});
  writeState(state,env);
- return {...preflight,plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,...(state.contract?{verification_id:state.verify.id}:{})};
+ return {...preflight,plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,verification_id:state.verify.id};
 }
 
 // Include commits since start, deletions, untracked files and user changes present at start.
+export function changedFiles(repo,state,git=gitOut,snapshot=verificationSnapshot(repo,state,git)){
+ const nowHash=hashFiles(repo,snapshot.paths);
+ const changed=snapshot.paths.filter(f=>!Object.hasOwn(state.dirty_before??{},f)||state.dirty_before[f]!==nowHash[f]);
+ return {changed,nowHash};
+}
 function verificationSnapshot(repo,state,git){
  const current=worktreeStatus(repo,git);
  const base=state.head??current.head;
@@ -850,15 +912,22 @@ function verificationSnapshot(repo,state,git){
 function verificationDigest(state,head,files,criteria){
  const targets=state.plan.execution?.approvals;
  const inputs=targets?approvalInputs(state.repo,targets):undefined;
- return contractHash({head,base:state.verify.base,plan:state.contract.plan_sha256,files,criteria,...(targets?{inputs}:{})});
+ return contractHash({head,...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
 }
 export function verificationIdentity(repo,state,git=gitOut){
+ if(state.verify?.asset_receipt&&!receiptCurrent(state.verify.asset_receipt,repo))return null;
  const current=verificationSnapshot(repo,state,git);
- return verificationDigest(state,current.head,hashFiles(repo,current.paths),hashFiles(repo,state.plan.criteria_files));
+ const {changed,nowHash}=changedFiles(repo,state,git,current);
+ if(state.review_receipts&&state.verify.id){
+  const hashes=Object.fromEntries(changed.map(f=>[f,nowHash[f]??null]));
+  if(contractHash(hashes)!==contractHash(state.verify.changed_hashes)||
+     planContract(state.plan)!==(state.contract??state.baseline_contract).plan_sha256)return null;
+ }
+ return verificationDigest(state,current.head,nowHash,hashFiles(repo,state.plan.criteria_files));
 }
 export function executionState(input,{repo,env,root,host,git}){
  if(!TASK_ID.test(input?.task_id??''))fail('잘못된 task_id');
- const state=readState(input.task_id,env);
+ const state=readState(input.task_id,env,repo);
  if(!state?.contract||state.repo!==path.resolve(repo))fail('EXECUTION_REQUIRED: 실행 계약이 있는 시작 기록 필요');
  assertContract(state,input,plan(input,{repo,root,baselineWarning:false,host:state.host??host}));
  return {state,current:!!state.verify?.id&&verificationIdentity(repo,state,git)===state.verify.id};
@@ -869,6 +938,7 @@ export function recordEvidence(input,{repo=process.cwd(),root=STUDIO_ROOT,env=pr
  checkSession(state,homeDir(env),env,{working:true});
  const normalized=normalizeEvidence(record,state.plan,repo);
  const item={...normalized,verification_id:state.verify.id,at:new Date().toISOString()};
+ if(state.observations?.some(r=>r.verification_id===item.verification_id&&r.ac===item.ac&&r.type===item.type))archive(state,env);
  state.observations=[...(state.observations??[]).filter(r=>r.verification_id!==item.verification_id||r.ac!==item.ac||r.type!==item.type),item];
  writeState(state,env);
  if(input.learning&&['human','playtest','experiment_result'].includes(item.type)){
@@ -914,6 +984,7 @@ export function finish(input,{reconcile=false,repo=process.cwd(),root=STUDIO_ROO
   }
   const approvals=current&&state.verify.ok?projectApprovals(state,homeDir(env)):{};
   const result=decision(state,{current,review,records:state.observations,studioError,approvals});
+  result.verification_id=state.verify?.id;
   if(reconcile)result.reconciliation={
    verification_id:state.verify?.id,current,plan_sha256:state.contract.plan_sha256,
    review_sha256:review?contractHash(review):null,original_verdict:review?.verdict??null,
@@ -959,7 +1030,7 @@ function printPlan(p){
  console.log(`목표: ${p.objective}`);
  if(p.execution)console.log('실행 모드: '+p.execution.mode+' · 검토: '+p.execution.review+' · 허용 추가 호출: '+p.execution.additional_model_calls);
  if(p.execution?.hybrid)console.log('하이브리드 실행 '+JSON.stringify(hybridDispatch(p)));
- if(p.team)console.log('총괄 아래 배정 계획: '+[...p.team.specialists,...p.team.deputies].map(j=>j.id+' '+j.role+' ('+j.candidates.join(' → ')+')').join(', '));
+ if(p.execution?.mode==='STUDIO'&&p.team)console.log('총괄 아래 배정 계획: '+[...p.team.specialists,...p.team.deputies].map(j=>j.id+' '+j.role+' ('+j.candidates.join(' → ')+')').join(', '));
  console.log(`범위: ${p.scope.join(', ')}`);
  if(p.criteria_files.length)console.log(`검사 기준(바꾸지 않을 것): ${p.criteria_files.join(', ')}`);
  if(p.reading.length){console.log('읽기:');for(const r of p.reading)console.log('  - '+r);}
@@ -994,18 +1065,18 @@ function parseArgs(args){
  return o;
 }
 
-// Only CLI commands start new reviews. finish, preflight and status remain read-only.
+// Only CLI commands start new reviews. finish archives DONE locally. Reconcile, preflight and status remain read-only.
 function autoReview(repo,id,env=process.env){
  if(!fs.existsSync(path.join(homeDir(env),'review-policies-v1')))return;
  try{
-  const state=readState(id,env);
+  const state=readState(id,env,repo);
   if(!state?.contract||!state.verify?.ok||state.plan.execution.review==='self'||state.held)return;
   const grant=currentGrant(homeDir(env),repo);
   if(!grant?.spec.on_verify)return;
   const prior=matchingReview(state,path.join(homeDir(env),'reviews'));
   if(prior)return {status:'EXISTING',verdict:prior.verdict};
   const args=[path.join(HERE,'consult.mjs'),'auto-review','--task',id,'--project-grant',grant.id,'--verification-id',state.verify.id];
-  const child=spawnSync(process.execPath,args,{encoding:'utf8',env,windowsHide:true,maxBuffer:1024*1024});
+  const child=spawnSync(process.execPath,args,{cwd:repo,encoding:'utf8',env,windowsHide:true,maxBuffer:1024*1024});
   if(child.status!==0)return {status:'HELD',reason:(child.stderr||child.error?.code||'REVIEW_FAILED').trim().slice(-500)};
   return JSON.parse(child.stdout);
  }catch(e){return {status:'HELD',reason:e.message};}
@@ -1060,7 +1131,7 @@ function main(){
   return ok?0:1;
  }
  if(cmd==='hold'){
-  const {state,file:f}=hold(input,{reason:a.reason});
+  const {state,file:f}=hold(input,{reason:a.reason,repo});
   console.log(`보류: ${state.task_id} (${state.held.reason}). 기록: ${f}\n범위 안 변경은 그대로다. 버릴 것이면 git으로 되돌리고, 다시 할 때는 start --restart.`);
   return 0;
  }
@@ -1076,6 +1147,11 @@ function main(){
  }
  if(cmd==='finish'||cmd==='reconcile'){
   const result=finish(input,{repo,host,reconcile:cmd==='reconcile'});
+  if(cmd==='finish'&&result.done){
+   const state=readState(input.task_id,process.env,repo);
+   if(!state?.verify?.id||state.verify.id!==result.verification_id)fail('VERIFICATION_CHANGED');
+   archive({...state,completion:result},process.env);
+  }
   console.log(JSON.stringify(result,null,2));
   return {DONE:0,FAILED:1,BLOCKED:2,PENDING:3}[result.status];
  }
@@ -1088,7 +1164,7 @@ function main(){
  for(const e of r.errors)console.log('FAIL '+e);
  // 구조 변경은 알려 주기만 한다(통과 여부와 무관). 아키텍처 변경·무관한 리팩터링·요청하지 않은 기능은 기계로 보지 못한다.
  const structural=r.structure?.judgement?describeChanges(r.structure):[];
- if(structural.length){console.log('구조 변경(알림, 통과 여부와 무관):');for(const line of structural)console.log('  '+line);}
+ if(structural.length){console.log(r.plan.execution?'구조 변경(PATCH 계약의 차단 항목은 finish에서 확인):':'구조 변경(알림, 통과 여부와 무관):');for(const line of structural)console.log('  '+line);}
  console.log(formatTaskUsage(r.usage));
  if(r.ok){
   console.log(r.plan.execution?'\nverify 통과. task.mjs evidence 및 finish로 완료 판정을 확인하세요.':'\nverify 통과. 다음은 다른 계열 리뷰(직접 확인 항목은 리뷰어에게도 보인다):');

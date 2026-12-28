@@ -25,6 +25,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {spawn as spawnChild,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {nearest} from './lib/asset-receipt.mjs';
 import {writeSheet} from './lib/asset-sheet.mjs';
 import {unsupportedModel} from './lib/host.mjs';
 import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
@@ -921,6 +922,7 @@ function converted(from,conversion,c,input,ctx){
     proof.output_sha256!==sha(data)||proof.approved_by_user!==true||!str(proof.reviewed_by)||
     b.width>=a.width||b.height>=a.height||a.width*b.height!==a.height*b.width)
   fail('--from: 허용한 변환의 입력·출력 해시와 사용자 확인 필요');
+ nearest(input,data);
  return {data,conversion:{file,operation:proof.operation,input_sha256:c.sha256,output_sha256:proof.output_sha256,
   reviewed_by:proof.reviewed_by,approved_by_user:true}};
 }

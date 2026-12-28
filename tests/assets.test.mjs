@@ -8,18 +8,20 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {serverCommand,parseJsonc,parseCodexMcpToml,McpClient,generate,pick,target,briefArgs,prepareBrief,status,comparisonSheet,noteFile,PENDING} from '../scripts/assets.mjs';
+import {pickProof,receiptCurrent} from '../scripts/lib/asset-receipt.mjs';
 import {crc32,deflateSync} from 'node:zlib';
 import {decodePng} from '../tools/check-assets.mjs';
 import {createHash} from 'node:crypto';
-import {STUDIO_ROOT} from '../scripts/task.mjs';
+import {start,verify,STUDIO_ROOT} from '../scripts/task.mjs';
 
 const example=name=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',name)));
 
 // Real PNG scanlines for both checks and thumbnail rendering.
-export function png(width,height,colorType=6){
+export function png(width,height,colorType=6,pixel=0){
+ const raw=Buffer.alloc((1+width*(colorType===6?4:3))*height);raw[1]=pixel;
  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width,0);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=colorType;
  const chunk=(type,data)=>{const len=Buffer.alloc(4);len.writeUInt32BE(data.length);const body=Buffer.concat([Buffer.from(type),data]);const crc=Buffer.alloc(4);crc.writeUInt32BE(crc32(body));return Buffer.concat([len,body,crc]);};
- return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.alloc((1+width*(colorType===6?4:3))*height))),chunk('IEND',Buffer.alloc(0))]);
+ return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
 }
 export function wav(seconds,channels=2,rate=44100){
  const byteRate=rate*channels*2,data=Buffer.alloc(Math.round(seconds*byteRate));
@@ -681,6 +683,10 @@ test('pick --from: 원본과 변환본을 지정해 사용자가 승인한 축�
   await assert.rejects(h.choose({from,conversion}));
   h.check();
  }
+ fs.writeFileSync(from,png(128,128,6,255));
+ fs.writeFileSync(conversion,JSON.stringify({...proof,output_sha256:digest(fs.readFileSync(from))}));
+ await assert.rejects(h.choose({from,conversion}),/ASSET_PICK_PIXEL_MISMATCH/);
+ fs.writeFileSync(from,png(128,128));
  fs.writeFileSync(conversion,JSON.stringify(proof));
  await h.choose({from,conversion});
  assert.equal(digest(fs.readFileSync(h.dest)),proof.output_sha256);
@@ -738,6 +744,7 @@ test('adoption: candidate preview, repeated inspection, explicit approval and ex
   if(!audio)await assert.rejects(h.choose({from:'anything.png'}),/정확한 해시/);
   await h.choose();
   const note=h.read();
+  assert.equal(pickProof(h.task,h.dir,h.env.HFGS_HOME).sha256,h.sha256);
   assert.equal(note.picked.pipeline_review,'ADOPTED');
   assert.equal(note.picked.pipeline_artifact_usage,'ADOPTED');
   assert.equal(note.candidates[0].result_v1.review,'ADOPTED');
@@ -1068,4 +1075,42 @@ test('PNG 시트는 불투명 RGB와 반투명 픽셀을 구분해 합성한다'
  const p=(width*16+16)*4;
  assert.deepEqual([...rgba.subarray(p,p+4)],[143,43,43,255]);
  assert.deepEqual([...rgba.subarray(p+288*4,p+288*4+4)],[0,0,0,255]);
+});
+
+test('S3 an unpicked pipeline image cannot satisfy verify even if its PNG checks pass',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'asset-verify-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+ const repo=path.join(dir,'game'),env={...process.env,HFGS_HOME:path.join(dir,'home'),HFGS_HOST:'claude',HFGS_HOST_MODEL:'claude-opus-5-6',CODEX_THREAD_ID:'',CLAUDE_CODE_SESSION_ID:''};
+ fs.mkdirSync(repo);
+ fs.cpSync(path.join(STUDIO_ROOT,'templates/design'),path.join(repo,'design'),{recursive:true});
+ fs.cpSync(path.join(STUDIO_ROOT,'tools'),path.join(repo,'tools/hfgs'),{recursive:true});
+ for(const args of [['init','-q'],['add','.'],['-c','user.name=T','-c','user.email=t@example.invalid','commit','-qm','init']])
+  assert.equal(spawnSync('git',args,{cwd:repo}).status,0);
+ const task=example('merc-portrait-pipeline.json'),file=path.join(repo,task.scope.paths[0]);
+ start(task,{repo,env});
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(file,png(256,256));
+ const r=verify(task,{repo,env});
+ assert.equal(r.ok,false);
+ assert.match(r.errors.join(' '),/ASSET_PICK/);
+});
+
+test('S3 picked image and audio receipts bind task, candidate, run, target and later edits',async t=>{
+ for(const audio of [false,true]){
+  const h=harness(t,{audio});
+  await h.run({candidates:1});
+  await h.choose();
+  const get=()=>pickProof(h.task,h.dir,h.env.HFGS_HOME);
+  const proof=get();
+  assert.equal(proof.sha256,h.sha256);
+  const note=h.read();
+  note.picked.run_id='b'.repeat(32);
+  fs.writeFileSync(h.file,JSON.stringify(note));
+  assert.equal(receiptCurrent(proof),false);
+  assert.throws(get,/ASSET_PICK/);
+  note.picked.run_id=h.id;
+  fs.writeFileSync(h.file,JSON.stringify(note));
+  fs.appendFileSync(h.dest,'changed');
+  assert.throws(get,/ASSET_PICK/);
+ }
 });

@@ -252,7 +252,7 @@ function pending(state){
 }
 
 function activeTask(ctx,phase,job){
- const active=readState(job.id,ctx.env);
+ const active=readState(job.id,ctx.env,ctx.repo);
  if(active){
   if(active.repo!==job.path||active.host!=='codex'||!equal(active.campaign??null,job.binding)||
      active.contract?.input_sha256!==contractHash(phase.input)||active.contract.plan_sha256!==planContract(phase.p))
@@ -290,7 +290,7 @@ function prepare(ctx,phase,job){
   throw Error('DELEGATION_APPROVAL_REQUIRED: '+state.delegation.held[job.id]);
  if(!job.path){
   const dir=worktreePath(repo,job.id,env);
-  if(fs.existsSync(dir)||readState(job.id,env))throw Error('WORKER_PATH_TAKEN');
+  if(fs.existsSync(dir)||readState(job.id,env,repo))throw Error('WORKER_PATH_TAKEN');
   const opened=open([phase.task],{repo,env,host:'codex',parallel:true,expectedHead:state.head,
    expectedBranch:state.branch,approvedTaskHash:contractHash(phase.input)});
   job.path=opened.worktrees[0].path;

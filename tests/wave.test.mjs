@@ -1,3 +1,4 @@
+import {sealReview} from '../scripts/lib/review-receipt.mjs';
 // 웨이브 테스트. 작업을 웨이브로 나누는 규칙(after, 검사 기준, 범위 겹침, 레인)과,
 // 실제 git 저장소에서 워크트리를 열고(open) 작업을 본 트리로 들이고(land) 지우는(close) 흐름을 본다.
 import test from 'node:test';
@@ -82,7 +83,10 @@ function gameRepo(t){
   // 리뷰는 그 작업의 마지막 verify 바로 뒤에 한 것으로 적는다(여러 번 부르면 뒤에 부른 것이 더 나중).
   const at=new Date(Date.parse(readState(id,env).verify.at)+(++n)).toISOString();
   fs.mkdirSync(path.join(home,'reviews'),{recursive:true});
-  fs.writeFileSync(path.join(home,'reviews',`${at.replace(/[:.]/g,'-')}-review-codex.json`),JSON.stringify({kind:'review',created_at:at,repo:worktreePath(dir,id,env),verdict,findings}));
+  const state=readState(id,env);
+  const report={kind:'review',task_id:id,verification_id:state.verify.id,base:state.verify.base,coverage:'FULL',created_at:at,repo:worktreePath(dir,id,env),verdict,findings};
+  sealReview(home,report);
+  fs.writeFileSync(path.join(home,'reviews',`${at.replace(/[:.]/g,'-')}-review-codex.json`),JSON.stringify(report));
  };
  return {dir,git,env,home,task,work,review};
 }

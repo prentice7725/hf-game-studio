@@ -1,3 +1,4 @@
+import {sealReview} from '../scripts/lib/review-receipt.mjs';
 // 작업 컨트롤러 테스트. 예시 작업 파일이 모두 plan을 통과하고, 위험한 입력은 거절되고,
 // start(red-first)와 verify(검사·범위·기준 파일 불변)가 실제 git 저장소에서 기대대로 동작하는지 본다.
 import {run as runPersistent,runAsync as runPersistentAsync} from '../scripts/persistent.mjs';
@@ -346,7 +347,7 @@ test('verify: 검사 실패, 범위 밖 변경, 검사 기준 파일 변경을 �
  r=verify(task,{repo:dir,env});
  assert.equal(r.failed.length,0);
  assert.match(r.errors.join('\n'),/범위 밖 변경: src\.js/);
- assert.equal(verify({...task,allow_out_of_scope:['src.js']},{repo:dir,env}).ok,true,'allow_out_of_scope로 허용');
+ assert.throws(()=>verify({...task,allow_out_of_scope:['src.js']},{repo:dir,env}),/PLAN_CHANGED/);
  fs.rmSync(path.join(dir,'src.js'));
  fs.appendFileSync(path.join(dir,'design','schemas','mercenaries.schema.json'),'\n');
  r=verify(task,{repo:dir,env});
@@ -372,7 +373,7 @@ test('check·acTable·dirtyPaths·hashFiles',t=>{
  fs.writeFileSync(path.join(dir,'한글 이름.txt'),'x');
  git('mv','design/world.md','design/세계관.md');
  const dirty=dirtyPaths(dir);
- assert.ok(dirty.includes('한글 이름.txt')&&dirty.includes('design/세계관.md')&&!dirty.includes('design/world.md'),JSON.stringify(dirty));
+ assert.ok(dirty.includes('한글 이름.txt')&&dirty.includes('design/세계관.md')&&dirty.includes('design/world.md'),JSON.stringify(dirty));
  assert.deepEqual(hashFiles(dir,['none.txt']),{'none.txt':null});
  const p=plan(task,{repo:dir});
  assert.deepEqual(acTable(p,[{command:shown(p)[0],exit_code:0}]).map(a=>a.status),['pass','manual']);
@@ -644,7 +645,7 @@ test('godot_tests: 자동 검사에 --require를 붙이고(godot_project 기준�
 });
 
 test('vNext: 실행 계약으로 단독 작업을 끝내고 증거 변경을 감지한다',t=>{
- const {dir,env}=gameRepo(t), opts={repo:dir,env:{...env,HFGS_HOST_MODEL:''}};
+ const {dir,env}=gameRepo(t), opts={repo:dir,env};
  const input=codeTask({task_id:'bag-limit-12',objective:'가방 상한 12와 경고',
   success_criteria:['AC1: 수량 상한','AC2: 경고 노출'],
   acceptance_map:{AC1:[RED]},execution:{version:1,mode:'DIRECT',review:'self',evidence:{AC2:['visual']}}});
@@ -655,7 +656,7 @@ test('vNext: 실행 계약으로 단독 작업을 끝내고 증거 변경을 감
   assert.equal(p.execution.mode,'STANDARD');
  }
  const started=start(input,opts);
- assert.equal(started.state.host_model,'unknown');
+ assert.equal(started.state.host_model,env.HFGS_HOST_MODEL);
  assert.equal(started.plan.team,undefined);
  fs.writeFileSync(path.join(dir,'out.txt'),'12');
  assert.equal(verify(input,opts).ok,true);
@@ -686,6 +687,8 @@ test('vNext: 호스트·승인 정책과 수용 기준을 명시적으로 적용
  assert.equal(prose.team,undefined);
  assert.equal(prose.write_brief,undefined);
  const manual={...input,execution:{version:1,evidence:{AC1:['human']},review:'self'}};
+ assert.throws(()=>start(manual,opts),/LEAD_MODEL_BELOW_MINIMUM/);
+ opts.env=env;
  start(manual,opts);
  fs.writeFileSync(path.join(dir,'out.txt'),'done');
  verify(manual,opts);
@@ -781,7 +784,7 @@ test('P1 independent same-family review requires a fresh CLI session',t=>{
  assert.equal(finish(input,opts).status,'DONE');
 });
 
-const persistentEnv={CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000',CODEX_TOOL_CALL_ID:'call1',HFGS_PERSISTENT_CALL:'call1'};
+const persistentEnv={HFGS_HOST_MODEL:'gpt-6.1-sol',CODEX_THREAD_ID:'01900000-0000-7000-8000-000000000000',CODEX_TOOL_CALL_ID:'call1',HFGS_PERSISTENT_CALL:'call1'};
 
 test('Persistent requires detected Codex, current host confirmation and matching thread',()=>{
  assert.equal(requireMode(persistentEnv),persistentEnv.CODEX_THREAD_ID);
@@ -1078,7 +1081,8 @@ test('HYBRID campaign binds delegation, automatic cross-family review and hard r
  const {digest,summary}=step('plan');
  assert.equal(summary.phases[0].hybrid.tier,'STUDIO');
  assert.equal(summary.allocated,1);
- assert.throws(()=>start(input,opts),/REVIEW_AUTHOR_UNVERIFIED/);
+ delete env.HFGS_HOST_MODEL;
+ assert.throws(()=>start(input,opts),/LEAD_MODEL_BELOW_MINIMUM/);
  assert.throws(()=>step('approve',digest),/REVIEW_AUTHOR_UNVERIFIED/);
  env.HFGS_HOST_MODEL='gpt-6.1-astra';
  assert.throws(()=>start(input,opts),/HYBRID_BUDGET_APPROVAL_REQUIRED/);
@@ -1120,6 +1124,8 @@ test('finish reuses a saved DECISION and user evidence without rewriting the ver
  const file=path.join(env.HFGS_HOME,'reviews','saved.json');
  fs.mkdirSync(path.dirname(file),{recursive:true});
  fs.writeFileSync(file,JSON.stringify(report));
+ assert.notEqual(finish(input,opts).status,'DONE');
+ sealReview(env.HFGS_HOME,report);
  assert.equal(finish(input,opts).status,'PENDING');
  recordEvidence(input,{...opts,record:{type:'human',ac:'AC2',by:'user',decision:'confirmed',observation:'accepted this build'}});
  dispose(report,['AC2=confirmed:user approved this build']);
@@ -1179,6 +1185,7 @@ test('M19 project approval crosses cards and worktrees only for identical scope,
   criteria:task.success_criteria,blocking_criteria:[{criterion:'AC2',category:'IDENTITY_CHECK',pair:0,description:'compare'}]};
  const file=path.join(env.HFGS_HOME,'reviews','local.json');
  fs.mkdirSync(path.dirname(file),{recursive:true});
+ sealReview(env.HFGS_HOME,saved);
  fs.writeFileSync(file,JSON.stringify(saved));
  const reconcile=()=>finish(task,{...where,reconcile:true});
  const result=reconcile();

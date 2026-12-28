@@ -1,3 +1,5 @@
+import {historicalTransfer} from './review-policy.mjs';
+import {sealed} from './review-receipt.mjs';
 import {validateTargets} from './approval-ledger.mjs';
 import {confirmedByUser,localGates,structuredDecision,authorities} from './approval-engine.mjs';
 import {cardBudget} from './supplement-budget.mjs';
@@ -90,6 +92,10 @@ export function planContract(plan){
  return contractHash(Object.fromEntries(fields.map(key=>[key,plan[key]])));
 }
 export function assertContract(state,input,plan){
+ if(state&&!state.contract){
+  const saved=state.baseline_contract;
+  if(saved&&contractHash(input)!==saved.input_sha256||plan&&planContract(plan)!==(saved?.plan_sha256??planContract(state.plan)))throw Error('PLAN_CHANGED: legacy task');
+ }
  if(!state?.contract){
   if(state&&input.execution!==undefined)throw Error('PLAN_CHANGED: 신규 실행 계약은 start 필요');
   return;
@@ -214,7 +220,7 @@ export function matchingReview(state,dir){
   try{return [JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'))];}catch{return [];}
  });
  const review=reports.filter(r=>r.kind==='review'&&r.task_id===state.task_id&&r.verification_id===state.verify.id&&
-  r.repo===state.repo&&r.base===state.verify.base&&r.coverage==='FULL'&&r.author_family&&r.reviewer_family&&(state.plan.execution.review!=='cross_family'||r.author_family!==r.reviewer_family))
+  r.repo===state.repo&&r.base===state.verify.base&&(!state.review_receipts||sealed(path.dirname(dir),r)&&historicalTransfer(path.dirname(dir),r))&&r.coverage==='FULL'&&r.author_family&&r.reviewer_family&&(state.plan.execution.review!=='cross_family'||r.author_family!==r.reviewer_family))
  .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))).at(-1);
  const request=pairRequest(review,state.plan);
  if(request){

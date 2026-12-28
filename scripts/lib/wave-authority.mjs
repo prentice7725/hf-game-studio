@@ -72,13 +72,13 @@ function validate(ctx,grant,input){
  const p=plan(input,{repo,host,baselineWarning:false});
  eligible(repo,p,policy.paths,policy.context);
  if(!policy.profiles.some(row=>same(row,profile(repo,input,p))))throw Error('WAVE_CONTRACT_CHANGED');
- const active=readState(p.task_id,env);
+ const active=readState(p.task_id,env,repo);
  if(!active?.contract||active.campaign||active.host!==host||active.host_model!==model||
    active.repo!==worktreePath(repo,p.task_id,env)||active.held||!active.verify?.ok||
    Object.keys(active.dirty_before).length||planContract(p)!==active.contract.plan_sha256)
   throw Error('WAVE_VERIFICATION_REQUIRED');
  for(const dep of p.after??[]){
-  const prior=readState(dep,env);
+  const prior=readState(dep,env,repo);
   if(!prior?.land?.integration?.ok||prior.land.repo!==repo)throw Error('WAVE_DEP_PENDING: '+dep);
  }
  const changed=Object.keys(active.verify.changed_hashes);
