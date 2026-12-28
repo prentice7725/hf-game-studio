@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {start,verify,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
+import {start,verify,check,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
 import {open,land,close,worktreePath} from '../scripts/wave.mjs';
 import {redactText} from '../scripts/lib/redaction.mjs';
 import {privateInput} from '../scripts/lib/review-png.mjs';
@@ -293,6 +293,13 @@ test('S9 exclusive bounds, unique JSON values and exactly one branch',()=>{
 
 test('S9 new verification pins local checkers without rewriting prior evidence',()=>{
  const a=setup('tool-pin'),x=card('tool-pin',true);
+ // Keep Git byte-sensitive on every host, independently of the tool digest.
+ const rel='tools/hfgs/check-structure.mjs',file=path.join(a.repo,rel);
+ fs.writeFileSync(path.join(a.repo,'.gitattributes'),rel+' -text\n');
+ const bytes=Buffer.from(fs.readFileSync(file,'utf8').replaceAll('\r\n','\n'));
+ fs.writeFileSync(file,bytes);
+ git(a.repo,'add','.gitattributes',rel);
+ git(a.repo,'commit','-qm','pin fixture line endings');
  x.static_commands=[['node','tools/hfgs/check-structure.mjs','design/structure.json']];
  start(x,a);
  fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
@@ -300,9 +307,10 @@ test('S9 new verification pins local checkers without rewriting prior evidence',
  recordEvidence(x,{...a,record:{type:'self_review',by:'lead',observation:'checked',boundaries:'code',risks:'none'}});
  const prior=readState(x.task_id,a.env,a.repo);
  assert.equal(finish(x,a).status,'DONE');
- const file=path.join(a.repo,'tools/hfgs/check-structure.mjs'),bytes=fs.readFileSync(file);
  fs.writeFileSync(file,bytes.toString().replace(/\r?\n/g,'\r\n'));
- assert.equal(finish(x,a).status,'DONE');
+ // The checker still matches, but the changed Git snapshot needs restoration.
+ assert.equal(check(x,a).ok,true);
+ assert.equal(finish(x,a).done,false);
  fs.appendFileSync(file,'\n// changed');
  assert.throws(()=>verify(x,a),/CHECK_TOOLS_CHANGED/);
  assert.equal(finish(x,a).done,false);
