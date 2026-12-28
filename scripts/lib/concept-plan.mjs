@@ -1,4 +1,4 @@
-import {advice} from './pattern-confidence.mjs';
+import {advice,integrationHypothesis,experienceHypothesis} from './pattern-confidence.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {category} from './lesson-store.mjs';
@@ -20,6 +20,7 @@ export function decompose(d,id,repo,{learn=true,library}={}){
  const design_context={design_sha256,concept:d.concept,loop:d.loop,goal:d.goal,forbidden:d.forbidden,
   modules:actors,dimension:d.dimension,engine:d.engine,
   contract:'state에서 초기 상태와 명령 형식을 정의한다. 규칙 모듈은 (state, action) 입력으로 {state, events}를 반환한다. 화면과 실제 입력은 main에서 연결한다.'};
+ const retest=row=>row.retest+(row.falsified_if?' 반증 조건 — '+row.falsified_if:'');
  function primitive(key,needs,objective,criterion,extra=[],visual=false){
   if(known.has(key)||needs.some(n=>!known.has(n)))throw Error('INVALID_DEPENDENCIES: '+key);
   const source=file(key),test=file(key+'.test');
@@ -38,7 +39,7 @@ export function decompose(d,id,repo,{learn=true,library}={}){
   if(lessons.length&&!visual){
    objective+=' 이전 검증 기록을 검토하고 이번 조건에 맞춘 재검사 방법을 기록한다.';
    const simulations=lessons.filter(r=>r.kind==='sim');
-   if(simulations.length)success[0]+=' 시뮬레이션 재검증 — '+simulations.map(r=>r.retest).join(' / ');
+   if(simulations.length)success[0]+=' 시뮬레이션 재검증 — '+simulations.map(retest).join(' / ');
    if(lessons.some(r=>r.outcome==='refuted'&&category(r.kind)!=='human'))success[0]+=' 이전 실패 조건의 회귀 사례를 포함한다.';
   }
   if(visual){
@@ -47,13 +48,13 @@ export function decompose(d,id,repo,{learn=true,library}={}){
    if(d.probes?.length)success[1]+=' '+d.probes.map(p=>p.question).join(' ');
    evidence.AC2=['playtest'];evidence.AC3=['visual'];
    const retests=lessons.filter(r=>category(r.kind)==='playtest');
-   if(retests.length)success[1]+=' 이전 사례 재검증 — '+retests.map(r=>r.retest).join(' / ');
+   if(retests.length)success[1]+=' 이전 사례 재검증 — '+retests.map(retest).join(' / ');
    for(const action of new Set(patterns.filter(p=>p.playtest).map(p=>p.action)))
     success[1]+=' '+advice(action);
    const human=lessons.filter(r=>category(r.kind)==='human');
    if(d.experiences.length||human.length){
     success.push('AC4: 사용자 플레이로 경험 가설을 검토한다. '+d.experiences.map(x=>x.measure).join(' '));
-    if(human.length)success[3]+=' '+human.map(r=>r.retest).join(' / ');
+    if(human.length)success[3]+=' '+human.map(retest).join(' / ');
     for(const action of new Set(patterns.filter(p=>p.human).map(p=>p.action)))
      success[3]+=' '+advice(action);
     evidence.AC4=['human'];
@@ -75,15 +76,18 @@ export function decompose(d,id,repo,{learn=true,library}={}){
    execution:{version:1,mode:'HYBRID',evidence,...(visual?{risk:'release'}:{})}};
   if(visual&&learn){
    // Integration tests cover the loop, not every individual mechanic.
+   // Use catalog identifiers only. Never copy the project brief into shared lessons.
+   const loop=actors.filter(k=>!['state','input','feedback'].includes(k)).sort().join(', ');
+   const experience=d.experiences.map(x=>x.id).sort().join(', ');
    task.learning={project:id.length>=3?id:'game-'+id,genre:d.genres.length===1?d.genres[0]:null,
-    mechanic:'state',targets:{AC2:{hypothesis:'시작부터 목표 달성과 재시작까지 진행할 수 있다.',retest:'실제 입력으로 목표 달성 후 재시작하고 초기 상태를 대조한다.'},
-     ...(evidence.AC4?{AC4:{mechanic:'feedback',hypothesis:'사용자 플레이에서 의도한 경험이 확인된다.'}}:{})}};
+    mechanic:'state',targets:{AC2:{hypothesis:[loop,integrationHypothesis].filter(Boolean).join(' · '),retest:'실제 입력으로 목표 달성 후 재시작하고 초기 상태를 대조한다.'},
+     ...(evidence.AC4?{AC4:{mechanic:'feedback',hypothesis:[experience,experienceHypothesis].filter(Boolean).join(' · ')}}:{})}};
    if(library)task.learning_library_sha256=contractHash(path.resolve(library));
   }
   const p=plan(task,{repo,host:'codex',baselineWarning:false});
   if(p.unclassified.length)throw Error('UNCLASSIFIED: '+key);
   tasks.push(task);plans.push(p);known.add(key);
-  steps.push({id:key,...context,...(lessons.length?{lessons:lessons.map(r=>({id:r.id,outcome:r.outcome,retest:r.retest}))}:{}),...(refs.length?{research:refs.map(r=>r.id)}:{}),...(semantic.length?{semantic}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
+  steps.push({id:key,...context,...(lessons.length?{lessons:lessons.map(r=>({id:r.id,outcome:r.outcome,retest:r.retest,...(r.falsified_if?{falsified_if:r.falsified_if}:{})}))}:{}),...(refs.length?{research:refs.map(r=>r.id)}:{}),...(semantic.length?{semantic}:{}),task_id:task.task_id,requires:needs,outputs:paths,method:objective,check:criterion,route:p.execution.hybrid});
  }
  for(const m of d.mechanics){
   const foundation=m.id==='state';

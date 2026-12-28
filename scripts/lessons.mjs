@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {contractHash,fileHash,normalizeEvidence} from './lib/execution.mjs';
-import {closedData,readings,experimentSummary,observationData,pending,resolveBatch,submit,summarize} from './lib/lesson-flow.mjs';
+import {recordOnce,closedData,readings,experimentSummary,observationData,pending,resolveBatch,submit,summarize} from './lib/lesson-flow.mjs';
 import {executionState} from './task.mjs';
 import {lintExperiment} from './experiment.mjs';
 import {libraryPath} from './lib/reference-graph.mjs';
 import {patternConfidence} from './lib/pattern-confidence.mjs';
-import {checkMeta,lessons,saveLesson} from './lib/lesson-store.mjs';
+import {checkMeta,lessons} from './lib/lesson-store.mjs';
 
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''));
 const text=s=>typeof s==='string'&&s.trim();
@@ -56,8 +56,14 @@ export function record(file,meta,{repo=process.cwd(),library=libraryPath(),env=p
   const errors=lintExperiment(doc,{repo,file});
   if(errors.length)throw Error('INVALID_EXPERIMENT: '+errors.join('; '));
   data=closedData(doc);
+  const old=lessons(library).find(r=>r.project===meta.project&&r.source===data.source);
+  if(old?.id===contractHash({...meta,...data,proof:contractHash(doc)}))
+   return {added:false,id:old.id,kind:old.kind,outcome:old.outcome};
+  const {row}=experimentSummary(doc,{project:meta.project,genre:meta.genre,mechanic:meta.mechanic,
+   hypothesis:meta.hypothesis,falsified_if:meta.falsified_if,retest:meta.retest});
+  data.falsified_if=row.falsified_if;
  }
- return saveLesson(library,{...meta,...data});
+ return recordOnce(library,{...meta,...data});
 }
 
 // Standalone reports and closed experiments share the task evidence queue.

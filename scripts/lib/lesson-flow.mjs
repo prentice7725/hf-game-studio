@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {contractHash} from './execution.mjs';
+import {redactText} from './redaction.mjs';
 import {patternId} from './pattern-confidence.mjs';
 import {checkMeta,lessons,saveLesson} from './lesson-store.mjs';
 
@@ -18,14 +19,15 @@ const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).
 
 export function summarize(data,profile,selector,context,detail=''){
  const target=profile?.targets?.[selector]??{};
- const allowed=['genre','mechanic','hypothesis','retest','review'];
+ const allowed=['genre','mechanic','hypothesis','retest','review','falsified_if'];
  if(!exact(profile,['project','targets',...allowed])||!exact(target,allowed))throw Error('INVALID_LEARNING_PROFILE');
- const {project,genre=null,mechanic=null,review=false,hypothesis,retest}={...profile,...target};
+ const {project,genre=null,mechanic=null,review=false,hypothesis,retest,falsified_if}={...profile,...target};
  if(typeof review!=='boolean'||!labels[context])throw Error('INVALID_LEARNING_PROFILE');
  const m=catalog.mechanics.find(x=>x.id===mechanic);
  if(mechanic!==null&&!m)throw Error('UNKNOWN_LESSON_MECHANIC');
  const topic=labels[context];
  const meta={project,genre,mechanic,hypothesis:hypothesis??(m?m.name+' · ':'')+topic+'의 사전 기대 조건을 만족한다.',
+  ...(falsified_if!==undefined?{falsified_if}:{}),
   summary:topic+' — '+results[data.outcome]+detail,
   retest:retest??(context==='human'?'같은 장면을 다시 플레이하고 사용자의 판단과 이유를 확인한다.':
    context==='choice'?'시작 조건을 고정하고 행동 하나만 바꿔 결과와 다음 선택지를 비교한다.':
@@ -49,6 +51,15 @@ function snapshot(library,key){
  return {id,row,reasons,decision};
 }
 
+// A manual import must respect queued decisions and the same source identity
+// as automatic collection, even if the caller supplies a different mechanic.
+export function recordOnce(library,row){
+ const key=keyOf(row),prior=snapshot(library,key);
+ if(prior&&prior.decision!=='approve')throw Error('LESSON_REVIEW_'+(prior.decision?'DISMISSED':'PENDING'));
+ if(lessons(library).some(r=>keyOf(r)===key&&r.mechanic!==row.mechanic))throw Error('LESSON_SOURCE_CONFLICT');
+ return saveLesson(library,row);
+}
+
 export function pending(library){
  const folder=dir(library);
  if(!fs.existsSync(folder))return [];
@@ -56,17 +67,17 @@ export function pending(library){
   .map(f=>snapshot(library,f.slice(0,-5))).filter(s=>!s.decision);
 }
 
-export function submit(library,{row,review}){
+export function submit(library,{row,review,previousId}){
  const key=keyOf(row);
  const previous=snapshot(library,key);
  if(previous){
-  if(contractHash(previous.row)!==contractHash(row))throw Error('LESSON_SOURCE_CONFLICT');
+  if(contractHash(previous.row)!==contractHash(row)&&contractHash(previous.row)!==previousId)throw Error('LESSON_SOURCE_CONFLICT');
   return {status:previous.decision==='dismiss'?'DISMISSED':previous.decision?'EXISTS':'PENDING',id:previous.id};
  }
  const existing=lessons(library);
  const prior=existing.find(r=>keyOf(r)===key);
  if(prior){
-  if(prior.id!==contractHash(row))throw Error('LESSON_SOURCE_CONFLICT');
+  if(prior.id!==contractHash(row)&&prior.id!==previousId)throw Error('LESSON_SOURCE_CONFLICT');
   return {status:'EXISTS',id:prior.id};
  }
  const reasons=[];
@@ -138,15 +149,33 @@ function measurementSummary(id,measures){
  return ' · '+id+' · 측정 '+pairs.length+'건'+(values.length?' ('+values.join(', ')+')':'');
 }
 export function closedData(doc){
- return {kind:doc.measures.some(m=>m.type==='human')?'human-experiment':doc.rung,outcome:doc.verdict.result,
-  source:contractHash(['experiment',doc.id]),proof:contractHash(doc)};
+ const {verdict,...card}=doc;
+ return {kind:doc.measures.some(m=>m.type==='human')?'human-experiment':doc.rung,outcome:verdict.result,
+  source:contractHash(['experiment',doc.id]),proof:contractHash([card,verdict.result,verdict.measures])};
+}
+// Only the two design statements may cross the project boundary. Require a
+// curated profile override for paths, credentials or unsuitable card text.
+function statement(value){
+ if(typeof value!=='string'||redactText(value)!==value||/(?:[A-Za-z]:[\\/]|https?:\/\/|(?:^|\s)(?:\/|\.\.?\/)|[\\\r\n])/.test(value))
+  throw Error('EXPERIMENT_LESSON_PROFILE_REQUIRED');
+ return value.trim().replaceAll('<=','≤').replaceAll('>=','≥').replaceAll('<','＜').replaceAll('>','＞');
 }
 export function experimentSummary(doc,profile){
- const {verdict,...card}=doc;
- // Log the same result once, whether it arrived via task evidence or close.
- const data={...closedData(doc),proof:contractHash([card,verdict.result,verdict.measures])};
- const values=Object.fromEntries(doc.measures.map(m=>[m.id,m.type==='human'?'':verdict.measures[m.id]]));
- return summarize(data,profile,doc.id,'experiment',measurementSummary(doc.id,values));
+ const data=closedData(doc);
+ const values=Object.fromEntries(doc.measures.map(m=>[m.id,m.type==='human'?'':doc.verdict.measures[m.id]]));
+ const detail=measurementSummary(doc.id,values);
+ const target=profile.targets?.[doc.id]??{};
+ if(!exact(target,['genre','mechanic','hypothesis','retest','review','falsified_if']))throw Error('INVALID_LEARNING_PROFILE');
+ const effective={...profile,targets:{...profile.targets,[doc.id]:{...target,
+  hypothesis:statement(target.hypothesis??profile.hypothesis??doc.hypothesis),
+  falsified_if:statement(target.falsified_if??profile.falsified_if??doc.falsified_if)
+ }}};
+ const summary=summarize(data,effective,doc.id,'experiment',detail);
+ // Older snapshots used the same proof but lacked the two card statements.
+ // Accept only that exact previous projection, without rewriting any record.
+ if(profile.falsified_if===undefined&&target.falsified_if===undefined)
+  summary.previousId=contractHash(summarize(data,profile,doc.id,'experiment',detail).row);
+ return summary;
 }
 export function onObservation(input,state,item,library){
  if(!input.learning||!['playtest','human','experiment_result'].includes(item.type))return;

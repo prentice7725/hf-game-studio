@@ -125,3 +125,31 @@ test('transfer requires fresh evidence and human tests remain in the integration
  assert.throws(()=>runLessons(['patterns','--library',o.library]),/HASH_MISMATCH/);
  assert.throws(()=>draft('상점',o),/HASH_MISMATCH/);
 });
+
+test('S5 generated integration checks and legacy templates are not replicated design evidence',t=>{
+ const o=fixture(t);
+ const main=draft('상점 경영',o).project.tasks.at(-1);
+ const old='시작부터 목표 달성과 재시작까지 진행할 수 있다.';
+ assert.match(main.learning.targets.AC2.hypothesis,/trade/);
+ for(const hypothesis of [old,main.learning.targets.AC2.hypothesis,'사용자 플레이에서 의도한 경험이 확인된다.']){
+  const rows=[1,2,3].map(i=>row(i,{hypothesis,mechanic:'state'}));
+  assert.equal(rate(rows).level,'tentative');
+  assert.equal(rate(rows).score,null);
+  assert.equal(rate(rows).generic,true);
+ }
+ for(const i of [1,2,3])saveLesson(o.library,row(i,{hypothesis:old,mechanic:'state'}));
+ const next=draft('상점 경영',o);
+ assert.doesNotMatch(next.markdown,/반복 재현|80\/100/);
+ assert.equal(next.project.steps.find(x=>x.id==='state').patterns[0].action,'tentative');
+});
+
+test('S5 distinct falsification criteria cannot establish replication',()=>{
+ const rows=[1,2,3].map(i=>row(i,{falsified_if:'수입 차이가 5% 미만이다.'}));
+ assert.equal(rate(rows).level,'replicated');
+ rows[2].falsified_if='수입 차이가 20% 미만이다.';
+ assert.equal(rate(rows).level,'tentative');
+ assert.equal(rate(rows).score,null);
+ assert.deepEqual(rate(rows),rate(rows.toReversed()));
+ rows[2].outcome='refuted';
+ assert.equal(rate(rows).level,'mixed');
+});

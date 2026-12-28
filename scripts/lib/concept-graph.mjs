@@ -43,13 +43,25 @@ export function validateGraph(k){
  return mechanics;
 }
 
+// Keep negation inside the current phrase. A bare 비 in 장비 is part of
+// the word, while 비전투 is a compound with an attached negative prefix.
+function negated(before){
+ if(/(?:^|[^\p{L}\p{N}_])비$/u.test(before))return true;
+ const words=before.toLowerCase().trimEnd().split(/\s+/).slice(-7).reverse();
+ for(const word of words){
+  if(/^(?:no|without|exclude|excluding)$/.test(word))return true;
+  if(!/^[a-z]+(?:-[a-z]+)*$/.test(word)||/^(?:but|with|and|or|yet|while|instead|then|plus|include|includes|featuring|has|using|to|for|that|where)$/.test(word))break;
+ }
+ return false;
+}
+
 function mentions(text,m){
  const hits=[];
  for(const term of m.terms){
   const pattern=/^[a-z]/.test(term)?'\\b'+term+'\\b':term;
   for(const hit of text.matchAll(new RegExp(pattern,'gi'))){
    const before=text.slice(0,hit.index),after=text.slice(hit.index+hit[0].length);
-   const negative=/(?:\bno|\bwithout|\bexclude|비)\s*$/i.test(before)||
+   const negative=negated(before)||
     /^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
    hits.push({term,negative});
   }
@@ -81,9 +93,9 @@ export function infer(spec,k=knowledge,index=null){
   if(experiences.length)assumptions.push('경험 목표는 장르에서 제안했다.');
  }
  const dimension=spec.dimension??(/3d|3차원|삼차원/i.test(text)?'3d':'2d');
- const engine=spec.engine??(/godot|고도 엔진/i.test(text)?'godot':/웹|browser|phaser|web/i.test(text)?'web':dimension==='3d'?'godot':'web');
+ const engine=spec.engine??(/\bgodot(?:[34])?\b|고도 엔진/i.test(text)?'godot':/웹|\b(?:browser|phaser(?:3)?|web)\b/i.test(text)?'web':dimension==='3d'?'godot':'web');
  if(!['2d','3d'].includes(dimension)||!['web','godot'].includes(engine))fail('UNSUPPORTED_TARGET');
- if(!spec.engine&&/unity|유니티|unreal|언리얼/i.test(text))issues.push('지원 엔진은 web과 godot이다. 대상 변경 여부를 결정한다.');
+ if(!spec.engine&&/\b(?:unity(?:3d)?|unreal(?:[45])?|ue[45])\b|유니티|언리얼/i.test(text))issues.push('지원 엔진은 web과 godot이다. 대상 변경 여부를 결정한다.');
  if(!spec.engine)assumptions.push('제안 실행 환경은 '+engine+'이다.');
  if(!spec.dimension&&!/[23]d|[23]차원/i.test(text))assumptions.push('화면 차원은 '+dimension+'로 가정했다.');
  const forbidden=new Set(spec.forbidden??[]),required=new Set(spec.required??[]);
