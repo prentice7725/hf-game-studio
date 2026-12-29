@@ -500,18 +500,26 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
  ['pwd !== "unequal-value"','unequal-value'],
  ['process.env.API_KEY ?? "coalesced-value"','coalesced-value'],
  ['os.environ.get("API_KEY", "python-default")','python-default'],
+ ['API_KEY =\n  "wrapped-value"','wrapped-value'],
+ ['const API_KEY =\n  "patched-value"','patched-value'],
+ ['apiKey: string =\n  "typed-wrapped"','typed-wrapped'],
+ ['api_key = (\n  "inside-parens"\n)','inside-parens'],
+ ['password: |\n  yaml-secret','yaml-secret'],
+ ['password: >-\n  folded-secret','folded-secret'],
+ ['const token =',null],
+ ['  board.current',null],
  ['opts.name || "player"',null],
  ['.default("ko")',null],
  ['token = getUser(readId())',null],
  ['pwd == door.code',null]
 ];
  const {env,home,repo,state,git,commands}=fixture(t);
- const text='const visible = 1;\n'.repeat(30)+samples.map(([line])=>line).join('\n');
+ const text='const visible = 1;\n'.repeat(50)+samples.map(([line])=>line).join('\n');
  fs.writeFileSync(path.join(repo,'main.js'),text);
  state.verify.changed_hashes['main.js']=sha(text);
  state.verify.id=verificationIdentity(repo,state,git);
  state.verify.receipt=receipt(state,checkContext(repo,env));
- const patch=samples.map(([line])=>'+'+line).join('\n');
+ const patch=samples.map(([line])=>'+'+line.replaceAll('\n','\n+')).join('\n');
  let sent;
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
  const {report}=review(input,{env,git:(cwd,args)=>args[0]==='diff'&&args.includes('--no-textconv')?patch:git(cwd,args),dir:home,
@@ -546,7 +554,7 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
 
 test('S22 excessive masking stops both preview and dispatch before a review call',t=>{
  const {env,home,repo,state,git,commands}=fixture(t);
- const text='token = "sensitive-example"';
+ const text='token = "'+'sensitive-example'.repeat(14)+'"';
  fs.writeFileSync(path.join(repo,'main.js'),text);
  state.verify.changed_hashes['main.js']=sha(text);
  state.verify.id=verificationIdentity(repo,state,git);

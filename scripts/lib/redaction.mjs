@@ -27,10 +27,11 @@ export function measuredRedaction(raw){
  const masked=maskText(raw,{},kind=>'['+label+':'+kind+']');
  const marker=new RegExp('\\['+label+':([a-z-]+)\\]','g');
  const count=masked.match(marker)?.length??0;
- if(!count)return {text:masked,count,ratio:0};
+ if(!count)return {text:masked,count,ratio:0,masked_characters:0};
  const size=Array.from(raw).length;
  const visible=Array.from(masked.replace(marker,'')).length;
- return {text:masked.replace(marker,(_,kind)=>placeholder(kind)),count,ratio:Math.max(0,size-visible)/size};
+ const masked_characters=Math.max(0,size-visible);
+ return {text:masked.replace(marker,(_,kind)=>placeholder(kind)),count,masked_characters,ratio:masked_characters/size};
 }
 
 function maskText(text,counts,placeholder){
@@ -54,7 +55,7 @@ function maskText(text,counts,placeholder){
   counts.token=(counts.token??0)+1;return replacement(m,p+placeholder('token'));
  });
  // Never let whitespace, quotes or unbalanced calls consume another physical line.
- text=text.replace(/[^\r\n\u2028\u2029]+/g,line=>credentialName.test(line)?redactLine(line,counts,placeholder):line);
+ text=redactLines(text,counts,placeholder);
  replace('email',/[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?\.[A-Za-z]{2,63}/g,match=>!isImageDensityName(match));
  // IPv6, including compressed and IPv4-mapped forms. Validate candidates to avoid model/version matches.
  replace('ip',/(?<![\w:])(?:[A-Fa-f0-9]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Fa-f0-9]{1,4})?(?:%[\w.-]+)?(?![\w:])/g,v=>isIP(v.split('%')[0])===6);
@@ -65,6 +66,44 @@ function maskText(text,counts,placeholder){
 const credentialName=new RegExp("\\b(?:[\\w.-]{1,64}[_-])?"+fieldName.source+"\\b","i");
 const literal=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/;
 const reverseComparison=new RegExp(literal.source+"(?=\\s*[!=]==?\\s*"+credentialName.source+")","gi");
+// The ordinary assignment scanner stays line-local. Only an empty binding
+// or a YAML block indicator can request masking on subsequent lines.
+const continuation=new RegExp(credentialName.source+"[\"']?\\s*(?::\\s*[\\w.]+\\s*(?==))?(?:(?::=|=|:)\\s*\\(?|\\(|:\\s*([|>][+-]?)(?:\\s+#.*)?)\\s*$","i");
+const firstString=/^([ \t]*)(["'\x60])((?:\\.|(?!\2).)*)(\2|$)/;
+function redactLines(text,counts,placeholder){
+ // In a unified diff a context line belongs to both revisions.
+ const patch=/^(?:diff --git |@@ )/m.test(text)||(/^[+-]/m.test(text)&&!/^([^+ \r\n-])/m.test(text));
+ let before=null,after=null;
+ return text.replace(/([^\r\n\u2028\u2029]*)(\r\n|[\r\n\u2028\u2029]|$)/g,(raw,line,eol)=>{
+  if(patch&&/^(?:diff --git |@@ |--- |[+]{3} )/.test(line)){
+   before=after=null;
+   return credentialName.test(line)?redactLine(line,counts,placeholder)+eol:raw;
+  }
+  const prefix=(patch&&line.startsWith(' '))||/^[+-](?![+-])/.test(line)?line[0]:'';
+  const body=line.slice(prefix.length),indent=body.match(/^[ \t]*/)[0];
+  const old=prefix!=='+',current=prefix!=='-';
+  const pending=[old&&before,current&&after].filter(Boolean);
+  const block=pending.some(p=>p.yaml&&indent.length>p.indent);
+  const named=credentialName.test(body);
+  const request=named&&continuation.exec(body);
+  const next=request?{yaml:!!request[1],indent:indent.length}:null;
+  const advance=p=>p?.yaml&&(!body.trim()||indent.length>p.indent)?p:next;
+  if(old)before=advance(before);
+  if(current)after=advance(after);
+  const hide=()=>{
+   counts.secret=(counts.secret??0)+1;
+   return placeholder('secret');
+  };
+  if(block&&body.trim())return prefix+indent+hide()+eol;
+  let clean=body;
+  if(pending.some(p=>!p.yaml)){
+   clean=body.replace(firstString,(_,space,quote,value,end)=>space+quote+hide()+end);
+  }
+  if(named)clean=redactLine(clean,counts,placeholder);
+  return prefix+clean+eol;
+ });
+}
+
 function redactLine(text,counts,placeholder){
  // Quoted JSON/shell/diff assignments, including spaces inside quoted passwords.
  text=text.replace(/(\\"(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\\"\s*:\s*\\")[\s\S]*?(\\")/gi,(m,p,end)=>{
@@ -86,6 +125,8 @@ function redactLine(text,counts,placeholder){
  let cursor=0,output='',hit;
  while((hit=binding.exec(text))){
   const [prefix,,op]=hit,start=binding.lastIndex;
+  if(text[start]==='('&&!text.slice(start+1).trim())continue;
+  if(op===':'&&/^[|>][+-]?(?:\s+#.*)?\s*$/.test(text.slice(start)))continue;
   let end=start,depth=0,quote='';
   // Consume balanced calls as a unit so spaces, commas and nested quoted
   // arguments cannot leave part of a secret behind.
