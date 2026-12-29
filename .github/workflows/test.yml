@@ -10,6 +10,19 @@ permissions:
   contents: read
 
 jobs:
+  windows-compat:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compile isolated desktop helper without launching a window
+        shell: powershell
+        run: ./tools/godot-desktop.ps1 -CompileOnly
+      - name: Windows process, browser, worktree and routing regressions
+        run: node --test --test-concurrency=2 tests/checks.test.mjs tests/cli-lib.test.mjs tests/browser-isolation.test.mjs tests/recovery.test.mjs tests/godot-capture.test.mjs tests/stability.test.mjs tests/hybrid.test.mjs tests/concept.test.mjs
+
   claude-compat:
     runs-on: ubuntu-latest
     steps:

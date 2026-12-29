@@ -902,7 +902,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const snapshot=verificationSnapshot(repo,state,git);
  const {changed,nowHash}=changedFiles(repo,state,git,snapshot);
  const allowed=[...p.scope,...p.allow_out_of_scope];
- if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
+ if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed,input))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
  const outOfScope=changed.filter(f=>!inScope(f,allowed));
  if(outOfScope.length)errors.push(`범위 밖 변경: ${outOfScope.join(', ')} (scope.paths에 넣을 것이면 작업 파일을 고치고, 아니면 되돌릴 것)`);
  let assetProof;

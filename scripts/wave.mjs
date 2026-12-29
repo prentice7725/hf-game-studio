@@ -40,7 +40,14 @@ export function gitOut(repo,args){
  return r.stdout;
 }
 const real=p=>{try{return fs.realpathSync(p);}catch{return path.resolve(p);}};
-const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&real(a)===real(b);
+// Git expands Windows short names and normalizes casing. Compare existing
+// directories by native path without changing stored paths or worktree keys.
+function same(a,b){
+ if(typeof a!=='string'||typeof b!=='string')return false;
+ if(real(a)===real(b))return true;
+ if(process.platform!=='win32')return false;
+ try{return fs.realpathSync.native(a)===fs.realpathSync.native(b);}catch{return false;}
+}
 
 // ── 웨이브 나누기 ──
 // Godot이 파일 곁에 만드는 .uid·.import는 원래 파일과 같은 것으로 본다(task.mjs inScope와 같은 규칙).

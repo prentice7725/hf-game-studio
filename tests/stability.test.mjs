@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {start,verify,check,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
-import {open,land,close,worktreePath} from '../scripts/wave.mjs';
+import {mainRoot,open,land,close,worktreePath} from '../scripts/wave.mjs';
 import {redactText} from '../scripts/lib/redaction.mjs';
 import {privateInput} from '../scripts/lib/review-png.mjs';
 import {changeReport} from '../scripts/lib/change-report.mjs';
@@ -391,4 +391,12 @@ test('S10 publication cannot supply missing approvals or absorb another path',()
  git(a.repo,'add','other.txt');git(a.repo,'commit','--amend','-qm','extra path');
  assert.equal(finish(x,a).status,'BLOCKED');
  assert.deepEqual(JSON.parse(fs.readFileSync(file)),legacy);
+});
+
+test('S12 Windows Git root aliases keep the recorded path but reject child directories',{skip:process.platform!=='win32'},()=>{
+ const {repo}=setup('root-alias');
+ const alias=path.join(tmp,'ROOT-ALIAS');
+ const query=(cwd,args)=>git(cwd,...args);
+ assert.equal(mainRoot(alias,query).root,alias);
+ assert.throws(()=>mainRoot(path.join(repo,'design'),query),/루트여야/);
 });

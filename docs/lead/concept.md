@@ -80,6 +80,7 @@ node "$HFGS/scripts/concept.mjs" "서로 다른 마법을 엮었더니 예상치
 
 첫 명령은 환경마다 한 번 실행한다. Node 24와 npm이 필요하다. npm에서 Transformers.js 3.8.1과 의존성을, Hugging Face에서 [다국어 E5의 ONNX 변환본](https://huggingface.co/Xenova/multilingual-e5-small)을 내려받는다. 모델·토크나이저 등 약 135 MB와 실행 라이브러리를 HFGS_HOME 아래 semantic/e5-v1에 둔다. 네 파일의 SHA-256을 검사하고 CPU로 시험한다. 검색 중에는 모델을 내려받지 않고 입력과 조사 내용을 외부로 전송하지 않는다.
 
+- CLI 출력과 `plan.json`의 `retrieval`에서 검색 모드와 결과를 확인한다. `model_not_installed`는 모델 미설치, `disabled`는 의미 검색 해제, `research_disabled`는 조사 생략, `direct_reference`는 직접 지정하거나 연결된 레퍼런스 우선을 뜻한다. 벡터 검색을 수행하면 모델명과 리비전도 기록한다.
 - 설치 후 concept.mjs는 기본으로 의미 검색을 사용한다. 미설치 시 M6가 동작한다. `--semantic`은 의미 검색이 필요한 경우 미설치 오류를 내며 `--no-semantic`은 M6만 사용한다. `--no-research`는 두 검색을 모두 끈다. 설치 파일이 깨졌으면 설치 명령을 다시 실행한다. 모듈 호출은 비동기 draftSemantic을 사용하며 동기 draft는 기존 방식을 유지한다.
 - 등록한 작품명이나 references가 있으면 지정한 작품이 우선이며 의미 검색을 생략한다. 그 외에는 컨셉과 명시한 루프·목표·경험을 묶는다. 조사 연결 행에 선택 필드 `experience`로 120자 이내의 선택·감정 가설을 적는다. 없으면 finding의 statement를 쓴다. 이것은 리드의 해석이므로 출처의 관찰과 구분한다.
 - [E5 모델 지침](https://huggingface.co/intfloat/multilingual-e5-small)에 따라 대칭 비교 양쪽에 query 접두어를 붙인다. 384차원 정규화 벡터의 코사인 유사도로 전체 관계를 정렬한다. search는 상위 5개와 판정 사유를 반환한다. `--library DIR`은 M6와 같다. 문서 벡터만 라이브러리 경로·모델 버전·입력 해시별로 캐시한다. 질의 벡터는 저장하지 않는다. GDD와 설계 파일에는 기존처럼 사용자 컨셉이 남는다.

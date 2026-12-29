@@ -8,7 +8,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {draft,emit} from '../scripts/concept.mjs';
 import {infer,knowledge,validateGraph} from '../scripts/lib/concept-graph.mjs';
 import {hybridDispatch} from '../scripts/lib/hybrid.mjs';
-import {plan,verify} from '../scripts/task.mjs';
+import {plan,start,verify} from '../scripts/task.mjs';
 import {run} from '../scripts/persistent.mjs';
 
 function fixture(t){
@@ -156,4 +156,67 @@ test('S5 Korean words, English exclusions and engine names respect boundaries',t
  assert.equal(draft('A Unity game about farming',opts).status,'BLOCKED');
  assert.equal(draft('Unreal Engine 5 farming',opts).status,'BLOCKED');
  assert.equal(infer({concept:'비전투 중심 탐험'}).forbidden.includes('combat'),true);
+});
+
+test('S12 prototype labels and prerequisite paths do not spend review calls',t=>{
+ const opts=fixture(t),{repo,out}=opts;
+ for(const engine of ['web','godot']){
+  const x=draft({id:'shop',concept:'장비 거래가 핵심인 상점 경영 게임',engine},opts);
+  const p=x.project;
+  for(const key of ['inventory','trade']){
+   const task=p.tasks.find(a=>a.task_id==='shop-'+key);
+   const route=patch=>plan({...task,...patch},{repo,host:'codex'}).execution.hybrid;
+   const clean=route({});
+   assert.deepEqual([clean.tier,clean.implementation,clean.review,clean.calls],['STANDARD','subagent','self',0]);
+   const legacy=structuredClone(task);
+   delete legacy.design_context.routing_version;
+   assert.equal(route(legacy).calls,2);
+   for(const patch of [
+    {objective:task.objective+' 저장 슬롯 호환성 변경'},
+    {success_criteria:['AC1: 결제 재화 차감']},
+    {allow_out_of_scope:['src/Inventory.ts']},
+    {execution:{...task.execution,risk:'high'}}
+   ])assert.equal(route(patch).review,'cross_family');
+   assert.equal(route({execution:{...task.execution,review:'independent'}}).review,'independent');
+  }
+  assert.equal(p.steps.at(-1).route.tier,'RELEASE');
+  if(engine==='web'){
+   emit(x,out,repo);
+   for(const filename of ['run.json','parallel.json']){
+    const {summary}=run('plan',path.join(out,filename),null,opts);
+    assert.equal(summary.allocated,3);
+    assert.equal(summary.allocated,p.serial.budget.calls);
+   }
+  }
+ }
+});
+test('S12 concept verification recognizes only its own prototype inventory files',t=>{
+ const opts=fixture(t),{repo}=opts;
+ const x=draft({id:'shop',concept:'장비 거래가 핵심인 상점 경영 게임'},opts);
+ const task=x.project.tasks.find(a=>a.task_id==='shop-inventory');
+ start(task,{...opts,host:'codex'});
+ const [src,spec]=task.scope.paths.map(f=>path.resolve(repo,f));
+ fs.mkdirSync(path.dirname(src),{recursive:true});
+ fs.writeFileSync(src,'export const initial=()=>0;');
+ fs.writeFileSync(spec,"import test from 'node:test';import assert from 'node:assert';import {initial} from './inventory.mjs';test('start',()=>assert.equal(initial(),0));");
+ const result=verify(task,opts);
+ assert.equal(result.ok,true,JSON.stringify(result.errors));
+ assert.equal(result.review_command,null);
+ fs.writeFileSync(path.join(repo,'SaveManager.ts'),'changed');
+ assert.ok(verify(task,opts).errors.some(e=>e.startsWith('HYBRID_RISK_CHANGED')));
+});
+
+test('S12 CLI distinguishes missing embeddings from opt-out without changing execution plans',t=>{
+ const {repo,out,env}=fixture(t);
+ let baseline;
+ for(const [flag,status] of [['','model_not_installed'],['--no-semantic','disabled'],['--no-research','research_disabled']]){
+  const dest=out+'-'+status;
+  const summary=JSON.parse(execFileSync(process.execPath,['scripts/concept.mjs','장비 거래가 핵심인 상점 경영 게임','--repo',repo,'--out',dest,...(flag?[flag]:[])],{env:{...process.env,...env},encoding:'utf8'}));
+  const read=name=>JSON.parse(fs.readFileSync(path.join(dest,name),'utf8'));
+  assert.equal(summary.semantic,status);
+  assert.deepEqual(read('plan.json').retrieval,summary.retrieval);
+  const plans=[read('run.json'),read('parallel.json')];
+  baseline??=plans;
+  assert.deepEqual(plans,baseline);
+ }
 });
