@@ -47,6 +47,8 @@ STUDIO 작업에서 검사를 먼저 마쳤다면 `finish`의 `studio_command`�
 
 ## 위험도 기반 하이브리드 실행
 
+컨셉 생성기가 만든 새 규칙 카드(`design_context.routing_version: 2`)는 지정된 구현·테스트 두 파일과 검사 명령이 맞을 때 재고 모듈 파일명, 거래 메커닉 제목, 선행 재고 모듈 경로를 위험 신호에서 제외한다. 저장·결제 등 실제 요구사항, 추가 변경 경로, 프로젝트 최소 검토와 명시적 고위험 지정은 계속 검사한다. 이전 카드에는 이 표시를 추가하지 않는다.
+
 새 Codex 게임 작업에는 기존 작업 카드의 `execution`에 `{"version":1,"mode":"HYBRID"}`를 넣는다. 모든 AC를 `acceptance_map` 또는 `execution.evidence`에 연결한다. 사용자가 다른 모드나 외부 호출 제한을 정했으면 그 조건을 우선한다. 기존 승인 작업은 그대로 유지한다.
 
 `task.mjs plan TASK.json --json`의 `execution.hybrid`에서 등급, 구현 담당, 리뷰 방식, 외부 호출 상한과 근거를 확인한다. 등급은 기존 실행 계약과 별개다. HYBRID의 STUDIO 등급은 별도 유료 전문가 팀을 생성하지 않는다. 명시한 팀이 필요하면 기존 STUDIO 모드를 쓴다.

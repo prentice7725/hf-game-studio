@@ -4,7 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {infer,knowledge,validateGraph} from './lib/concept-graph.mjs';
 import {graph,retrieve} from './lib/reference-graph.mjs';
-import {installed,encoder} from './lib/semantic-model.mjs';
+import {installed,encoder,model,revision} from './lib/semantic-model.mjs';
 import {search} from './lib/semantic-search.mjs';
 import {decompose} from './lib/concept-plan.mjs';
 import {contractHash} from './lib/execution.mjs';
@@ -121,7 +121,7 @@ export function emit(result,out,repo=process.cwd()){
  if(!p)return;
  fs.mkdirSync(path.join(target,'tasks'));
  for(const task of p.tasks)put('tasks/'+task.task_id+'.json',task);
- put('plan.json',{id:result.id,status:result.status,root:p.root,hierarchy:p.hierarchy,design_sha256:p.design_sha256,steps:p.steps,levels:p.levels,budget:p.serial.budget});
+ put('plan.json',{...(result.retrieval?{retrieval:result.retrieval}:{}),id:result.id,status:result.status,root:p.root,hierarchy:p.hierarchy,design_sha256:p.design_sha256,steps:p.steps,levels:p.levels,budget:p.serial.budget});
  put('run.json',p.serial);put('parallel.json',p.parallel);
 }
 async function main(args){
@@ -147,10 +147,14 @@ async function main(args){
  if(!research&&options['--library'])throw Error('CONFLICTING_LIBRARY_OPTIONS');
  if(!research&&semantic==='required')throw Error('CONFLICTING_SEARCH_OPTIONS');
  const result=await draftSemantic(input,{repo,research,lessons,learn,semantic,library:options['--library']});
+ // Diagnostic metadata stays outside the approved cards and execution plans.
+ const status=result.semantic_status??(!research?'research_disabled':semantic==='off'?'disabled':
+  semantic==='auto'&&!installed()?'model_not_installed':'direct_reference');
+ result.retrieval={mode:semantic,status,...(result.semantic_status?{model,revision}:{})};
  const out=path.resolve(options['--out']??path.join(repo,'..',result.id+'-plan'));
  emit(result,out,repo);
  console.log(json({out,status:result.status,id:result.id,issues:result.design.issues,warnings:result.design.warnings,
-  lessons:result.design.lessons?.length??0,semantic:result.semantic_status??'unused',research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
+  lessons:result.design.lessons?.length??0,semantic:status,retrieval:result.retrieval,research:result.design.research?.length??0,tasks:result.project?.tasks.length??0,budget:result.project?.serial.budget,levels:result.project?.levels}));
  if(!result.project)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){

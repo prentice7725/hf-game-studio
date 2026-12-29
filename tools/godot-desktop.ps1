@@ -1,11 +1,6 @@
 # Invoked only by godot-capture.mjs in a disposable PowerShell process.
+param([switch]$CompileOnly)
 $ErrorActionPreference='Stop'
-if (!$env:HFGS_CAPTURE_DIR) { throw 'Missing capture directory' }
-$exe=(Get-Command $env:HFGS_CAPTURE_BIN -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-$project=$env:HFGS_CAPTURE_PROJECT
-$size=$env:HFGS_CAPTURE_SIZE
-if ($size -notmatch '^\d+x\d+$' -or $exe -notmatch '(?i)godot[^\\]*\.exe$') { throw 'Expected Godot executable and resolution' }
-$log=Join-Path $env:HFGS_CAPTURE_DIR 'engine.log'
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -65,6 +60,13 @@ public static class StudioCapture {
  }
 }
 "@
+if ($CompileOnly) { return }
+if (!$env:HFGS_CAPTURE_DIR) { throw 'Missing capture directory' }
+$exe=(Get-Command $env:HFGS_CAPTURE_BIN -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$project=$env:HFGS_CAPTURE_PROJECT
+$size=$env:HFGS_CAPTURE_SIZE
+if ($size -notmatch '^\d+x\d+$' -or $exe -notmatch '(?i)godot[^\\]*\.exe$') { throw 'Expected Godot executable and resolution' }
+$log=Join-Path $env:HFGS_CAPTURE_DIR 'engine.log'
 $movie=if ($env:HFGS_CAPTURE_MODE -eq 'boot') { Join-Path $env:HFGS_CAPTURE_DIR 'boot.png' } else { '' }
 $samples=[StudioCapture]::Capture($exe,$project,$log,$size,$movie)
 @{desktop_verified=$true;foreground_hits=0;samples=$samples} | ConvertTo-Json -Compress

@@ -242,4 +242,6 @@ validate-data는 숫자의 exclusiveMinimum·exclusiveMaximum, 배열의 uniqueI
 npm test
 ```
 
+`windows-compat` 잡은 Windows PowerShell에서 `tools/godot-desktop.ps1 -CompileOnly`로 격리 데스크톱 코드를 컴파일하고 명령 실행, 브라우저 증거, 워크트리 복구와 카드 분류를 검사합니다. 실제 화면 캡처는 Godot이 설치된 Windows에서 `HFGS_TEST_DESKTOP=1`을 설정한 뒤 `node --test tests/godot-capture.test.mjs`로 따로 확인합니다.
+
 `start`·`verify` 테스트는 임시 git 저장소를 만들어 실제로 커밋하고 비교합니다. Godot 검사 도구는 가짜 Godot 실행 파일로 명령 구성과 종료 코드 처리를 테스트합니다. CI는 Node 24에서 돌고, 별도 잡 둘이 템플릿을 실제로 검증합니다: `phaser-template`(npm install·Vitest·tsc·빌드·Playwright 스크린샷)과 `godot-template`(Godot 4.7.2 다운로드·애드온 설치·문법·gdUnit4·헤드리스 부팅·xvfb 스크린샷). Phaser·Vite·Godot 새 버전에서 템플릿이 깨지면 거기서 드러납니다.

@@ -17,7 +17,7 @@ export function decompose(d,id,repo,{learn=true,library}={}){
  const taskId=key=>id+'-'+key;
  const actors=d.mechanics.map(m=>m.id);
  const design_sha256=contractHash(d);
- const design_context={design_sha256,concept:d.concept,loop:d.loop,goal:d.goal,forbidden:d.forbidden,
+ const design_context={routing_version:2,design_sha256,concept:d.concept,loop:d.loop,goal:d.goal,forbidden:d.forbidden,
   modules:actors,dimension:d.dimension,engine:d.engine,
   contract:'state에서 초기 상태와 명령 형식을 정의한다. 규칙 모듈은 (state, action) 입력으로 {state, events}를 반환한다. 화면과 실제 입력은 main에서 연결한다.'};
  const retest=row=>row.retest+(row.falsified_if?' 반증 조건 — '+row.falsified_if:'');
