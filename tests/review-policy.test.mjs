@@ -122,6 +122,7 @@ test('M18 verified visual review uses only approved bundle, current manifest and
   assert.notEqual(req.repo,repo);
   assert.equal(req.options.model,claude.model);
   assert.equal(req.options.claudeFrames.length,1);
+  assert.deepEqual(JSON.parse(req.prompt).controller_checks,ready.external.check_map);
   assert.ok(JSON.parse(req.prompt).instructions.some(line=>line.includes('an assertion that is always true')));
   assert.ok(!req.prompt.includes('PRIVATE')&&!req.prompt.includes(home));
   return {result:{summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]}};
@@ -139,6 +140,8 @@ test('M18 verified visual review uses only approved bundle, current manifest and
  const ready=run({preflight:true});
  assert.equal(ready.ready,true);
  assert.equal(ready.project_grant,grant.id);
+ assert.deepEqual(ready.external.check_map,ready.approval_certificate.scope.checks);
+ assert.deepEqual(ready.external.check_map.at(-1).criteria,['AC1']);
  assert.equal(ready.approval_certificate.scope.attachments[0].sha256,sha(png));
  assert.equal(ready.approval_certificate.scope.attachments[0].width,1);
  assert.ok(!JSON.stringify(ready.approval_certificate).includes('PRIVATE'));
