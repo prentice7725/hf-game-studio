@@ -485,20 +485,28 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
  ['password=hunter2x(abc)','hunter2x'],
  ['api_key = String("prod-key-778899")','prod-key-778899'],
  ['secret = Buffer.from("cHJvZC1rZXk=")','cHJvZC1rZXk='],
- ['z.string().default("prod-key-778899")','prod-key-778899'],
+ ['apiKey: z.string().default("prod-key-778899")','prod-key-778899'],
  ['if (password=="hunter2hunter2")','hunter2hunter2'],
- ['env("K") || "prod-key-778899"','prod-key-778899'],
+ ['env("API_KEY") || "prod-key-778899"','prod-key-778899'],
  ["if (pwd === 'hidden comparison')",'hidden comparison'],
  ['token = readKey("hidden argument")','hidden argument'],
  ['secret = getToken() || "hidden fallback"','hidden fallback'],
  ['api_key = String ("spaced argument")','spaced argument'],
  ['if ("left secret" === password)','left secret'],
  ['password=first|hiddenTail','hiddenTail'],
+ ['apiKey: string = "typed-value"','typed-value'],
+ ['API_KEY: String = "typed-env"','typed-env'],
+ ['token := "private-token"','private-token'],
+ ['pwd !== "unequal-value"','unequal-value'],
+ ['process.env.API_KEY ?? "coalesced-value"','coalesced-value'],
+ ['os.environ.get("API_KEY", "python-default")','python-default'],
+ ['opts.name || "player"',null],
+ ['.default("ko")',null],
  ['token = getUser(readId())',null],
  ['pwd == door.code',null]
 ];
  const {env,home,repo,state,git,commands}=fixture(t);
- const text=samples.map(([line])=>line).join('\n');
+ const text='const visible = 1;\n'.repeat(30)+samples.map(([line])=>line).join('\n');
  fs.writeFileSync(path.join(repo,'main.js'),text);
  state.verify.changed_hashes['main.js']=sha(text);
  state.verify.id=verificationIdentity(repo,state,git);
@@ -506,7 +514,7 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
  const patch=samples.map(([line])=>'+'+line).join('\n');
  let sent;
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
- review(input,{env,git:(cwd,args)=>args[0]==='diff'&&args.includes('--no-textconv')?patch:git(cwd,args),dir:home,
+ const {report}=review(input,{env,git:(cwd,args)=>args[0]==='diff'&&args.includes('--no-textconv')?patch:git(cwd,args),dir:home,
   invoke:(_,{prompt})=>{
    sent=prompt;
    return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
@@ -518,6 +526,11 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
    return {status:0,stdout:'{}',stderr:''};
   }});
  const [entry]=JSON.parse(wire).files;
+ const stats=report.bundle_manifest.included[0].redaction;
+ assert.ok(stats.content.count>0&&stats.patch.count>0);
+ assert.ok(stats.content.ratio>0&&stats.content.ratio<0.3);
+ assert.equal(report.bundle_manifest.redaction_count,stats.content.count+stats.patch.count);
+ assert.equal(report.coverage,'FULL');
  assert.deepEqual(entry,JSON.parse(sent).files[0]);
  for(const [line,value] of samples){
   if(value){
@@ -529,4 +542,23 @@ test('S21 sensitive expressions are masked in source, patch and the actual revie
   }
  }
  assert.equal(fs.readFileSync(path.join(repo,'main.js'),'utf8'),text);
+});
+
+test('S22 excessive masking stops both preview and dispatch before a review call',t=>{
+ const {env,home,repo,state,git,commands}=fixture(t);
+ const text='token = "sensitive-example"';
+ fs.writeFileSync(path.join(repo,'main.js'),text);
+ state.verify.changed_hashes['main.js']=sha(text);
+ state.verify.id=verificationIdentity(repo,state,git);
+ state.verify.receipt=receipt(state,checkContext(repo,env));
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
+ let calls=0;
+ const deps={env,git,dir:home,invoke:()=>{calls++;}};
+ const preview=review({...input,preflight:true},deps);
+ assert.equal(preview.ready,false);
+ assert.equal(preview.redaction_count,1);
+ assert.ok(preview.redaction_files[0].content.ratio>=0.3);
+ assert.doesNotMatch(JSON.stringify(preview),/sensitive-example/);
+ assert.throws(()=>review(input,deps),/excessive-redaction/);
+ assert.equal(calls,0);
 });
