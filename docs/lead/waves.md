@@ -58,7 +58,7 @@
 | `WAVE_NOT_INDEPENDENT` | 넘긴 작업끼리 기다릴 것이 있다. plan이 나눈 웨이브대로 앞 웨이브를 들이고 커밋한 뒤 연다 |
 | `WAVE_DEP_PENDING` | `after`의 작업이 목록에 없고 끝난 기록도 없다. 그 작업을 먼저 하거나 목록에 넣는다 |
 | `WAVE_CYCLE` | 작업이 서로를 기다린다. `after`나 범위를 고친다 |
-| `WAVE_STALE_WORKTREE`, `WAVE_PATH_TAKEN` | 그 작업의 워크트리 자리에 옛 것이 있다. 확인하고 `close --discard`로 버린 뒤 다시 연다 |
+| `WAVE_STALE_WORKTREE`, `WAVE_PATH_TAKEN` | 기존 워크트리의 미커밋 변경과 증거를 확인하고 필요한 내용은 먼저 보존한다. 폐기해도 될 때만 `close --discard`로 닫는다. 실행 계약이 있는 작업은 새 `task_id`로 다시 열고 기존 승인·검증 기록은 원래 ID에 남겨 둔다. |
 | `LAND_REVIEW` | verify 뒤에 한 리뷰가 없거나, 처분하지 않은 지적이나 `act`가 남았다. 리뷰어를 부를 수 없어 리뷰 없이 들여야 하면 사용자에게 묻고 `--unreviewed "이유"`를 쓴다 |
 | `LAND_STALE` | verify 뒤에 워크트리가 바뀌었다. 다시 verify와 review를 한다 |
 | `LAND_CONFLICT` | 그 파일이 본 트리에서도 바뀌었다. 본 트리의 변경을 확인하고, 작업을 새 커밋에서 다시 하거나 본 트리 쪽을 되돌린다 |

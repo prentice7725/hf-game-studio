@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {projectBundle,bundleSummary} from '../scripts/lib/review-bundle.mjs';
+import {projectBundle,bundleSummary,bundleError} from '../scripts/lib/review-bundle.mjs';
 import {bindPng} from '../scripts/lib/review-png.mjs';
 import {planContract} from '../scripts/lib/execution.mjs';
 
@@ -131,4 +131,25 @@ test('S20 delegated inventory distinguishes read-only text, binary metadata and 
  const blocked=projectBundle(state,null,home,git,{});
  assert.equal(blocked.manifest.coverage,'PARTIAL');
  assert.doesNotMatch(JSON.stringify(blocked),/\.env/);
+});
+
+test('S21 singular log, profile and secret directories admit source only',t=>{
+ const {put,bundle}=fixture(t);
+ for(const name of ['log/event.gd','src/profile/ui.ts','secret/story.cs'])put(name,'public code');
+ const clean=bundle();
+ assert.equal(clean.manifest.coverage,'FULL');
+ assert.equal(clean.payload.files.length,3);
+ for(const name of ['log/debug.txt','profile/player.json','secret/info.dat','secrets/story.cs','secret/credentials.ts','profile/id_rsa','log/.env','secret/server.pem','private/log/main.js'])put(name,'not for review');
+ const blocked=bundle();
+ assert.equal(blocked.manifest.coverage,'PARTIAL');
+ assert.equal(blocked.payload.files.length,3);
+ assert.doesNotMatch(JSON.stringify(blocked),/not for review|server\.pem|id_rsa/);
+});
+
+test('S21 oversized bundles explain HFGS_DIFF_MAX in the preflight error',t=>{
+ const {put,bundle}=fixture(t);
+ put('main.js','12345678901');
+ const info=bundleSummary(bundle(undefined,{HFGS_DIFF_MAX:'10'}));
+ assert.equal(info.excluded_counts['bundle-size-limit'],1);
+ assert.match(bundleError(info),/HFGS_DIFF_MAX/);
 });

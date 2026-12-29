@@ -237,3 +237,15 @@ test('S20 genre boundaries and scoped negatives in Korean and English',()=>{
  }
  assert.deepEqual(genres('neither action nor puzzle, with farming'),['farm']);
 });
+
+test('S21 English plural genres and Korean alternatives stay scoped',()=>{
+ for(const [word,id] of [['detectives','investigation'],['visual novels','story'],['stories','story']]){
+  assert.ok(infer({concept:word}).genres.includes(id));
+  assert.ok(!infer({concept:'pre'+word+'suffix'}).genres.includes(id));
+ }
+ assert.deepEqual(infer({concept:'상점이 아닌 농장'}).genres,['farm']);
+ assert.deepEqual(infer({concept:'농사가 아니라 추리'}).genres,['investigation']);
+ const d=infer({concept:'전투가 아니라 거래, 수확이 아닌 조사'});
+ assert.ok(d.forbidden.includes('combat')&&d.forbidden.includes('grow'));
+ assert.ok(d.required.includes('trade')&&d.required.includes('inspect'));
+});

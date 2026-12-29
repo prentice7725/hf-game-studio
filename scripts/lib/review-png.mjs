@@ -13,7 +13,7 @@ const ensure=(ok,reason)=>{if(!ok)throw Error(reason);};
 export function privateInput(name){
  // Source names are allowed only outside hard-private paths. Save data,
  // credential directories and unknown formats still fail closed.
- if(/(?:^|\/)(?:secret|saves|profile|log)\//i.test(name))return true;
+ if(/(?:^|\/)saves\//i.test(name))return true;
  if(/(?:^|\/)(?:\.git|\.env|private|secrets|credentials|user-?data|savegames?|logs|profiles)(?:\/|\.|$)/i.test(name))return true;
  if(/\.(?:gd|gdshader|tscn|cs|ts|tsx|js|jsx|mjs|cpp|h|py)$/i.test(name))return false;
  return /(^|\/)(?:saves?|savegames?|userdata|user-data|profiles?|private|secrets?|credentials|logs?|\.git|\.env)(?:\/|\.|$)|\.(?:sav|log|sqlite|db)$/i.test(name);
