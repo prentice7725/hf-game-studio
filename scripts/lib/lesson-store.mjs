@@ -1,3 +1,4 @@
+import {processLock} from './process-lock.mjs';
 import {patternConfidence,planPatterns,genericHypothesis} from './pattern-confidence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,10 +32,105 @@ function read(file){
  validate(row);
  return {...row,id};
 }
+export const reviewDir=library=>path.join(library,'lesson-review-v1');
+export const keyOf=row=>contractHash([row.project,row.source]);
+const withdrawalDir=library=>path.join(library,'lesson-withdrawals-v1');
+const reasons=new Set(['duplicate','invalid-evidence','misclassified','obsolete']);
+const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
+
+export function withLessonLock(library,fn){
+ fs.mkdirSync(library,{recursive:true,mode:0o700});
+ const deadline=Date.now()+5000,pause=new Int32Array(new SharedArrayBuffer(4));
+ let unlock;
+ while(!unlock){
+  try{unlock=processLock(path.join(library,'.lesson-write.lock'));}
+  catch(e){
+   if(e.code!=='EEXIST')throw e;
+   if(Date.now()>=deadline)throw Error('LESSON_LIBRARY_BUSY');
+   Atomics.wait(pause,0,0,50);
+  }
+ }
+ try{return fn();}finally{unlock();}
+}
+
+export function snapshot(library,key){
+ const base=path.join(reviewDir(library),key),file=base+'.json';
+ if(!fs.existsSync(file)){
+  if(fs.existsSync(base+'.decision')||fs.existsSync(base+'.intent'))throw Error('REVIEW_HASH_MISMATCH');
+  return null;
+ }
+ const {id,row,reasons}=json(file);
+ if(!fs.lstatSync(file).isFile()||id!==contractHash({row,reasons})||keyOf(row)!==key)throw Error('REVIEW_HASH_MISMATCH');
+ const receipt=base+'.decision';
+ let decision,approvedId;
+ if(fs.existsSync(receipt)){
+  const d=json(receipt);
+  if(d.id!==id||!['approve','dismiss'].includes(d.decision)||!fs.lstatSync(receipt).isFile()||
+    !fs.lstatSync(base+'.intent',{throwIfNoEntry:false})?.isFile()||contractHash(json(base+'.intent'))!==contractHash(d))
+   throw Error('INVALID_REVIEW_RECEIPT');
+  decision=d.decision;
+  if(decision==='approve'){
+   const approved={...row,genre:row.genre??d.genre,mechanic:row.mechanic??d.mechanic};
+   approvedId=contractHash(approved);
+  }
+ }
+ return {id,row,reasons,decision,approvedId};
+}
+
+function withdrawals(library){
+ const dir=withdrawalDir(library),result=new Map();
+ if(!fs.existsSync(dir))return result;
+ for(const name of fs.readdirSync(dir).sort()){
+  if(!/^[0-9a-f]{64}\.json$/.test(name))continue;
+  const file=path.join(dir,name);
+  if(!fs.lstatSync(file).isFile())throw Error('WITHDRAWAL_HASH_MISMATCH');
+  const {digest,...data}=json(file);
+  if(digest!==contractHash(data)||name!==data.id+'.json'||!reasons.has(data.reason))throw Error('WITHDRAWAL_HASH_MISMATCH');
+  result.set(data.id,data);
+ }
+ return result;
+}
+
+// The historical filename includes the mechanic. Different labels cannot turn
+// one project/source pair into independent observations.
+export function lessonHistory(library){
+ const dir=folder(library),removed=withdrawals(library);
+ const files=fs.existsSync(dir)?fs.readdirSync(dir):[];
+ const rows=files.filter(f=>/^[0-9a-f]{64}\.json$/.test(f)).sort().map(f=>read(path.join(dir,f)));
+ const counts=new Map();
+ const history=rows.map(row=>{
+  const key=keyOf(row),withdrawal=removed.get(row.id);
+  removed.delete(row.id);
+  if(withdrawal)return {...row,status:'WITHDRAWN',withdrawal};
+  const decision=snapshot(library,key);
+  if(decision&&!decision.decision)return {...row,status:'PENDING'};
+  if(decision&&decision.approvedId!==row.id)return {...row,status:'CONFLICT'};
+  counts.set(key,(counts.get(key)??0)+1);
+  return {...row,status:'ACTIVE'};
+ });
+ if(removed.size)throw Error('WITHDRAWAL_HASH_MISMATCH');
+ for(const row of history)if(row.status==='ACTIVE'&&counts.get(keyOf(row))>1)row.status='CONFLICT';
+ return history;
+}
 export function lessons(library){
- const dir=folder(library);
- if(!fs.existsSync(dir))return [];
- return fs.readdirSync(dir).filter(f=>/^[0-9a-f]{64}\.json$/.test(f)).sort().map(f=>read(path.join(dir,f)));
+ return lessonHistory(library).filter(r=>r.status==='ACTIVE').map(({status,...row})=>row);
+}
+
+export function withdrawLesson(library,id,reason){
+ if(typeof id!=='string'||!hash.test(id)||!reasons.has(reason))throw Error('INVALID_WITHDRAWAL');
+ return withLessonLock(library,()=>{
+  const row=lessonHistory(library).find(r=>r.id===id);
+  if(!row||row.status==='PENDING')throw Error('UNKNOWN_LESSON_ID');
+  if(row.withdrawal){
+   if(row.withdrawal.reason!==reason)throw Error('WITHDRAWAL_CONFLICT');
+   return {added:false,...row.withdrawal};
+  }
+  const data={id,reason,at:new Date().toISOString()};
+  const dir=withdrawalDir(library);
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  fs.writeFileSync(path.join(dir,id+'.json'),JSON.stringify({...data,digest:contractHash(data)},null,2)+'\n',{flag:'wx',mode:0o600});
+  return {added:true,...data};
+ });
 }
 export function saveLesson(library,row){
  validate(row);

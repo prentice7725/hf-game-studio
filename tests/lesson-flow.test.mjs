@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {collect,record} from '../scripts/lessons.mjs';
+import {collect,record,runLessons} from '../scripts/lessons.mjs';
 import {pending,resolveBatch,closedData,summarize,submit,experimentSummary} from '../scripts/lib/lesson-flow.mjs';
 import {lessons} from '../scripts/lib/lesson-store.mjs';
 import {contractHash,fileHash} from '../scripts/lib/execution.mjs';
@@ -203,4 +203,79 @@ test('parallel campaign surfaces only its own pending learning items without blo
  assert.equal(status.status,'CONTINUE');
  assert.equal(status.lesson_reviews.length,1);
  assert.equal(status.lesson_reviews[0].row.project,result.id);
+});
+
+test('S13 an interrupted approval stays out of plans until its exact receipt is recovered',t=>{
+ const o=fixture(t),file=o.report();
+ const {id}=collect([file],{...o,profile:{...o.profile,review:true}}).pending[0];
+ const answer={id,decision:'approve'};
+ const [{lesson}]=resolveBatch(o.library,[answer]).resolved;
+ const receipt=path.join(o.library,'lesson-review-v1',contractHash([o.profile.project,lessons(o.library)[0].source])+'.decision');
+ fs.unlinkSync(receipt); // crash between immutable row and decision receipt
+ assert.equal(lessons(o.library).length,0);
+ assert.throws(()=>resolveBatch(o.library,[{id,decision:'dismiss'}]),/DECISION_CONFLICT/);
+ assert.equal(resolveBatch(o.library,[answer]).resolved[0].lesson,lesson);
+ assert.deepEqual(lessons(o.library).map(x=>x.id),[lesson]);
+ fs.writeFileSync(receipt,JSON.stringify({id,decision:'dismiss'}));
+ assert.throws(()=>draft('상점 경영',o),/INVALID_REVIEW_RECEIPT/);
+});
+
+test('S13 withdrawal preserves original bytes, excludes future votes and prevents reimport',t=>{
+ const o=fixture(t),file=o.report(),opts={...o,profile:{...o.profile,review:true}};
+ const {id}=collect([file],opts).pending[0];
+ const {lesson}=resolveBatch(o.library,[{id,decision:'approve'}]).resolved[0];
+ const original=lessons(o.library)[0],before=draft('상점 경영',o);
+ assert.ok(before.design.lessons.some(r=>r.id===lesson));
+ const bytes=()=>['lessons-v1','lesson-review-v1'].flatMap(d=>fs.readdirSync(path.join(o.library,d)).sort().map(f=>fileHash(path.join(o.library,d,f))));
+ const hashes=bytes(),cli=(...args)=>runLessons([...args,'--library',o.library]);
+ assert.throws(()=>cli('withdraw',id,'--reason','duplicate'),/UNKNOWN_LESSON_ID/);
+ assert.throws(()=>cli('withdraw',lesson,'--reason','free text'),/INVALID_WITHDRAWAL/);
+ const withdraw=()=>cli('withdraw',lesson,'--reason','duplicate');
+ assert.equal(withdraw().added,true);
+ assert.equal(withdraw().added,false);
+ assert.throws(()=>cli('withdraw',lesson,'--reason','invalid-evidence'),/WITHDRAWAL_CONFLICT/);
+ assert.deepEqual(cli('query'),[]);
+ assert.deepEqual(cli('patterns'),[]);
+ assert.equal(cli('history')[0].withdrawal.reason,'duplicate');
+ assert.equal(draft('상점 경영',o).design.lessons,undefined);
+ assert.equal(collect([file],opts).items.find(i=>i.id===id).status,'WITHDRAWN');
+ assert.deepEqual(bytes(),hashes);
+ const receipt=path.join(o.library,'lesson-withdrawals-v1',original.id+'.json');
+ const value=JSON.parse(fs.readFileSync(receipt));
+ value.reason='invalid-evidence';
+ fs.writeFileSync(receipt,JSON.stringify(value));
+ assert.throws(()=>draft('상점 경영',o),/WITHDRAWAL_HASH_MISMATCH/);
+});
+
+test('S13 conflicting legacy mechanics cannot vote twice or bypass withdrawal via manual record',t=>{
+ const o=fixture(t),file=o.report(),meta={...o.profile,hypothesis:'가격 선택에 따라 수익이 달라진다.',summary:'판매 시점에 따라 차이를 확인했다.',retest:'정해진 가격으로 다시 거래한다.'};
+ const opts={...o,check:'choice'},a=record(file,meta,opts);
+ const {id,...row}=lessons(o.library)[0];
+ row.mechanic='state';
+ const other=contractHash(row);
+ fs.writeFileSync(path.join(o.library,'lessons-v1',contractHash([row.project,row.source,row.mechanic])+'.json'),JSON.stringify({id:other,row}));
+ assert.deepEqual(lessons(o.library),[]);
+ const cli=(...args)=>runLessons([...args,'--library',o.library]);
+ assert.deepEqual(cli('history').map(x=>x.status),['CONFLICT','CONFLICT']);
+ cli('withdraw',other,'--reason','duplicate');
+ assert.deepEqual(lessons(o.library).map(x=>x.id),[a.id]);
+ cli('withdraw',a.id,'--reason','invalid-evidence');
+ assert.throws(()=>record(file,{...meta,mechanic:'day'},opts),/LESSON_WITHDRAWN/);
+ assert.equal(lessons(o.library).length,0);
+});
+
+test('S13 simultaneous manual and automatic registration share a project/source lock',async t=>{
+ const o=fixture(t),file=o.report(),meta={...o.profile,hypothesis:'판매 조건이 수입에 영향을 준다.',summary:'판매 조건에 따라 수입이 달라졌다.',retest:'가격별 수입을 비교한다.'};
+ const cli=fileURLToPath(new URL('../scripts/lessons.mjs',import.meta.url));
+ const manual=['record',file,o.write('meta.json',{...meta,mechanic:'state'}),'--check','choice'];
+ const auto=['collect',file,'--profile',o.write('profile.json',o.profile)];
+ const invoke=args=>new Promise(resolve=>{
+  execFile(process.execPath,[cli,...args,'--library',o.library,'--repo',o.repo],(err,out,stderr)=>resolve({code:err?.code??0,output:out+stderr}));
+ });
+ const results=await Promise.all([invoke(manual),invoke(auto)]);
+ assert.equal(results.filter(r=>r.code===0).length,1,JSON.stringify(results));
+ assert.match(results.find(r=>r.code!==0).output,/LESSON_SOURCE_CONFLICT/);
+ const history=runLessons(['history','--library',o.library]);
+ assert.equal(history.length,2);
+ assert.ok(history.every(r=>r.status==='ACTIVE'));
 });

@@ -9,7 +9,7 @@ import {executionState} from './task.mjs';
 import {lintExperiment} from './experiment.mjs';
 import {libraryPath} from './lib/reference-graph.mjs';
 import {patternConfidence} from './lib/pattern-confidence.mjs';
-import {checkMeta,lessons} from './lib/lesson-store.mjs';
+import {checkMeta,lessons,lessonHistory,withdrawLesson} from './lib/lesson-store.mjs';
 
 const read=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''));
 const text=s=>typeof s==='string'&&s.trim();
@@ -102,11 +102,13 @@ export function runLessons([cmd,...args]){
  for(let i=0;i<args.length;i++){
   if(!args[i].startsWith('--')){files.push(args[i]);continue;}
   const key=args[i].slice(2);
-  if(!['repo','library','profile','check','ac','type','genre','mechanic'].includes(key)||opts[key]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION');
+  if(!['repo','library','profile','check','ac','type','genre','mechanic','reason'].includes(key)||opts[key]||!args[i+1]||args[i+1].startsWith('--'))throw Error('INVALID_OPTION');
   opts[key]=args[++i];
  }
  const library=opts.library??libraryPath();
  const only=(...keys)=>Object.keys(opts).every(k=>k==='library'||keys.includes(k));
+ if(cmd==='withdraw'&&files.length===1&&only('reason'))return withdrawLesson(library,files[0],opts.reason);
+ if(opts.reason)throw Error('INVALID_OPTION');
  if(cmd==='pending'&&!files.length&&only())return pending(library);
  if(cmd==='resolve'&&files.length===1&&only())return resolveBatch(library,read(files[0]));
  if(cmd==='collect'&&files.length&&only('repo','profile')){
@@ -116,11 +118,11 @@ export function runLessons([cmd,...args]){
  }
  if(opts.profile)throw Error('INVALID_PROFILE_OPTION');
  if(cmd==='record'&&files.length===2&&!opts.genre&&!opts.mechanic)return record(files[0],read(files[1]),opts);
- if(['query','patterns'].includes(cmd)&&!files.length&&only('genre','mechanic')){
-  const rows=lessons(library).filter(r=>(!opts.genre||opts.genre===r.genre)&&(!opts.mechanic||opts.mechanic===r.mechanic));
+ if(['query','patterns','history'].includes(cmd)&&!files.length&&only('genre','mechanic')){
+  const rows=(cmd==='history'?lessonHistory(library):lessons(library)).filter(r=>(!opts.genre||opts.genre===r.genre)&&(!opts.mechanic||opts.mechanic===r.mechanic));
   return cmd==='patterns'?patternConfidence(rows):rows;
  }
- throw Error('lessons.mjs collect SOURCE.json ... [--profile FILE] | pending | resolve ANSWERS.json | record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | query | patterns [--genre ID] [--mechanic ID] [--library DIR]');
+ throw Error('lessons.mjs collect SOURCE.json ... [--profile FILE] | pending | resolve ANSWERS.json | record SOURCE.json META.json [--repo GAME] [--check choice | --ac AC2 [--type playtest|human]] | withdraw LESSON_ID --reason duplicate|invalid-evidence|misclassified|obsolete | history | query | patterns [--genre ID] [--mechanic ID] [--library DIR]');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{console.log(JSON.stringify(runLessons(process.argv.slice(2)),null,2));}

@@ -16,7 +16,7 @@ scripts/
   concept.mjs              컨셉에서 GDD와 작업 계획 생성
   references.mjs           레퍼런스 관계와 출처 등록
   setup-semantic.mjs       로컬 임베딩 모델 준비
-  lessons.mjs              교훈 수집·판정과 패턴 신뢰도 조회
+  lessons.mjs              교훈 수집·판정·이력 조회·철회와 패턴 신뢰도 조회
   experiment.mjs           실험·조사 자료 검사와 닫힌 실험 수집
   genre.mjs                장르 템플릿 생성과 전략 비교
   check-slice.mjs          컨셉 계획의 구현 단위 검사
