@@ -264,4 +264,4 @@ PROPOSED는 승인 대기 상태다. HYBRID가 위험도와 프로젝트 정책�
 - Parallel Studio는 Git 작업 트리 최대 3개, 독립 작업 계속 진행, 판단 요청 묶음, 일괄 통합을 제안한다. 로컬 커밋에 대한 승인도 필요하다.
 - 기본 모드에서는 계획과 카드를 검토한다. 외부 호출이 필요한 개별 카드 실행은 기존 HYBRID 예산 승인 절차를 따른다.
 
-각 작업은 prototype 아래 독립 구간에서 구현과 테스트를 함께 작성한다. 웹은 node:test, Godot 4는 SceneTree 스크립트를 사용한다. Godot 실행 파일은 godot 또는 HFGS_GODOT_BIN으로 지정한다. 성공한 경우에만 HFGS_PASS를 한 줄 출력하고 종료한다. 통합 작업에서 전체 모듈 테스트를 다시 실행한다. 실제 입력, 화면 증거와 사람의 경험 평가는 별도로 제출해야 한다.
+각 작업은 prototype 아래 독립 구간에서 구현과 테스트를 함께 작성한다. 웹은 node:test, Godot 4는 SceneTree 스크립트를 사용한다. [Godot 실행 파일](godot.md#godot-실행-파일-선택)은 GODOT_BIN, HFGS_GODOT_BIN, PATH의 godot 순으로 찾는다. 성공한 경우에만 HFGS_PASS를 한 줄 출력하고 종료한다. 통합 작업에서 전체 모듈 테스트를 다시 실행한다. 실제 입력, 화면 증거와 사람의 경험 평가는 별도로 제출해야 한다.

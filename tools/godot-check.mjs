@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Godot 프로젝트 검사. task.mjs의 수용 검사와 CI가 쓴다. Godot 실행 파일은 GODOT_BIN(또는 --godot)으로 받는다.
+// Godot 프로젝트 검사. task.mjs의 수용 검사와 CI가 쓴다. Godot 실행 파일은 --godot, GODOT_BIN, HFGS_GODOT_BIN 순서로 받는다.
 // 사용법: node tools/hfgs/godot-check.mjs <syntax|test|run|shot|all> [--project DIR] [--godot BIN] [--out DIR] [--require test/파일.gd ...]
 //   --require  test·all에서, 이 테스트 파일이 없으면 Godot을 띄우지 않고 실패한다(새 테스트를 만드는 작업의 red-first). 여러 번 쓸 수 있다
 //   syntax  --import로 클래스 캐시를 만든 뒤 scripts/·test/의 .gd를 하나씩 --check-only로 파싱한다.
@@ -13,6 +13,7 @@
 //   shot    Windows 격리 데스크톱 또는 현재 표시 장치(리눅스에서 없으면 xvfb-run)로 Movie Maker로 프레임 PNG를 남긴다. 사람이 보는 용도이고 픽셀 비교는 하지 않는다
 //   all     syntax + test + run (shot은 따로)
 // 종료 코드: 통과 0, 실패 1, 사용법·환경 오류 2.
+import {godotBinary} from './godot-bin.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -26,8 +27,8 @@ export const READY_MARK='HFGS_READY';
 export const GDUNIT_TOOL='res://addons/gdUnit4/bin/GdUnitCmdTool.gd';
 
 export function findGodot({godot,env=process.env}={}){
- const bin=godot??env.GODOT_BIN;
- if(!bin)throw Object.assign(Error('Godot 실행 파일을 모름: GODOT_BIN 환경변수나 --godot으로 지정할 것 (https://github.com/godotengine/godot/releases/tag/4.7.2-stable)'),{usage:true});
+ const bin=godotBinary({godot,env});
+ if(!bin)throw Object.assign(Error('Godot 실행 파일을 모름: GODOT_BIN 또는 HFGS_GODOT_BIN 환경변수나 --godot으로 지정할 것 (https://github.com/godotengine/godot/releases/tag/4.7.2-stable)'),{usage:true});
  if(!fs.existsSync(bin))throw Object.assign(Error(`Godot 실행 파일이 없음: ${bin}`),{usage:true});
  return bin;
 }

@@ -1,3 +1,4 @@
+import {godotBinary} from '../tools/godot-bin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -64,7 +65,7 @@ func _ready():
  assert.equal(report.focus.foreground_hits,0);
  assert.ok(fs.existsSync(path.join(report.dir,'capture.json')));
  console.log(report.resolution,report.count,report.markers,report.focus);
- const boot=takeShot(process.env.GODOT_BIN||'godot.exe',project,temp(t));
+ const boot=takeShot(godotBinary({fallback:'godot.exe'}),project,temp(t));
  assert.deepEqual(boot.problems,[]);
  assert.equal(boot.files.length,10);
 });

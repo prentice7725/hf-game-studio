@@ -1,3 +1,4 @@
+import {godotBinary} from '../tools/godot-bin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -119,7 +120,7 @@ test('generated web command fails closed before implementation, on skipped and b
 });
 
 test('Godot 4 slice uses a real headless SceneTree when available',t=>{
- const bin=process.env.HFGS_GODOT_BIN||process.env.GODOT_BIN||'godot';
+ const bin=godotBinary({fallback:'godot'});
  if(spawnSync(bin,['--version'],{timeout:15000}).error?.code==='ENOENT')return t.skip('Godot not installed');
  const opts=fixture(t),p=draft('3D 유품 정리사',opts).project;
  const [cmd,...args]=p.tasks[0].acceptance_commands[0];

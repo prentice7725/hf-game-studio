@@ -1,4 +1,5 @@
 // Windows real-frame verification. Never fall back to the interactive desktop.
+import {godotBinary} from './godot-bin.mjs';
 import {captureDir} from './storage-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ export function checkCapture(dir,{resolution,count,markers},focus){
  return {resolution,count:images.length,markers,focus};
 }
 
-export function capture(config,{bin=process.env.GODOT_BIN||'godot.exe',root=process.cwd(),boot=false}={}){
+export function capture(config,{bin=godotBinary({fallback:'godot.exe'}),root=process.cwd(),boot=false}={}){
  if(process.platform!=='win32')throw Error('WINDOWS_DESKTOP_REQUIRED');
  const {project,resolution,count,markers,outputEnv='HFGS_CAPTURE_DIR'}=config;
  if(typeof project!=='string'||!project||!/^([1-9]\d{1,4})x([1-9]\d{1,4})$/.test(resolution)||

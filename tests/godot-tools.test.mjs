@@ -229,11 +229,43 @@ test('--require: test/ 아래 .gd만 받고, 없는 테스트가 있으면 Godot
  for(const bad of ['scripts/rules/x.gd','test/x.json','../test/x.gd'])assert.throws(()=>missingRequired(dir,[bad]),/test\/ 아래의 \.gd/,bad);
  assert.deepEqual(parseArgs(['all','--require','test\\a_test.gd','--require','test/b_test.gd']).require,['test/a_test.gd','test/b_test.gd']);
  assert.throws(()=>parseArgs(['all','--require']),/값이 필요함/);
- const tool=path.join(STUDIO_ROOT,'tools','godot-check.mjs'),env={...process.env,GODOT_BIN:''};
+ const tool=path.join(STUDIO_ROOT,'tools','godot-check.mjs'),env={...process.env,GODOT_BIN:'',HFGS_GODOT_BIN:''};
  const r=spawnSync(process.execPath,[tool,'all','--require','test/rules/new_test.gd'],{cwd:dir,encoding:'utf8',env});
  assert.equal(r.status,1,r.stderr);
  assert.match(r.stderr,/FAIL require[\s\S]*test\/rules\/new_test\.gd/);
  assert.equal(spawnSync(process.execPath,[tool,'shot','--require','test/rules/have_test.gd'],{cwd:dir,encoding:'utf8',env}).status,2,'shot에는 쓸 수 없음');
  // 파일이 있으면 require는 통과하고 다음 단계(Godot 찾기)로 넘어간다: GODOT_BIN이 비어 사용법 오류(2)
  assert.equal(spawnSync(process.execPath,[tool,'all','--require','test/rules/have_test.gd'],{cwd:dir,encoding:'utf8',env}).status,2);
+});
+
+test('S19 Godot checks accept the slice alias and preserve explicit and canonical precedence',t=>{
+ const {bin}=fakeGodot(t),missing=bin+'-missing';
+ assert.equal(findGodot({env:{HFGS_GODOT_BIN:bin}}),bin);
+ assert.equal(findGodot({env:{GODOT_BIN:'',HFGS_GODOT_BIN:bin}}),bin);
+ assert.equal(findGodot({env:{GODOT_BIN:bin,HFGS_GODOT_BIN:missing}}),bin);
+ assert.equal(findGodot({godot:bin,env:{GODOT_BIN:missing,HFGS_GODOT_BIN:missing}}),bin);
+ assert.throws(()=>findGodot({env:{GODOT_BIN:missing,HFGS_GODOT_BIN:bin}}),/없음/);
+});
+
+test('S19 slice uses the project Godot when both variables are set',t=>{
+ const dir=godotProject(t),root='prototype/demo';
+ fs.mkdirSync(path.join(dir,root),{recursive:true});
+ for(const name of ['project.godot','state.gd','state.test.gd'])fs.writeFileSync(path.join(dir,root,name),'fixture');
+ const script=new URL('../scripts/check-slice.mjs',import.meta.url).href;
+ const code=`import {checkSlice} from ${JSON.stringify(script)};
+  process.exitCode=checkSlice(['godot','prototype/demo','state'],bin=>{
+   if(bin!==process.env.GODOT_BIN)throw Error('unexpected engine: '+bin);
+   return {status:0,stdout:'HFGS_PASS',stderr:''};
+  });`;
+ const r=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:dir,encoding:'utf8',
+  env:{...process.env,GODOT_BIN:'project engine',HFGS_GODOT_BIN:'alternate engine'}});
+ assert.equal(r.status,0,r.stderr);
+});
+
+test('S19 effects never fall back to PATH when the Godot alias is configured',t=>{
+ const dir=godotProject(t);
+ const env={...process.env,GODOT_BIN:'',HFGS_GODOT_BIN:path.join(dir,'missing-s19-engine'),PATH:''};
+ const r=spawnSync(process.execPath,[path.join(STUDIO_ROOT,'scripts/effects.mjs'),'check','shader'],{cwd:dir,env,encoding:'utf8'});
+ assert.equal(r.status,2,r.stderr);
+ assert.match(r.stderr,/missing-s19-engine/);
 });
