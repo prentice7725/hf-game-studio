@@ -36,15 +36,16 @@ test('Git snapshots keep committed changes, staging and pre-existing paths bound
   const id=verificationIdentity('nonexistent-fixture',state,(_,args)=>{
    calls.push(args);
    if(args[0]==='status')return status([...tracked,'? untracked.txt'],'main',oid);
+   if(args[0]==='ls-files')return '? untracked.txt\0';
    assert.deepEqual(args,['diff','--name-only','--no-renames','-z',base,'--']);
    return 'deleted.txt\0';
   });
   assert.equal(id,contractHash({head:oid,base,plan:'plan',files,criteria:{}}));
-  assert.deepEqual(calls.map(c=>c[0]),['status','diff']);
+  assert.deepEqual(calls.map(c=>c[0]),['status','ls-files','diff']);
  }
  let probes=0;
- verificationIdentity('nonexistent-fixture',state,()=>{probes++;return status([],'main',base);});
- assert.equal(probes,1);
+ verificationIdentity('nonexistent-fixture',state,(_,args)=>{probes++;return args[0]==='ls-files'?'':status([],'main',base);});
+ assert.equal(probes,2); // status plus index visibility, no diff
  classifyChanges('.',[],{git:()=>assert.fail('an empty change set does not need a tree listing')});
 });
 
@@ -58,4 +59,19 @@ test('Checkout identity is read together, including linked worktree metadata',()
  assert.equal(calls,1);
  assert.deepEqual(result,{top:'/a game',gitDir:'/project/.git/worktrees/a game',common:'/project/.git',head});
  assert.throws(()=>checkoutInfo('.',()=>'/project\n'),/INVALID_CHECKOUT/);
+});
+
+test('S16 old verification has no implicit trust for a newly hidden file',()=>{
+ const state={head,verify:{base:head},contract:{plan_sha256:'plan'},dirty_before:{},plan:{criteria_files:[]}};
+ const before=structuredClone(state);
+ const probe=entry=>verificationIdentity('.',state,(_,args)=>{
+  if(args[0]==='status')return status();
+  assert.deepEqual(args,['ls-files','-v','-z','--cached','--others','--exclude-per-directory=.gitignore']);
+  return entry+'\0';
+ });
+ assert.throws(()=>probe('? package.json'),/LOCAL_EXCLUDES_CHANGED/);
+ assert.throws(()=>probe('? unknown-local-file'),e=>e.message.includes('LOCAL_EXCLUDES_UNREADABLE')&&!e.message.includes('unknown-local-file'));
+ assert.throws(()=>probe('s package.json'),/GIT_INDEX_VISIBILITY/);
+ assert.equal(probe('H package.json'),contractHash({head,base:head,plan:'plan',files:{},criteria:{}}));
+ assert.deepEqual(state,before);
 });

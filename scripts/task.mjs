@@ -28,7 +28,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
-import {worktreeStatus} from './lib/git-state.mjs';
+import {worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
 import {spawnSync} from 'node:child_process';
@@ -700,6 +700,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.verify?.ok&&old.contract&&!restart)fail('이미 검증한 작업: task.mjs finish로 완료 조건을 확인하세요.');
  if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env,repo)}. 다시 열려면 --restart`);
  const initial=verificationSnapshot(repo,{},git);
+ if(old?.contract&&restart)assertLocalExcludes(old,initial.local_excludes_sha256);
  if(workerBase&&(initial?.head!==workerBase||initial.branch!==null))fail('WORKER_BASE_CHANGED');
  if(workerBase&&initial.dirty)fail('WORKER_DIRTY_BEFORE_START');
  const dirty=initial?.paths??dirtyPaths(repo,{git});
@@ -753,6 +754,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const state={...(tools_sha256?{tools_sha256}:{}),review_receipts:1,project_key:ownerKey(repo),...(!p.execution?{baseline_contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)}}:{}),...(board?{board}:{}),...(binding?{campaign:binding}:{}),
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
+  local_excludes_sha256:initial.local_excludes_sha256,
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.budget?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
  if(p.shared?.outputs.length){
@@ -973,14 +975,20 @@ export function changedFiles(repo,state,git=gitOut,snapshot=verificationSnapshot
  const changed=snapshot.paths.filter(f=>!Object.hasOwn(state.dirty_before??{},f)||state.dirty_before[f]!==nowHash[f]);
  return {changed,nowHash};
 }
+function assertLocalExcludes(state,digest){
+ if((state.local_excludes_sha256??null)!==digest)
+  fail('LOCAL_EXCLUDES_CHANGED: 로컬 제외 파일이 시작 시점과 다릅니다. 제외 규칙과 파일을 확인한 뒤 원상복구하고 재시도하세요.');
+}
 function verificationSnapshot(repo,state,git){
  const current=worktreeStatus(repo,git);
+ const local_excludes_sha256=localExcludesDigest(repo,git,current.untracked);
+ if(state.head)assertLocalExcludes(state,local_excludes_sha256);
  const base=state.head??current.head;
  // Status includes both index and worktree. When they differ, compare the
  // actual files to the original base, including commits since start.
  const tracked=current.tracked||base!==current.head
   ?git(repo,['diff','--name-only','--no-renames','-z',base,'--']).split('\0').filter(Boolean):[];
- return {...current,paths:[...new Set([...tracked,...current.untracked,...Object.keys(state.dirty_before??{})])].sort()};
+ return {...current,local_excludes_sha256,paths:[...new Set([...tracked,...current.untracked,...Object.keys(state.dirty_before??{})])].sort()};
 }
 function verificationDigest(state,head,files,criteria){
  const targets=state.plan.execution?.approvals;

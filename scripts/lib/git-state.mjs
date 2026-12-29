@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -45,6 +46,35 @@ export function worktreeStatus(repo,git){
  }
  if(!validHead(head)||!branch)throw Error('INVALID_WORKTREE_STATUS');
  return {head,branch:branch==='(detached)'?null:'refs/heads/'+branch,tracked,untracked,dirty:tracked||untracked.length>0};
+}
+
+// Compare Git's visible paths with the project ignore rules alone. Never add
+// locally excluded names or bytes to the review payload or task file.
+export function localExcludesDigest(repo,git,untracked){
+ const visible=new Set(untracked),hidden=[];
+ const entries=git(repo,['ls-files','-v','-z','--cached','--others','--exclude-per-directory=.gitignore']);
+ for(const entry of entries.split('\0')){
+  if(/^[a-zS] /.test(entry))throw Error('GIT_INDEX_VISIBILITY: git ls-files -v에서 skip-worktree 또는 assume-unchanged 설정 확인 필요');
+  if(entry.startsWith('? ')&&!visible.has(entry.slice(2)))hidden.push(entry.slice(2));
+ }
+ if(!hidden.length)return null;
+ const digest=crypto.createHash('sha256'),buffer=Buffer.allocUnsafe(65536);
+ try{
+  for(const name of hidden.sort()){
+   const file=path.join(repo,name),stat=fs.lstatSync(file);
+   const content=crypto.createHash('sha256');
+   if(stat.isSymbolicLink())content.update(fs.readlinkSync(file,{encoding:'buffer'}));
+   else if(stat.isFile()){
+    const fd=fs.openSync(file,'r');
+    try{
+     let n;
+     while((n=fs.readSync(fd,buffer,0,buffer.length,null))>0)content.update(buffer.subarray(0,n));
+    }finally{fs.closeSync(fd);}
+   }else throw Error('Unsupported entry');
+   digest.update(JSON.stringify([name,stat.mode,content.digest('hex')]));
+  }
+ }catch{throw Error('LOCAL_EXCLUDES_UNREADABLE: 로컬 제외 파일을 확인할 수 없습니다');}
+ return digest.digest('hex');
 }
 
 export function checkoutInfo(repo,git){

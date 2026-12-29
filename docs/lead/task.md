@@ -241,6 +241,14 @@ unset driveToken
 
 `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 정적 검사와 수용 검사가 모두 통과하고(정적 검사가 실패하면 리뷰 명령을 내지 않는다), 변경이 `scope.paths`(또는 `allow_out_of_scope`) 안에 있고, 검사 기준 파일(스키마·매니페스트·용어집·참조 이미지)이 바뀌지 않았으면 통과한다. 명령이 걸리지 않은 수용 기준은 "직접 확인"으로 표시되니 리드가 눈으로 보고 리뷰어에게도 맡긴다. 화면 검사가 남긴 스크린샷·프레임의 경로와 SHA-256은 작업 기록(`verify.evidence`)에 남고 출력 끝에 보이니, 보이는 모양은 그 파일을 열어 사람이 확인한다.
 
+### Git에서 보이지 않는 변경
+
+작업을 시작할 때와 검증본을 확인할 때 Git 인덱스와 로컬 제외 파일을 함께 검사한다. 계약이 없는 작업에도 적용한다. Git 설정, 파일, 기존 승인·검증 기록은 자동으로 변경하지 않는다.
+
+- `GIT_INDEX_VISIBILITY`가 나오면 `git ls-files -v`로 `S`(skip-worktree)와 소문자(assume-unchanged)를 확인한다. 실제로 변경하지 않았어도 해당 표시가 있으면 중단한다. 의도한 sparse checkout은 그대로 두고 전체 체크아웃에서 작업한다. 실수로 표시했다면 작업 내용을 보존하고 해당 경로에만 `git update-index --no-skip-worktree -- PATH` 또는 `git update-index --no-assume-unchanged -- PATH`를 적용한 뒤 변경 내용을 확인한다.
+- `.git/info/exclude`나 전역 제외 규칙으로만 숨은 파일은 시작할 때 경로·모드·내용의 합산 SHA-256만 기록한다. 프로젝트의 `.gitignore`로 제외한 빌드 산출물은 이 비교에서 제외한다. `LOCAL_EXCLUDES_CHANGED`는 추가·수정·삭제가 감지됐다는 뜻이다. `git check-ignore -v -- PATH`로 적용 규칙을 확인하고 변경분을 별도 보관한 뒤 시작 상태를 복원한다. `LOCAL_EXCLUDES_UNREADABLE`이면 읽기 권한이나 중첩 저장소를 확인한다.
+- 이 지문이 없는 이전 기록은 로컬 제외 파일이 없을 때 그대로 이어 쓴다. 파일이 있으면 기존 기록만으로 당시 상태를 증명할 수 없어 중단한다. 파일을 임의로 삭제하거나 기록을 고치지 않는다. 원래 검증 상태를 확인하고 복원했다면 중단된 명령부터 재시도한다.
+
 ## 검사 규칙
 
 - **검사 기준은 범위 밖에.** `schema`, `assets_manifest`, 정적 검사의 설정 파일, `glossary`, 화면 시나리오(`screenshot.steps`), `asset_pipeline.reference_image`와 `reference_images`의 각 경로는 `scope.paths`에 둘 수 없고, verify에서 바뀌었으면 실패한다. 기준을 고쳐야 하면 사용자와 상의해 별도 작업으로 한다.
