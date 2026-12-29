@@ -39,6 +39,10 @@ node "$HFGS/scripts/consult.mjs" review --task "$taskId"
 
 리뷰 CLI의 준비 시간은 기본 30초이며 `HFGS_PROBE_TIMEOUT_SECONDS`로 1~60초를 지정한다. 설정값이 없으면 Codex MCP 목록 조회만 최초 조회와 비활성화 후 재확인에 각각 최대 90초를 허용한다. 어느 쪽이든 시간 초과 시 리뷰를 시작하지 않는다. 준비·인증 사전 검사와 요청 파일 작성 실패는 예산을 쓰지 않는다. CLI가 시작된 뒤 원격 전송 여부를 알 수 없으면 실패도 한 번으로 센다. 자동 재시도 역시 별도 시도다.
 
+새 리뷰 응답은 판정, 요약, 확신도, 차단 항목과 지적 목록을 요청한 형식과 대조한다. 검토자가 지적에 처분을 미리 붙이거나 필수 항목을 누락하면 `INVALID_REVIEW_RESULT` 또는 `INVALID_REVIEW_BLOCKERS`로 중단한다. 기존에 저장한 보고서에 새 응답 형식 검사를 소급 적용하지 않는다.
+
+카드와 프로젝트의 호출 장부는 유효한 보고서를 저장한 뒤에만 `completed`로 집계한다. 검토 중 저장소 변경, 잘못된 응답, 보고서 저장 오류는 전송 후 실패로 집계한다. 저장 오류로 자동 재전송하지 않는다. 먼저 저장 공간과 보고서 경로, 쓰기 권한을 확인하고, 기존 검증본에 대해 `finish`와 `preflight`로 남은 조건을 확인한다. 추가 시도는 기존 승인 범위와 잔여 예산 안에서만 가능하다. 일회성 발송 동의와 보완 한도는 자동 복구되지 않는다.
+
 - `blocker`(Critical)와 `major`는 수정 후 verify와 독립 리뷰를 다시 실행한다. 오탐은 재현 근거와 함께 `dismissed` 또는 `contract_misread`를 기록한다. 차단된 수용 기준이 남으면 완료할 수 없다.
 - `minor`는 리드가 판단한다. 수정하면 `act`, 후속 작업이면 `noted` 또는 근거가 있는 `consider`를 쓴다. `nit`는 미처분이어도 후속 목록에 자동 등록한다. PASS라도 기존 증거·승인 조건이 모두 충족되어야 finish가 DONE을 반환한다.
 
@@ -187,4 +191,4 @@ node "$consult" budget-status "${target[@]}"
 ## 한계와 MCP
 
 - **작업 트리 비교의 한계:** 추적 파일은 git status와 diff로만 비교한다. assume-unchanged나 clean 필터로 git이 숨기는 변경은 잡지 못한다. 실수를 잡는 장치이지 의도적 우회를 막는 장치가 아니다.
-- **MCP:** Codex는 사용자 설정의 MCP 서버(asset_pipeline 등)를 모두 끄고 부른다. Claude는 읽기 도구(Read, Glob, Grep)만 주고 MCP·셸·편집을 막아 부른다. agy는 실행 단위로 끌 수 없어 켜진 서버를 경고한다. 쓰기 도구가 있는 서버는 `agy mcp disable`로 꺼 두는 편이 안전하다.
+- **MCP:** Codex는 사용자 설정의 MCP 서버(asset_pipeline 등)를 모두 끄고 부른다. Claude는 읽기 도구(Read, Glob, Grep)만 주고 MCP·셸·편집을 막아 부른다. agy는 발송 전 `agy mcp list`를 실행한다. 시간 초과, 조회 실패, 알 수 없는 출력은 `AGY_MCP_UNVERIFIED` 또는 작업 카드 검토의 `AGY_DELEGATION_UNVERIFIED`로 중단한다. CLI 버전과 터미널에서의 목록 출력을 확인한다. 실행 단위로 서버를 끌 수 없어 작업 카드가 없는 일반 호출에서는 활성 서버를 경고하고 작업 카드 검토에서는 전결 유무와 관계없이 차단한다. 쓰기 도구가 있는 서버는 `agy mcp disable`로 꺼 두는 편이 안전하다.

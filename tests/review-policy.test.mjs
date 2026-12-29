@@ -697,3 +697,28 @@ test('M19.7 Codex repeated prepare across processes holds one rejected request u
  assert.equal(policy('history').consents.length,1);
  assert.equal(manage(p,'history').calls.length,0);
 });
+
+test('S14 discarded, malformed and unsaved responses consume calls without completing a review',t=>{
+ const {repo,env,input,p,enable,home}=fixture(t);
+ enable({...spec,per_task:5});
+ const opts={repo,env,host:'codex'},file=path.join(repo,'out.txt');
+ start(input,opts);fs.writeFileSync(file,'working');
+ assert.ok(verify(input,opts).ok);
+ const args={...reviewInputFromTask('one',{env}),automatic:true};
+ const ok={summary:'ok',confidence:'high',verdict:'pass',blocking_criteria:[],findings:[]};
+ const run=(invoke,dir)=>review(args,{env,invoke,dir});
+ const status=()=>manage(p,'history').calls.map(c=>c.status);
+ assert.throws(()=>run(()=>{fs.writeFileSync(file,'other');return {result:ok};}),/저장소가 바뀜/);
+ fs.writeFileSync(file,'working');
+ assert.deepEqual(status(),['failed']);
+ const occupied=path.join(home,'output');
+ assert.throws(()=>run(()=>{fs.writeFileSync(occupied,'keep');return {result:ok};},occupied),/EEXIST|REVIEW_REPORT/);
+ assert.equal(fs.readFileSync(occupied,'utf8'),'keep');
+ assert.deepEqual(status(),['failed','failed']);
+ assert.throws(()=>run(()=>({result:{...ok,findings:[{severity:'major',disposition:'dismissed'}]}})),/INVALID_REVIEW_RESULT/);
+ assert.deepEqual(status(),['failed','failed','failed']);
+ assert.equal(finish(input,opts).done,false);
+ assert.equal(run(()=>({result:ok})).report.verdict,'pass');
+ assert.deepEqual(status(),['failed','failed','failed','completed']);
+ assert.equal(finish(input,opts).status,'DONE');
+});

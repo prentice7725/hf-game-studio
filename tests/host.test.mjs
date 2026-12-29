@@ -131,10 +131,10 @@ test('리뷰: 작성자는 리드 호스트, 리뷰어는 다른 계열. Codex �
  const dir=gameRepo();
  fs.writeFileSync(path.join(dir,'a.txt'),'two\n');
  const seen=[];
- const invoke=adapter=>{seen.push(adapter.name);return {result:{recommended_verdict:'pass',summary:'ok',confidence:'high',blocking_criteria:[],findings:[]},redacted:0};};
+ const invoke=adapter=>{seen.push(adapter.name);return {result:{verdict:'pass',summary:'ok',confidence:'high',blocking_criteria:[],findings:[]},redacted:0};};
  const base={repo:dir,base:'HEAD',criteria:['AC1: x']};
  const by=(host,env={})=>review({...base,host},{invoke,dir:tmp(),env}).report;
- let r=by('claude');assert.equal(r.author,'claude');assert.equal(r.adapter,'codex');
+ let r=by('claude');assert.equal(r.verdict,'pass');assert.equal(r.author,'claude');assert.equal(r.adapter,'codex');
  r=by('codex');assert.equal(r.author,'codex');assert.equal(r.adapter,'claude');
  r=by('gemini');assert.equal(r.author,'gemini');assert.equal(r.adapter,'codex');
  // agy 리드는 어떤 모델을 돌렸는지 적어야 한다(agy는 Claude도 돌린다).

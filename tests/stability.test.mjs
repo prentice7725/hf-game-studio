@@ -114,7 +114,7 @@ for(const contract of [true,false])test('S2 no partial base, no unrelated edits 
  review({...z,host:'claude',reviewer:'codex',model:'gpt-6.1-sol'},{env:a.env,dir:path.join(a.env.HFGS_HOME,'reviews'),invoke:(_,{prompt})=>{
   assert.ok(JSON.parse(prompt).instructions.some(s=>s.includes('Check the boundaries')));
   seen=prompt;
-  return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};
+  return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
  }});
  assert.ok(seen.includes('MARKER')&&!seen.includes('SYNTHETIC_PRIVATE'));
 });
