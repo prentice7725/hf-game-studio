@@ -84,7 +84,7 @@ test('--ui: 프로젝트 토큰으로 생성하고 사용자 변경을 보존한
 test('--godot: installGodot은 godot-tools.test.mjs에서 본다. 여기서는 plan()이 templates/godot을 기본 설치에 넣지 않는지만 확인',()=>{
  const repo=gitRepo(),done=install(repo,{log:()=>{}});
  assert.ok(!done.some(f=>f==='project.godot'||f.startsWith('scenes/')));
- assert.ok(done.includes('tools/hfgs/godot-check.mjs')&&done.includes('tools/hfgs/godot-addons.mjs'),'검사 도구는 기본 설치');
+ assert.ok(done.includes('tools/hfgs/godot-bin.mjs')&&done.includes('tools/hfgs/godot-check.mjs')&&done.includes('tools/hfgs/godot-addons.mjs'),'검사 도구는 기본 설치');
 });
 
 test('toolDrift: setup 직후에는 없고, 옛 도구·빠진 도구는 알리며, 줄 끝 문자 차이는 같은 것으로 본다',async()=>{

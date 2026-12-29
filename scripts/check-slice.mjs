@@ -1,4 +1,5 @@
 // Executed only by the approved task runner, in the game checkout.
+import {godotBinary} from '../tools/godot-bin.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -20,7 +21,7 @@ export function checkSlice([engine,root,key,...dependencies],spawn=spawnSync){
  delete env.NODE_TEST_CONTEXT;
  for(const k of keys){
   const test=k+'.test.'+ext;
-  const r=spawn(godot?process.env.HFGS_GODOT_BIN||process.env.GODOT_BIN||'godot':process.execPath,
+  const r=spawn(godot?godotBinary({env,fallback:'godot'}):process.execPath,
    godot?['--headless','--path',root,'--script','res://'+test]:['--test','--test-reporter=tap',root+'/'+test],
    {env,encoding:'utf8',windowsHide:true,timeout:60000});
   if(r.error||r.status===null)throw r.error??Error('TEST_UNAVAILABLE');

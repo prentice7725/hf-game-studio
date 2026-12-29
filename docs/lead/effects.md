@@ -4,7 +4,7 @@
 
 **읽을 때:** shader, vfx, motion 요청을 받아 샘플을 보여 주거나 프로젝트에 적용할 때.
 
-HFGS는 메인 스킬 루트다. 리드가 내부 도구를 직접 실행한다. 환경변수 GODOT_BIN 또는 PATH의 godot을 사용한다. 기본 샘플은 Godot 4.7용이며 게임별 설계와 별개다.
+HFGS는 메인 스킬 루트다. 리드가 내부 도구를 직접 실행한다. [Godot 실행 파일](godot.md#godot-실행-파일-선택)은 GODOT_BIN, HFGS_GODOT_BIN, PATH의 godot 순으로 찾는다. 기본 샘플은 Godot 4.7용이며 게임별 설계와 별개다.
 
 | 요청 | KIND | 기본 파일 |
 |---|---|---|

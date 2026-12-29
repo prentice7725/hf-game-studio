@@ -1,3 +1,4 @@
+import {godotBinary} from '../tools/godot-bin.mjs';
 import {homeDir} from '../tools/storage-paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -44,7 +45,7 @@ renderer/rendering_method="gl_compatibility"
 `);
   const args=[...(check?['--headless']:[]),'--path',dir,'--log-file',path.join(dir,'render.log'),
    '--quit-after','60','--script','preview.gd','--',kind,mode];
-  const result=godot(process.env.GODOT_BIN||'godot',args,{project:dir,timeoutMs:30000});
+  const result=godot(godotBinary({fallback:'godot'}),args,{project:dir,timeoutMs:30000});
   const log=path.join(dir,'render.log');
   const output=result.output+(fs.existsSync(log)?fs.readFileSync(log,'utf8'):'');
   if(result.status!==0||!output.includes('HF_EFFECT_OK '+kind)||/ERROR:/.test(output))
