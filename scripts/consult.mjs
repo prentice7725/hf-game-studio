@@ -382,7 +382,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const authorFamily=taskState&&taskState.plan.execution.review==='independent'?(familyOf(null,authorModel)??'unknown'):familyOf(author,authorModel);
  if(!authorFamily)fail(`작성자 계열을 알 수 없음: ${author}${authorModel?' '+authorModel:''}`);
  if(authorFamily===reviewerFamily&&taskState?.plan.execution.review!=='independent')fail(`리뷰어(${reviewer}${reviewerModel?' '+reviewerModel:''})가 작성자(${author}${authorModel?' '+authorModel:''})와 같은 계열: 다른 계열을 고를 것`);
- if(preflight&&!taskState)fail('PREFLIGHT_REQUIRES_VERIFIED_TASK');
+ if(preflight&&!scopedState)fail('PREFLIGHT_REQUIRES_VERIFIED_TASK');
  const hash=preflight&&evidenceFile&&!evidenceApproval?fileHash(evidenceFile):evidenceApproval;
  const evidence=approvedEvidence(evidenceFile,hash,taskState,reviewer,options,env,source);
  if(grant)permittedEvidence(grant,evidence);
@@ -390,6 +390,13 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const prepare=state=>projectBundle(state,grant,home,git,env,evidence);
  const verified=scopedState?prepare(scopedState):null;
  const readiness=()=>{
+  if(legacyState){
+   const info=bundleSummary(verified);
+   return {...info,verification_id:legacyState.verify.id,reviewer,model:reviewerModel,
+    external:{checks:verified.payload.checks.length,passed:verified.payload.checks.filter(c=>c.exit_code===0).length,
+     check_map:verified.payload.checks,files:0,images:0,frames:[],bytes:0,manifest_sha256:null,transfer_approved:false},
+    missing:info.bundle_ready?[]:[bundleError(info)],ready:info.bundle_ready};
+  }
   const review=matchingReview(taskState,reportsDir(env));
   const summary=evidenceSummary(taskState,reviewer,reviewerModel,evidence,!!evidenceApproval,!!parent,
    {review,approvals:projectApprovals(taskState,home)});
@@ -458,7 +465,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   ...(scopedState?.plan.static_off?['Automatic static checks were disabled. Account for missing coverage.']:[])
  ];
  const basePrompt=bundle?JSON.stringify({instructions:REVIEW_ORDERS.map(line=>line===WORKSPACE_ORDER?'Inspect every supplied file and patch. Do not access the workspace. controller_checks.criteria lists the exact AC IDs assigned to each acceptance check. An empty list is not AC evidence. Labels describe the tool only. command_sha256 identifies the local command. A zero exit code confirms execution success, not assertion coverage. Commands and raw output are intentionally private.':line),
-  ...(controllerNotes.length?{controller_notes:controllerNotes}:{}),task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,controller_checks:sharedChecks,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
+  ...(controllerNotes.length?{controller_notes:controllerNotes}:{}),task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. read_only entries are unchanged context, not edits. binary entries contain metadata only. Their contents were NOT reviewed. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,controller_checks:sharedChecks,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
  const pairTask='Map frames in order by id, pair, role, scene, viewport and ac. Reference is an alternative only. Compare current to adopted. Check whether the adopted content, labels and interaction guidance remain visible in current. If comparison evidence is missing use decision and EVIDENCE_MISSING for the affected AC and pair.';
  const scoped=parent?{parent,needs:request.needs,manifest_sha256:evidence.manifest_sha256,frames:evidence.frames}:null;
  const rawPrompt=parent?JSON.stringify({task:'Reassess only the requested comparisons. Return pass only if every comparison is resolved. '+pairTask,
@@ -479,6 +486,8 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
    findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
   if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
+  const unreviewed=report.bundle_manifest?.included?.filter(x=>x.binary||x.approved_png).map(x=>x.file);
+  if(unreviewed?.length)report.binary_notice={status:'내용 미검토',files:unreviewed};
   report.backlog=followUps(report);
   if(scopedState?.review_receipts&&!parent)sealReview(home,report);
   return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
@@ -659,6 +668,7 @@ function print(report,file,warnings=[]){
  for(const w of warnings)console.error('경고: '+w);
  if(['review','review-supplement'].includes(report.kind)){
   console.log(`판정: ${report.verdict}${report.advisory?' (근거가 부족해도 redo는 완료를 차단함)':''}, 확신: ${report.confidence}`);
+  if(report.binary_notice)console.log('바이너리 내용 미검토',report.binary_notice.files.join(', '));
   console.log(report.summary);
   for(const b of report.blocking_criteria??[])if(validBlocker(b))
    console.log(b.criterion+' ['+b.category+(b.pair?' P'+b.pair:'')+'] '+b.description);

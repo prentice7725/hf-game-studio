@@ -131,3 +131,13 @@ test('Claude failures do not echo stream data or stderr and nonzero exit cannot 
    });
  }
 });
+
+test('S20 comparisons and calls survive transport while assigned secrets remain masked',()=>{
+ for(const code of ['token == current','token = getUser(readId())','password === candidate','let token = getToken()','secret = vault.read(key)','token = await store.getToken(user)','token = build(password = "private-value")']){
+  const out=redactText(code);
+  if(code.includes('private-value'))assert.doesNotMatch(out,/private-value/);
+  else assert.equal(out,code);
+ }
+ for(const code of ['password = actual-secret','token="plain text"','{"token":"abc()"}','key = getToken("sk_live_abcdefghijklmnop")'])
+  assert.doesNotMatch(redactText(code),/actual-secret|plain text|abc\(\)|abcdefghijklmnop/);
+});

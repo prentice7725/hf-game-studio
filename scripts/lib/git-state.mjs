@@ -50,12 +50,17 @@ export function worktreeStatus(repo,git){
 
 // Compare Git's visible paths with the project ignore rules alone. Never add
 // locally excluded names or bytes to the review payload or task file.
-export function localExcludesDigest(repo,git,untracked){
+export function localExcludesDigest(repo,git,untracked,{legacy=false}={}){
  const visible=new Set(untracked),hidden=[];
  const entries=git(repo,['ls-files','-v','-z','--cached','--others','--exclude-per-directory=.gitignore']);
  for(const entry of entries.split('\0')){
   if(/^[a-zS] /.test(entry))throw Error('GIT_INDEX_VISIBILITY: git ls-files -v에서 skip-worktree 또는 assume-unchanged 설정 확인 필요');
-  if(entry.startsWith('? ')&&!visible.has(entry.slice(2)))hidden.push(entry.slice(2));
+  if(!entry.startsWith('? '))continue;
+  const name=entry.slice(2);
+  if(visible.has(name))continue;
+  if(!legacy&&(name==='.claude/settings.local.json'||path.posix.basename(name)==='.DS_Store')&&
+     fs.lstatSync(path.join(repo,name),{throwIfNoEntry:false})?.isFile())continue;
+  hidden.push(name);
  }
  if(!hidden.length)return null;
  const digest=crypto.createHash('sha256'),buffer=Buffer.allocUnsafe(65536);

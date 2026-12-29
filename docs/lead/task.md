@@ -39,6 +39,8 @@ STUDIO 작업에서 검사를 먼저 마쳤다면 `finish`의 `studio_command`�
 
 ## 작업 파일 작성
 
+검토자가 변경되지 않은 파일을 읽어야 하면 [읽기 전용 관련 파일](consult.md#읽기-전용-관련-파일과-바이너리)을 작업 파일의 `review_context`에 별도로 지정한다. 쓰기 범위는 늘어나지 않는다.
+
 `kind`를 고르고([SKILL.md](../../SKILL.md)의 작업 종류 표) `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…), 종류별 검사 입력(`schema`, `assets_manifest`, `screenshot`, `asset_pipeline`), `acceptance_map`(`"@auto"`는 자동 검사 전부), 읽을 문서 섹션(`context_sections`)을 적는다. 타입 검사·린트처럼 작업과 상관없이 언제나 통과해야 하는 검사는 `acceptance_commands`가 아니라 `static_commands`에 적는다(아래 "시작"). 화면을 바꾸는 작업(web-prototype, godot-scene)은 화면 검사가 있어야 한다: web-prototype은 `screenshot`, godot-scene은 `acceptance_commands`의 `godot-playtest.mjs`나 `godot-check.mjs shot`. 없으면 plan이 `VISUAL_CHECK_REQUIRED`로 거절한다. 화면이 바뀌지 않는 작업(규칙 함수만 고침)은 `no_visual_check`에 이유를 적는다. 이유는 리뷰어에게 넘어간다. 다른 작업의 결과를 읽는 작업은 `after`에 그 작업의 `task_id`를 적는다(웨이브를 나눌 때 쓴다, [waves.md](waves.md)). 예시는 `$HFGS/examples/tasks/`. 작업 파일과 작업 중 메모는 게임 저장소 밖(예: `~/.hf-game-studio/` 아래)이나 `.gitignore`된 곳에 둔다(저장소 안 문서에 적으면 범위 밖 변경이 된다). 범위 안 파일 곁에 Godot이 만드는 `.uid`·`.import`는 따로 적지 않아도 범위로 본다. Godot 작업이 데이터도 고치면 `schema`와 `expect`를 적는다. 데이터 검사(`validate-data.mjs --expect`)가 자동으로 만들어진다. 글자 값의 `--expect`를 `acceptance_commands`에 손으로 쓰면 따옴표가 셸에서 벗겨진다.
 
 ## 시작(start)이 하는 일과 거절 코드
@@ -247,12 +249,14 @@ unset driveToken
 
 `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 정적 검사와 수용 검사가 모두 통과하고(정적 검사가 실패하면 리뷰 명령을 내지 않는다), 변경이 `scope.paths`(또는 `allow_out_of_scope`) 안에 있고, 검사 기준 파일(스키마·매니페스트·용어집·참조 이미지)이 바뀌지 않았으면 통과한다. 명령이 걸리지 않은 수용 기준은 "직접 확인"으로 표시되니 리드가 눈으로 보고 리뷰어에게도 맡긴다. 화면 검사가 남긴 스크린샷·프레임의 경로와 SHA-256은 작업 기록(`verify.evidence`)에 남고 출력 끝에 보이니, 보이는 모양은 그 파일을 열어 사람이 확인한다.
 
+준비 변경을 작업 시작 후 커밋했다면 `verify TASK.json --base <준비 커밋>`으로 범위 검사와 리뷰의 기준을 함께 옮긴다. 시작 커밋에서 이어져 현재 HEAD에 포함된 커밋만 가능하다. 건너뛰는 차이에 작업 범위·추가 허용 경로·검사 기준·읽기 전용 관련 파일이 있으면 거절한다. 준비 커밋 이후 범위 밖 변경은 그대로 검사한다.
+
 ### Git에서 보이지 않는 변경
 
 작업을 시작할 때와 검증본을 확인할 때 Git 인덱스와 로컬 제외 파일을 함께 검사한다. 계약이 없는 작업에도 적용한다. Git 설정, 파일, 기존 승인·검증 기록은 자동으로 변경하지 않는다.
 
 - `GIT_INDEX_VISIBILITY`가 나오면 `git ls-files -v`로 `S`(skip-worktree)와 소문자(assume-unchanged)를 확인한다. 실제로 변경하지 않았어도 해당 표시가 있으면 중단한다. 의도한 sparse checkout은 그대로 두고 전체 체크아웃에서 작업한다. 실수로 표시했다면 작업 내용을 보존하고 해당 경로에만 `git update-index --no-skip-worktree -- PATH` 또는 `git update-index --no-assume-unchanged -- PATH`를 적용한 뒤 변경 내용을 확인한다.
-- `.git/info/exclude`나 전역 제외 규칙으로만 숨은 파일은 시작할 때 경로·모드·내용의 합산 SHA-256만 기록한다. 프로젝트의 `.gitignore`로 제외한 빌드 산출물은 이 비교에서 제외한다. `LOCAL_EXCLUDES_CHANGED`는 추가·수정·삭제가 감지됐다는 뜻이다. `git check-ignore -v -- PATH`로 적용 규칙을 확인하고 변경분을 별도 보관한 뒤 시작 상태를 복원한다. `LOCAL_EXCLUDES_UNREADABLE`이면 읽기 권한이나 중첩 저장소를 확인한다.
+- `.git/info/exclude`나 전역 제외 규칙으로만 숨은 파일은 시작할 때 경로·모드·내용의 합산 SHA-256만 기록한다. 숨김 파일 중 루트의 `.claude/settings.local.json`과 각 폴더의 `.DS_Store` 일반 파일은 제외한다. 추적 중인 파일이나 심볼릭 링크에는 이 예외를 적용하지 않는다. 이전 합산 지문에 호스트 파일이 포함돼 있다면 원래 지문과도 대조한다. 이미 바뀐 파일을 분리해 검증할 수 없는 옛 지문은 원상복구가 필요하다. 프로젝트의 `.gitignore`로 제외한 빌드 산출물은 이 비교에서 제외한다. `LOCAL_EXCLUDES_CHANGED`는 추가·수정·삭제가 감지됐다는 뜻이다. `git check-ignore -v -- PATH`로 적용 규칙을 확인하고 변경분을 별도 보관한 뒤 시작 상태를 복원한다. `LOCAL_EXCLUDES_UNREADABLE`이면 읽기 권한이나 중첩 저장소를 확인한다.
 - 이 지문이 없는 이전 기록은 로컬 제외 파일이 없을 때 그대로 이어 쓴다. 파일이 있으면 기존 기록만으로 당시 상태를 증명할 수 없어 중단한다. 파일을 임의로 삭제하거나 기록을 고치지 않는다. 원래 검증 상태를 확인하고 복원했다면 중단된 명령부터 재시도한다.
 
 ## 검사 규칙

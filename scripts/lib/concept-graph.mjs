@@ -49,10 +49,28 @@ function negated(before){
  if(/(?:^|[^\p{L}\p{N}_])비$/u.test(before))return true;
  const words=before.toLowerCase().trimEnd().split(/\s+/).slice(-7).reverse();
  for(const word of words){
-  if(/^(?:no|without|exclude|excluding)$/.test(word))return true;
+  if(/^(?:no|without|exclude|excludes|excluding|avoid|avoids|avoiding|neither|nor)$/.test(word))return true;
   if(!/^[a-z]+(?:-[a-z]+)*$/.test(word)||/^(?:but|with|and|or|yet|while|instead|then|plus|include|includes|featuring|has|using|to|for|that|where)$/.test(word))break;
  }
  return false;
+}
+
+// English genre names are tokens, including the inflections previously
+// represented by stems. Keep Korean particles attached to the preceding word.
+const variants={
+ mercenar:'mercenar(?:y|ies)',farm:'farm(?:s|er|ers|ing)?',
+ deckbuild:'deckbuild(?:er|ers|ing)?','deck.build':'deck[ -]build(?:er|ers|ing)?',
+ rogue:'rogue(?:like|lite)?s?',explor:'explor(?:e|es|er|ers|ing|ation)',
+ puzzle:'puzzles?',platformer:'platformers?',expedition:'expeditions?'
+};
+function genreMatch(text,genre){
+ const pattern=genre.match.split('|').map(term=>/^[a-z]/i.test(term)
+  ?'\\b(?:'+(variants[term]??term)+')\\b':term).join('|');
+ return [...text.matchAll(new RegExp(pattern,'gi'))].some(hit=>!negativeHit(text,hit));
+}
+function negativeHit(text,hit){
+ const before=text.slice(0,hit.index),after=text.slice(hit.index+hit[0].length);
+ return negated(before)||/^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
 }
 
 function mentions(text,m){
@@ -60,10 +78,7 @@ function mentions(text,m){
  for(const term of m.terms){
   const pattern=/^[a-z]/.test(term)?'\\b'+term+'\\b':term;
   for(const hit of text.matchAll(new RegExp(pattern,'gi'))){
-   const before=text.slice(0,hit.index),after=text.slice(hit.index+hit[0].length);
-   const negative=negated(before)||
-    /^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
-   hits.push({term,negative});
+   hits.push({term,negative:negativeHit(text,hit)});
   }
  }
  return hits;
@@ -78,7 +93,7 @@ export function infer(spec,k=knowledge,index=null){
   if(spec[key]!==undefined&&(!Array.isArray(spec[key])||!spec[key].every(v=>typeof v==='string'&&v.trim())))fail('INVALID_LIST: '+key);
  }
  const text=spec.concept.trim(),issues=[],warnings=[],assumptions=[];
- const pick=(list,key)=>spec[key]===undefined?list.filter(x=>new RegExp(x.match,'i').test(text))
+ const pick=(list,key)=>spec[key]===undefined?list.filter(x=>key==='genres'?genreMatch(text,x):new RegExp(x.match,'i').test(text))
   :unique(spec[key]).map(id=>list.find(x=>x.id===id)??fail('UNKNOWN_'+key+': '+id));
  const genres=pick(k.genres,'genres');
  const query=index&&retrieve(index,spec,genres.map(g=>g.id));

@@ -19,7 +19,7 @@ import {cardBudget} from './lib/supplement-budget.mjs';
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
-import {projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
+import {projectBundle,bundleSummary,bundleError,validateReviewContext} from './lib/review-bundle.mjs';
 import {checkOnlyChange,reuseReview} from './lib/review-reuse.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
@@ -498,6 +498,10 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  const st=staticPlan(input,kind,{repo});
  if(execution&&kind.pipeline&&!Object.values(execution.evidence).some(types=>types.includes('human')))fail('HUMAN_EVIDENCE_REQUIRED: 애셋 채택은 사용자 확인 필요');
  const criteria=criteriaFiles(input,kind,st.config);
+ if(input.review_context!==undefined){
+  validateReviewContext(repo,input.review_context,[...input.scope.paths,...(input.allow_out_of_scope??[])]);
+  for(const name of input.review_context)if(!criteria.includes(name))criteria.push(name);
+ }
  const shared=sharedPlan(repo,input);
  if(shared)for(const file of shared.criteria)if(!criteria.includes(file))criteria.push(file);
  if(execution?.sources){
@@ -590,6 +594,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  }
  // 예전 표기(owner: claude)는 리드를 뜻한다.
  const planned={...(input.design_context?{design_context:input.design_context}:{}),...(shared?{shared}:{}),...(input.wave_role?{wave_role:input.wave_role}:{}),task_id:input.task_id,kind:input.kind,...(execution?{execution,...(execution.mode==='STUDIO'?{team:planTeam(input,role,r=>roleDirectives(r,root))}:{})}:{team:planTeam(input,role,r=>roleDirectives(r,root))}),owner:!kind.owner||kind.owner==='claude'?'lead':kind.owner,...(writer?{writer}:{}),...(leadWrites?{lead_writes:true}:{}),host,objective:input.objective,
+  ...(input.review_context?{review_context:input.review_context}:{}),
   scope:input.scope.paths,allow_out_of_scope:input.allow_out_of_scope??[],success_criteria:input.success_criteria,criteria_files:criteria,
   reading,rules,static_commands:st.commands,...(st.off?{static_off:st.off}:{}),acceptance_commands:commands,...(map?{acceptance_map:map}:{}),
   ...(input.change_profile?{change_profile:input.change_profile}:{}),...(after?.length?{after}:{}),...(limit!==undefined?{check_timeout_minutes:limit}:{}),...(str(input.no_visual_check)?{no_visual_check:input.no_visual_check.trim()}:{}),...(write?{write_brief:write}:{})};
@@ -701,7 +706,11 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.verify?.ok&&old.contract&&!restart)fail('이미 검증한 작업: task.mjs finish로 완료 조건을 확인하세요.');
  if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env,repo)}. 다시 열려면 --restart`);
  const initial=verificationSnapshot(repo,{},git);
- if(old?.contract&&restart)assertLocalExcludes(old,initial.local_excludes_sha256);
+ if(p.review_context){
+  const tracked=new Set(git(repo,['ls-files','-z','--',...p.review_context.map(f=>':(literal)'+f)]).split('\0'));
+  if(p.review_context.some(f=>!tracked.has(f)||initial.paths.includes(f)))fail('REVIEW_CONTEXT_NOT_CLEAN');
+ }
+ if(old?.contract&&restart)assertLocalExcludes(old,initial.local_excludes_sha256,repo,git,initial.untracked);
  if(workerBase&&(initial?.head!==workerBase||initial.branch!==null))fail('WORKER_BASE_CHANGED');
  if(workerBase&&initial.dirty)fail('WORKER_DIRTY_BEFORE_START');
  const dirty=initial?.paths??dirtyPaths(repo,{git});
@@ -755,7 +764,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  const state={...(tools_sha256?{tools_sha256}:{}),review_receipts:1,project_key:ownerKey(repo),...(!p.execution?{baseline_contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)}}:{}),...(board?{board}:{}),...(binding?{campaign:binding}:{}),
   ...(binding?.completionPolicy?{phase_started_at:old?.phase_started_at??old?.started_at??new Date().toISOString()}:{}),task_id:p.task_id,kind:p.kind,host:p.host,host_model:p.execution?(model||'unknown'):model,repo:path.resolve(repo),started_at:new Date().toISOString(),head:final?.head??head(repo,git),
   baseline:{red,green,results:baseline,...(str(input.baseline_green)?{green_reason:input.baseline_green}:{})},
-  local_excludes_sha256:initial.local_excludes_sha256,
+  local_excludes_version:2,local_excludes_sha256:initial.local_excludes_sha256,
   static_baseline:staticBase,dirty_before:p.execution?dirtyBefore:hashFiles(repo,dirty),criteria_before:criteriaBefore??hashFiles(repo,p.criteria_files),plan:p,
   ...(p.execution?{contract:{input_sha256:contractHash(input),plan_sha256:planContract(p)},...(structureBefore?{structure_before:structureBefore}:{}),...(p.execution.budget?{budget_epoch:old?.budget_epoch??old?.started_at??new Date().toISOString()}:{} )}:{})};
  if(p.shared?.outputs.length){
@@ -874,14 +883,14 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  if(state.held)fail(`보류한 작업(${state.held.reason}): 이어서 하려면 task.mjs resume`);
  // 리뷰 기준 커밋은 start 때의 HEAD에서 이어진 커밋이어야 한다(엉뚱한 커밋이면 리뷰 diff가 작업과 무관해진다).
  if(base!==undefined){
-  base=git(repo,['rev-parse','--verify',`${base}^{commit}`]).trim();
+  base=git(repo,['rev-parse','--verify','--end-of-options',`${base}^{commit}`]).trim();
   try{git(repo,['merge-base','--is-ancestor',state.head,base]);}
   catch{fail(`--base ${base}가 시작 커밋(${state.head.slice(0,7)})에서 이어진 커밋이 아님`);}
  }
  if(base&&base!==state.head){
   git(repo,['merge-base','--is-ancestor',base,'HEAD']);
   const skipped=git(repo,['diff','--name-only','--no-renames','-z',state.head,base,'--']).split('\0').filter(Boolean);
-  if(skipped.some(f=>inScope(f,[...p.scope,...p.allow_out_of_scope])))fail('REVIEW_BASE_EXCLUDES_TASK_CHANGE');
+  if(skipped.some(f=>inScope(f,[...p.scope,...p.allow_out_of_scope,...p.criteria_files])))fail('REVIEW_BASE_EXCLUDES_TASK_CHANGE');
  }
  if(state.contract&&Object.entries(hashFiles(repo,p.criteria_files)).some(([f,d])=>d!==(state.criteria_before[f]??null)))fail('PLAN_CHANGED: 검사 기준 파일 변경');
  const reuse=state.contract&&p.execution.review!=='self'&&checks===runChecks;
@@ -902,7 +911,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const criteriaChanged=p.criteria_files.filter(f=>criteriaNow[f]!==(state.criteria_before[f]??null));
  if(criteriaChanged.length)errors.push(`검사 기준 파일이 바뀜: ${criteriaChanged.join(', ')} (되돌리고, 기준을 고쳐야 하면 별도 작업으로)`);
  // 범위: 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 본다.
- const snapshot=verificationSnapshot(repo,state,git);
+ const snapshot=verificationSnapshot(repo,state,git,base??state.head);
  const {changed,nowHash}=changedFiles(repo,state,git,snapshot);
  const allowed=[...p.scope,...p.allow_out_of_scope];
  if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed,input))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
@@ -922,8 +931,8 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  try{
   // At an unchanged, initially clean base, an untracked-only status already
   // tells us every changed path is new. Otherwise inspect the original tree.
-  const onlyNew=snapshot&&snapshot.head===state.head&&!snapshot.tracked&&!Object.keys(state.dirty_before).length;
-  structure=changeReport(repo,{changed,profile:p.change_profile,base:state.head,git,
+  const onlyNew=snapshot&&snapshot.head===(base??state.head)&&!snapshot.tracked&&!Object.keys(state.dirty_before).length;
+  structure=changeReport(repo,{changed,profile:p.change_profile,base:base??state.head,git,
    tracked:onlyNew?new Set():undefined,beforeChanges:state.structure_before?.changes??[]});
  }
  catch(e){structure={mode:'observe-only',error:String(e.message).slice(0,200)};}
@@ -967,6 +976,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   preflight_command:review.replace(' review --task ',' preflight --task ')+(p.execution.hybrid?'':' --reviewer auto'),
   preflight:evidenceSummary(state,null,null,null,false,false,{approvals:projectApprovals(state,homeDir(env)),review:matchingReview(state,path.join(homeDir(env),'reviews'))})
  }:{};
+ if(review&&ok&&!state.contract)preflight.preflight_command=review.replace(' review --task ',' preflight --task ');
  if(preflight.preflight)Object.assign(state.verify,{preflight_command:preflight.preflight_command,preflight:preflight.preflight});
  writeState(state,env);
  return {...preflight,plan:p,static_results,results,ac,static_failed,failed,errors,changed,evidence,structure,usage,ok,review_command:review,verification_id:state.verify.id};
@@ -975,23 +985,35 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
 // Include commits since start, deletions, untracked files and user changes present at start.
 export function changedFiles(repo,state,git=gitOut,snapshot=verificationSnapshot(repo,state,git)){
  const nowHash=hashFiles(repo,snapshot.paths);
- const changed=snapshot.paths.filter(f=>!Object.hasOwn(state.dirty_before??{},f)||state.dirty_before[f]!==nowHash[f]);
+ const changed=snapshot.paths.filter(f=>snapshot.prepared?.has(f)
+  ?snapshot.afterPrep.has(f)
+  :!Object.hasOwn(state.dirty_before??{},f)||state.dirty_before[f]!==nowHash[f]);
  return {changed,nowHash};
 }
-function assertLocalExcludes(state,digest){
+function assertLocalExcludes(state,digest,repo,git,untracked){
+ if(!state.local_excludes_version&&state.local_excludes_sha256&&state.local_excludes_sha256!==digest&&
+    state.local_excludes_sha256===localExcludesDigest(repo,git,untracked,{legacy:true}))return;
  if((state.local_excludes_sha256??null)!==digest)
   fail('LOCAL_EXCLUDES_CHANGED: 로컬 제외 파일이 시작 시점과 다릅니다. 제외 규칙과 파일을 확인한 뒤 원상복구하고 재시도하세요.');
 }
-function verificationSnapshot(repo,state,git){
+function verificationSnapshot(repo,state,git,reviewBase=state.verify?.base){
  const current=worktreeStatus(repo,git);
  const local_excludes_sha256=localExcludesDigest(repo,git,current.untracked);
- if(state.head)assertLocalExcludes(state,local_excludes_sha256);
- const base=state.head??current.head;
- // Status includes both index and worktree. When they differ, compare the
- // actual files to the original base, including commits since start.
+ if(state.head)assertLocalExcludes(state,local_excludes_sha256,repo,git,current.untracked);
+ const base=reviewBase??state.head??current.head;
+ // The verified review base may include out-of-scope preparation commits.
+ // Compare later edits to those files against the prep commit, even if they
+ // restore bytes that were dirty at start. Keep all paths in the digest.
  const tracked=current.tracked||base!==current.head
   ?git(repo,['diff','--name-only','--no-renames','-z',base,'--']).split('\0').filter(Boolean):[];
- return {...current,local_excludes_sha256,paths:[...new Set([...tracked,...current.untracked,...Object.keys(state.dirty_before??{})])].sort()};
+ const prior=Object.keys(state.dirty_before??{});
+ const paths=[...new Set([...tracked,...current.untracked,...prior])].sort();
+ const snapshot={...current,local_excludes_sha256,paths};
+ if(prior.length&&state.head&&base!==state.head){
+  snapshot.prepared=new Set(git(repo,['diff','--name-only','--no-renames','-z',state.head,base,'--']).split('\0').filter(Boolean));
+  snapshot.afterPrep=new Set([...tracked,...current.untracked]);
+ }
+ return snapshot;
 }
 function verificationDigest(state,head,files,criteria){
  const targets=state.plan.execution?.approvals;
@@ -1305,7 +1327,7 @@ function main(){
  console.log(formatTaskUsage(r.usage));
  if(r.ok){
   console.log(r.plan.execution?'\nverify 통과. task.mjs evidence 및 finish로 완료 판정을 확인하세요.':'\nverify 통과. 다음은 다른 계열 리뷰(직접 확인 항목은 리뷰어에게도 보인다):');
-  if(r.preflight_command)console.log('검토 자료 사전 확인',r.preflight_command,r.preflight.missing);
+  if(r.preflight_command)console.log('검토 자료 사전 확인',r.preflight_command,r.preflight?.missing??[]);
   if(r.review_command)console.log('  $ '+r.review_command);
   // 보이는 모양은 사람이 확인한다. 그 파일을 바로 열 수 있게 경로를 보여 준다(리뷰어에게 이미지는 넘기지 않는다).
   if(r.evidence.length){console.log('화면 증거(보이는 모양은 사람이 확인):');for(const e of r.evidence)console.log(`  ${e.file}`);}

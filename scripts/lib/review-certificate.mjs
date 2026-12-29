@@ -11,7 +11,10 @@ export function reviewCertificate({state,grant,route,evidence,bundle,remaining,c
  const files=parent?[]:manifest.included.map(item=>{
   const {file,sha256,approved_png}=item;
   if(item.section!==undefined)return {kind:'excerpt',file,lines:item.lines,entry_sha256:sha256};
-  const raw=v.changed_hashes[file];
+  const raw=item.read_only?state.criteria_before[file]:v.changed_hashes[file];
+  if(item.binary)return {kind:'binary_metadata',file,verified_sha256:raw,entry_sha256:sha256,
+   size:item.binary.size,sha256:item.binary.sha256,...(item.deleted?{deleted:true}:{}),content_reviewed:false,...(item.read_only?{read_only:true}:{})};
+  if(item.read_only)return {kind:'read_only_text',file,verified_sha256:raw,entry_sha256:sha256};
   return {kind:approved_png?'png_metadata':raw===null?'deleted_patch':'text_and_patch',
    file,verified_sha256:raw,entry_sha256:sha256};
  });
@@ -52,7 +55,7 @@ export function reviewCertificate({state,grant,route,evidence,bundle,remaining,c
   ]:[]),
   '프로젝트 '+grant.key+' 작업 '+task_id+' 검토 전결 '+grant.id+' ('+grant.granted_at+'), 검증본 '+v.id,
   route.reviewer+' ('+route.model+')에 한 번 전송. '+basis+'. 개별 파일별 사용자 동의를 뜻하지 않음.',
-  '변경 항목 '+files.length+'개(본문·패치 또는 허용된 발췌·메타데이터), 검사 결과 '+checks.length+'개, 수용 기준 '+body.scope.criteria+'개, 사용자 판단 상태 '+body.scope.local_decisions.length+'개.',
+  '검토 항목 '+files.length+'개(변경 본문·패치, 읽기 전용 관련 파일 또는 허용된 발췌·메타데이터), 검사 결과 '+checks.length+'개, 수용 기준 '+body.scope.criteria+'개, 사용자 판단 상태 '+body.scope.local_decisions.length+'개.',
   '첨부 '+attachments.length+'개 '+body.scope.attachment_bytes+'바이트. 작업 폴더 접근·원본 에셋 제외.',
   '잔여 일 '+remaining.daily+', 월 '+remaining.monthly+', 작업 '+remaining.task+(card?', 카드 '+card.card_remaining:'')+'.',
   ...(evidence?['첨부 목록 SHA-256 '+evidence.manifest_sha256]:[]),
