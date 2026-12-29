@@ -18,7 +18,7 @@ function fixture(t){
  t.after(()=>fs.rmSync(home,{recursive:true,force:true,maxRetries:3}));
  const repo=path.join(home,'repo');
  fs.mkdirSync(repo);
- const plan={success_criteria:['AC1: check','AC4: accepted'],execution:{review:'cross_family',evidence:{AC4:['human']}},acceptance_map:{AC1:['test']}};
+ const plan={success_criteria:['AC1: check','AC4: accepted'],execution:{review:'cross_family',evidence:{AC4:['human']}},acceptance_commands:['test'],acceptance_map:{AC1:['test']}};
  const hashes={},id=sha('verification');
  const state={repo,task_id:'one',plan,contract:{plan_sha256:planContract(plan)},
   observations:[{ac:'AC4',type:'human',by:'user',decision:'confirmed',observation:'accepted sheets',verification_id:id}],
@@ -58,6 +58,7 @@ test('PNG binding is local, immutable and never permits attaching original bytes
  const {id}=bind();
  bind(id);
  assert.equal(bundle().manifest.coverage,'FULL');
+ assert.deepEqual(bundle().payload.checks[0].criteria,['AC1']);
  const info=bundleSummary(bundle({frames:[{sha256:sha(png)}]}));
  assert.deepEqual(info.excluded_counts,{'png-original-not-permitted':1});
  assert.equal(info.bundle_ready,false);
