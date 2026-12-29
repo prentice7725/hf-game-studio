@@ -400,3 +400,56 @@ test('S12 Windows Git root aliases keep the recorded path but reject child direc
  assert.equal(mainRoot(alias,query).root,alias);
  assert.throws(()=>mainRoot(path.join(repo,'design'),query),/루트여야/);
 });
+
+for(const contract of [true,false])test('S16 hidden index edits block verification without rewriting state, execution='+contract,()=>{
+ const a=setup('index-'+contract),x=card('index-'+contract,contract);
+ const old=path.join(a.repo,'src/old.txt');
+ const {file}=start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ const saved=fs.readFileSync(file);
+ for(const flag of ['skip-worktree','assume-unchanged']){
+  git(a.repo,'update-index','--'+flag,'src/old.txt');
+  fs.writeFileSync(old,'bad');
+  assert.equal(git(a.repo,'status','--porcelain','--','src/old.txt'),'');
+  assert.throws(()=>verify(x,a),/GIT_INDEX_VISIBILITY/);
+  assert.deepEqual(fs.readFileSync(file),saved);
+  assert.equal(fs.readFileSync(old,'utf8'),'bad');
+  assert.match(git(a.repo,'ls-files','-v','src/old.txt'),/^[Sh] /);
+  fs.writeFileSync(old,'old');
+  git(a.repo,'update-index','--no-'+flag,'src/old.txt');
+ }
+ assert.ok(verify(x,a).ok);
+});
+
+test('S16 local exclusions cannot hide edits or additions, restored bytes retain approval and verification',()=>{
+ const a=setup('excluded'),x=card('excluded',true);
+ x.success_criteria.push('AC2: user confirms');
+ x.execution.evidence={AC2:['human']};
+ const hidden=path.join(a.repo,'private-local.txt'),extra=path.join(a.repo,'private-extra.txt');
+ fs.writeFileSync(path.join(a.repo,'.gitignore'),'cache/\n');
+ git(a.repo,'add','.gitignore');git(a.repo,'commit','-qm','ignore cache');
+ fs.appendFileSync(path.join(a.repo,'.git/info/exclude'),'\nprivate-*.txt\n');
+ fs.writeFileSync(hidden,'sensitive value');
+ const {file}=start(x,a);
+ fs.mkdirSync(path.join(a.repo,'cache'));
+ fs.writeFileSync(path.join(a.repo,'cache/debug.txt'),'build');
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ fs.writeFileSync(extra,'outside');
+ assert.doesNotMatch(git(a.repo,'status','--porcelain'),/private/);
+ assert.throws(()=>verify(x,a),/LOCAL_EXCLUDES_CHANGED/);
+ fs.unlinkSync(extra);
+ const id=verify(x,a).verification_id;
+ recordEvidence(x,{...a,record:selfReview});
+ recordEvidence(x,{...a,record:{type:'human',ac:'AC2',by:'user',decision:'confirmed',observation:'approved'}});
+ const saved=fs.readFileSync(file);
+ assert.doesNotMatch(saved.toString(),/private-local|sensitive value/);
+ fs.writeFileSync(hidden,'sensitive other');
+ assert.match(finish(x,a).next,/LOCAL_EXCLUDES_CHANGED/);
+ fs.unlinkSync(hidden);
+ assert.match(finish(x,a).next,/LOCAL_EXCLUDES_CHANGED/);
+ fs.writeFileSync(hidden,'sensitive value');
+ const done=finish(x,a);
+ assert.equal(done.status,'DONE');
+ assert.equal(done.verification_id,id);
+ assert.deepEqual(fs.readFileSync(file),saved);
+});
