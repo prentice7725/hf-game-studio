@@ -2,6 +2,7 @@
 import {homeDir} from '../tools/storage-paths.mjs';
 import {authorities} from './lib/approval-engine.mjs';
 import {approvalInputs,approvalHistory,projectApprovals,requestApproval,revokeApproval} from './lib/approval-ledger.mjs';
+import {assertFresh} from './lib/source-registry.mjs';
 import {cardBudget} from './lib/supplement-budget.mjs';
 // v2 작업 컨트롤러. Claude(리드)가 직접 구현하고, 전문가 모델은 consult.mjs로 읽기 전용으로 부른다.
 // hyperfusion에서 남긴 장치는 둘이다: red-first(시작 전에 수용 검사가 실패하는지 확인)와
@@ -935,6 +936,8 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const review=state.contract&&p.execution.review==='self'?null:reviewCommand(p.task_id)+(p.execution?.hybrid?' --reviewer auto':'');
  // 리뷰는 이 plan(지금 작업 파일 기준)과 base를 읽는다. start 뒤에 작업 파일의 기준·검사를 고쳤어도 리뷰가 verify와 같은 것을 본다.
  // base는 기본으로 start 때의 HEAD다. 작업 도중 준비 변경(도구 갱신 등)을 따로 커밋했으면 verify --base로 그 커밋을 준다.
+ // Checks may outlive a Drive snapshot or overlap a newer remote observation.
+ assertFresh(repo,p.execution?.sources?.filter(s=>s.status==='verified'));
  if(state.verify)archive(state,env);
  if(!state.contract)state.baseline_contract??={input_sha256:contractHash(input),plan_sha256:planContract(p)};
  // 사용량(알림 전용): 검사 실행에 든 시간과 start부터 지금까지의 경과. 통과 여부와 무관하고, 재지 못한 값은 null이다.

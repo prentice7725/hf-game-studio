@@ -151,6 +151,15 @@ export function saveSnapshot(repo,s,version,document){
  return inspect(repo,s);
 }
 
+// Expiration is recoverable by checking the same Drive version. It never
+// grants access to an expired excerpt or changes the stored task contract.
+export function requireSourceWindow(info){
+ if(info.state==='EXPIRED'){
+  const id=info.ref??info.id;
+  fail('SOT_REVALIDATION_REQUIRED: '+id+' (EXPIRED) — sources.mjs check '+id+' --drive');
+ }
+}
+
 export function resolveRef(repo,ref){
  if(!exact(ref,['ref','required','allow_review','version','sha256'])||
     ref.required!==undefined&&typeof ref.required!=='boolean'||
@@ -160,6 +169,7 @@ export function resolveRef(repo,ref){
  if(s.required&&ref.required===false)fail('SOT_REQUIRED_SOURCE');
  const info=inspect(repo,s);
  const approved=ref.allow_review===true;
+ if(ref.version===info.version&&ref.sha256===info.sha256&&info.version!==undefined)requireSourceWindow(info);
  if((approved||ref.version!==undefined||ref.sha256!==undefined)&&
     (info.state!=='CURRENT'||ref.version!==info.version||ref.sha256!==info.sha256))fail('SOT_APPROVAL_CHANGED: '+s.id);
  const criteria=[registryFile];
@@ -173,6 +183,7 @@ export function resolveRef(repo,ref){
 export function assertFresh(repo,sources=[]){
  for(const source of sources.filter(s=>s.ref)){
   const live=resolveRef(repo,{ref:source.ref,required:source.required});
+  if(source.status==='verified')requireSourceWindow(live);
   if(source.status!==live.status||source.version!==live.version||source.sha256!==live.sha256||
      source.section!==live.section||source.checked_at!==live.checked_at||source.required&&live.status!=='verified')
    fail('SOT_REVALIDATION_REQUIRED: '+source.ref);

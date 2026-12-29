@@ -5,7 +5,7 @@ import {confirmedByUser,localGates,structuredDecision,authorities} from './appro
 import {cardBudget} from './supplement-budget.mjs';
 import {pairRequest,screenIdentity} from './review-pairs.mjs';
 import {supplementReceipt} from './review-policy.mjs';
-import {resolveRef,privateSourcePath} from './source-registry.mjs';
+import {resolveRef,privateSourcePath,requireSourceWindow} from './source-registry.mjs';
 import {hybridRoute} from './hybrid.mjs';
 import {checkSession} from './session-access.mjs';
 import {requireMode} from './persistent-host.mjs';
@@ -100,7 +100,14 @@ export function assertContract(state,input,plan){
   if(state&&input.execution!==undefined)throw Error('PLAN_CHANGED: 신규 실행 계약은 start 필요');
   return;
  }
- if(contractHash(input)!==state.contract.input_sha256||plan&&planContract(plan)!==state.contract.plan_sha256)
+ const sameInput=contractHash(input)===state.contract.input_sha256;
+ if(sameInput&&plan?.execution?.sources){
+  for(const live of plan.execution.sources){
+   if(live.ref&&state.plan.execution.sources?.some(s=>s.ref===live.ref&&s.status==='verified'&&
+     s.version===live.version&&s.checked_at===live.checked_at))requireSourceWindow(live);
+  }
+ }
+ if(!sameInput||plan&&planContract(plan)!==state.contract.plan_sha256)
   throw Error('PLAN_CHANGED: 시작한 작업 계약과 다름. 기준 변경 사유를 남기고 새 task_id로 검증할 것');
 }
 export function callDirectory(state,home){
