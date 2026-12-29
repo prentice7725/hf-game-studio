@@ -100,7 +100,7 @@ node "$HFGS/scripts/task.mjs" start "$taskFile" --repo "$REPO"
 node "$HFGS/scripts/task.mjs" verify "$taskFile" --repo "$REPO"
 ```
 
-기본 기록은 `~/.hf-game-studio`에 두며 `HFGS_HOME`으로 변경한다. 작업 ID가 여러 프로젝트에 있으면 해당 게임 루트에서 실행한다. [역할별 공유 작업표](lead/sessions.md)와 [Codex 연속 실행](lead/persistent.md)은 사용 조건이 다르다.
+빈 값·공백뿐인 `HFGS_HOME`은 기본 경로를 사용한다. 기본 기록은 `~/.hf-game-studio`에 두며 `HFGS_HOME`으로 변경한다. 작업 ID가 여러 프로젝트에 있으면 해당 게임 루트에서 실행한다. [역할별 공유 작업표](lead/sessions.md)와 [Codex 연속 실행](lead/persistent.md)은 사용 조건이 다르다.
 
 `check`와 `verify`는 출력 끝에 사용량 한 줄을 붙입니다(`사용량: 검사 실행 12.3초 | 시작 후 1시간 5분`). `consult.mjs review`·`write`도 전문가 호출이 쓴 토큰·비용·시간을 한 줄로 알려 주고(`사용량: codex 입력 12,345 · 출력 678 토큰, 비용 미측정, 42.0초`) 보고서에 `usage`와 `duration_ms`로 남깁니다. 알려 주기만 하고 한도를 정하거나 통과 여부를 바꾸지 않습니다. CLI가 알려 주지 않은 값은 0으로 채우지 않고 "미측정"으로 둡니다(구독 로그인으로 도는 CLI는 대개 비용을 알려 주지 않습니다). `consult.mjs stats`는 리뷰어별로 잰 토큰·비용·시간의 합을 함께 보여 줍니다(`metered`는 토큰을 잰 보고서 수).
 
@@ -231,7 +231,7 @@ validate-data는 숫자의 exclusiveMinimum·exclusiveMaximum, 배열의 uniqueI
 
 - **asset-pipeline은 준비 상태부터 확인합니다.** 마일스톤 1·3에서 초상화·표정 편집·효과음은 실제 모델로 돌았습니다. 첫 작업 전에 `asset_capabilities`로 준비 상태를 보고 한 건 돌려 보세요. `PIXEL_STATIC`은 32색 양자화와 Pixel Gate를 통과해도 그림이 엉터리일 수 있습니다(plan이 경고). 생성 모델이 내는 것은 격자가 맞지 않는 유사픽셀이라 **픽셀아트는 v2 범위에서 뺐습니다**(실험적으로만 남김, [설계 문서](design/game-studio-v2.md)의 "애셋을 Godot으로").
 - **그림과 소리는 사람 승인까지.** `check-assets.mjs`는 크기·투명도·용량·길이·채널만 봅니다. 화풍·캐릭터 일관성과 소리 품질은 사람이 보고 들어 승인합니다. 승인 전 애셋은 아틀라스나 장면에 넣지 않습니다.
-- **스크린샷 검사.** 대상 저장소에 Playwright가 있어야 합니다. 스크린샷은 저장소 밖 `~/.hf-game-studio/screenshots`(`HFGS_HOME` 아래, `HFGS_SCREENSHOT_DIR`로 변경)에 저장합니다. 화면 증거로 남으므로 정리되는 임시 폴더에 두지 않습니다. 서버 종료는 Linux·macOS에서 프로세스 그룹 단위로 테스트했고, Windows(`taskkill /T`)는 테스트하지 않았습니다.
+- **스크린샷 검사.** 대상 저장소에 Playwright가 있어야 합니다. 스크린샷은 저장소 밖 `~/.hf-game-studio/screenshots`(`HFGS_CAPTURE_ROOT`를 지정하면 그 아래 screenshots, `HFGS_SCREENSHOT_DIR`가 최우선)에 저장합니다. 화면 증거로 남으므로 정리되는 임시 폴더에 두지 않습니다. 서버 종료는 Linux·macOS에서 프로세스 그룹 단위로 테스트했고, Windows(`taskkill /T`)는 테스트하지 않았습니다.
 - **agy 모델.** 기본 작가는 `gemini-4-argon`(high)입니다. `agy models` 목록에 없는 모델은 실행 전에 막습니다(agy는 모르는 모델을 받으면 조용히 기본 모델로 돕니다).
 - **스팀 출시.** AI 생성 콘텐츠 공개 의무와 각 생성 서비스의 상업적 이용 조건을 확인하세요(`design/art-bible.md`에 기록란이 있습니다).
 - **v1에서 설치한 `hyperfusion.config.json`**이 게임 저장소에 남아 있으면 setup이 알려 줍니다. hyperfusion을 따로 쓰지 않으면 지워도 됩니다.

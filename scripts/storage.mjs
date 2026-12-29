@@ -43,7 +43,7 @@ function context(env,repo){
  return {home,root,dir,env:{...env,HFGS_HOME:home},policy:contractHash({home,root,rules})};
 }
 function inventory(home,compare=false,treeOnly=false,audit){
- const sizes=new Map(),byTask=new Map(),packages=new Map();
+ const sizes=new Map(),byTask=new Map(),projectBytes=new Map();
  const groups=new Map(),trees=new Map(),scratch=[],types=new Map(),issues=[];
  let total=0,count=0,latest=fs.existsSync(home)?fs.statSync(home).mtimeMs:0;
  function visit(dir,parts=[],tree){
@@ -70,11 +70,12 @@ function inventory(home,compare=false,treeOnly=false,audit){
     const bytes=stat.size;
     if(audit&&names[0].toLowerCase()===audit.group)audit.observe(name,stat);
     total+=bytes;count++;latest=Math.max(latest,stat.mtimeMs);
-    if(names[0]==='scratch-v1'&&names[1])byTask.set(names[1],(byTask.get(names[1])??0)+bytes);
-    if(names[0]==='packages-v1'&&names[1])packages.set(names[1],(packages.get(names[1])??0)+bytes);
+    if(names[0]==='scratch-v1'&&names[2]==='projects'&&hex.test(names[3]))projectBytes.set(names[3],(projectBytes.get(names[3])??0)+bytes);
+    else if(names[0]==='scratch-v1'&&names[1])byTask.set(names[1],(byTask.get(names[1])??0)+bytes);
+    if(['packages-v1','captures-v1'].includes(names[0])&&names[1])projectBytes.set(names[1],(projectBytes.get(names[1])??0)+bytes);
     groups.set(names[0],(groups.get(names[0])??0)+bytes);
-    const ext=path.extname(name).toLowerCase()||'(none)';
-    if(compare&&['.png','.tar','.csv'].includes(ext)&&bytes>0&&bytes<=256*2**20&&!tree){
+    const ext=/\.csv\.gz$/i.test(name)?'.csv.gz':path.extname(name).toLowerCase()||'(none)';
+    if(compare&&['.png','.tar','.csv','.csv.gz'].includes(ext)&&bytes>0&&bytes<=256*2**20&&!tree){
      const key=ext+'/'+bytes;
      if(!sizes.has(key))sizes.set(key,[]);
      sizes.get(key).push(name);
@@ -109,16 +110,17 @@ function inventory(home,compare=false,treeOnly=false,audit){
    }catch{issues.push(name);}
   }
  }
- return {byTask,packages,redundant,total,count,latest,groups:sorted(groups),types:sorted(types),trees,scratch,issues};
+ return {byTask,projectBytes,redundant,total,count,latest,groups:sorted(groups),types:sorted(types),trees,scratch,issues};
 }
 
 // An archive may also represent an interrupted or cancelled campaign.
-function archived(ctx,id){
+function archived(ctx,id,scope){
  const {home,root}=ctx;
  requireSafe(/^[\w-]{1,80}$/.test(id),'UNKNOWN_TASK');
- const file=safe(home,'tasks/'+id+'.json');
+ const file=safe(home,scope?'tasks/projects/'+id+'/'+scope+'.json':'tasks/'+id+'.json');
  requireSafe(fs.existsSync(file),'UNKNOWN_TASK');
  const t=read(file),key=t.campaign?.session;
+ requireSafe(!scope||scope===key&&scope===t.project_key,'PROJECT_MISMATCH');
  requireSafe(t.task_id===id&&hex.test(key)&&hex.test(t.campaign.digest)&&!t.held&&t.verify?.ok===true&&
   hex.test(t.verify.id)&&t.land?.integration?.ok===true&&t.land.repo===root&&
   /^[a-f0-9]{40,64}$/.test(t.land.head)&&t.repo===worktreePath(root,id,ctx.env),'NO_VERIFIED_INTEGRATION');
@@ -160,7 +162,7 @@ function checkReferences(ctx,name){
    const decisions=approvalHistory(ctx.root,ctx.home);
    bindings.push(JSON.stringify(decisions).replace(/\\+/g,'/').toLowerCase());
   }
-  for(const area of ['tasks','reviews','assets','runs','review-evidence','campaigns','sessions-v1','review-png-v1']){
+  for(const area of ['tasks','task-history','reviews','assets','runs','review-evidence','campaigns','sessions-v1','review-png-v1','review-receipts-v1','review-policies-v1','calls','lessons-v1','lesson-review-v1']){
    const dir=safe(ctx.home,area);
    if(!fs.existsSync(dir))continue;
    function walk(folder){
@@ -217,16 +219,18 @@ function worktree(ctx,row,cutoff){
 
 function scratchFile(ctx,row,now){
  const name=row.name;
+ const scoped=/^scratch-v1\/([\w-]+)\/projects\/([a-f0-9]{64})\/(.+)$/.exec(name);
+ const relativeName=scoped?'scratch-v1/'+scoped[1]+'/'+scoped[3]:name;
  let kind,started=row.latest,action='remove',key,id,verification,ended=0;
  if(/^semantic\/e5-v1\/vectors\/[a-f0-9]{64}\/[a-f0-9]{64}\.json(?:\.[a-f0-9-]{36}\.tmp)?$/.test(name)){
   kind=name.endsWith('.tmp')?'temp':'cache';
  }else{
-  const build=/^scratch-v1\/([\w-]+)\/build\/([a-f0-9]{64})\/(.+)$/.exec(name);
+  const build=/^scratch-v1\/([\w-]+)\/build\/([a-f0-9]{64})\/(.+)$/.exec(relativeName);
   if(build){
    const [,owner,epoch,relative]=build;
    requireSafe(/\.(?:dll|exe|pdb|deps\.json|runtimeconfig\.json|so|dylib)$/i.test(relative)&&
     !/(?:approv|proof|evidence|verified|receipt|manifest|consent|checkpoint|review|adopt|승인|검증)/i.test(relative),'UNMANAGED');
-   const a=archived(ctx,owner);
+   const a=archived(ctx,owner,scoped?.[2]);
    requireSafe(generation(a.t)===epoch,'GENERATION_CHANGED');
    requireSafe(Math.max(a.ended,row.latest)<=now-3*day&&row.bytes<=256*2**20,'RETENTION_OR_SIZE');
    project(ctx,a.t,a.key);
@@ -236,14 +240,14 @@ function scratchFile(ctx,row,now){
    return {...row,kind:'build',action:'remove',id:owner,key:a.key,started:Date.parse(a.t.started_at),
     verification:a.t.verify.id,sha256:hash(content)};
   }
-  const match=/^scratch-v1\/([\w-]+)\/(temp|cache|simulation|capture|backup)\/([^/]+)$/.exec(name);
+  const match=/^scratch-v1\/([\w-]+)\/(temp|cache|simulation|capture|backup)\/([^/]+)$/.exec(relativeName);
   requireSafe(match,'UNMANAGED');
   [,id,kind]=match;
-  const a=archived(ctx,id);
+  const a=archived(ctx,id,scoped?.[2]);
   key=a.key;ended=a.ended;started=Date.parse(a.t.started_at);verification=a.t.verify.id;
   requireSafe(!JSON.stringify([a.t.verify,a.t.observations]).includes(match[3]),'REFERENCED');
-  const allowed={temp:/\.tmp$/,cache:/\.cache$/,simulation:/\.csv$/,capture:/\.png$/,backup:/\.tar$/};
-  requireSafe(allowed[kind].test(name)&&!/(?:approv|evidence|verified|receipt|manifest|consent|checkpoint)/i.test(match[3]),'UNMANAGED');
+  const allowed={temp:/\.tmp$/,cache:/\.cache$/,simulation:/\.csv(?:\.gz)?$/,capture:/\.png$/,backup:/\.tar$/};
+  requireSafe(allowed[kind].test(name)&&!/(?:approv|proof|evidence|verified|receipt|manifest|consent|checkpoint|review|adopt|승인|검증)/i.test(match[3]),'UNMANAGED');
   if(kind==='backup'||kind==='simulation')action='gzip';
   if(kind==='capture')action='deduplicate';
   requireSafe(Math.max(ended,row.latest)<=now-rules.days[kind]*day,'RETENTION');
@@ -256,6 +260,14 @@ function scratchFile(ctx,row,now){
  if(kind==='cache'&&name.startsWith('semantic/')){
   const data=JSON.parse(bytes);
   requireSafe(Array.isArray(data.vector)&&data.vector.length===384&&data.hash===hash(path.basename(name,'.json')+JSON.stringify(data.vector)),'INVALID_CACHE');
+ }
+ if(kind==='simulation'&&name.endsWith('.csv.gz')){
+  let content;
+  try{content=gunzipSync(bytes,{maxOutputLength:256*2**20});}
+  catch{throw Error('INVALID_ARCHIVE');}
+  const digest=hash(content),stem=path.basename(name,'.csv.gz');
+  requireSafe(content.length&&!content.includes(0)&&(!hex.test(stem)||stem===digest),'INVALID_ARCHIVE');
+  return {...row,kind,action:'deduplicate',started,key,id,verification,sha256:hash(bytes),content_sha256:digest};
  }
  let saved=row.bytes;
  if(action==='gzip'){
@@ -271,11 +283,14 @@ function code(e){
 }
 function taskWorkspace(ctx,id){
  requireSafe(/^[\w-]{1,80}$/.test(id),'UNKNOWN_TASK');
- const t=read(safe(ctx.home,'tasks/'+id+'.json'));
- requireSafe(t.task_id===id&&!t.held&&!t.land&&(t.repo===ctx.root||t.repo===worktreePath(ctx.root,id,ctx.env)),'NOT_ACTIVE_TASK');
  const key=contractHash(real(git(ctx.root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd()));
+ const scoped=safe(ctx.home,'tasks/projects/'+id+'/'+key+'.json');
+ const separate=fs.existsSync(scoped);
+ const t=read(separate?scoped:safe(ctx.home,'tasks/'+id+'.json'));
+ requireSafe(!separate||t.project_key===key,'PROJECT_MISMATCH');
+ requireSafe(t.task_id===id&&!t.held&&!t.land&&(t.repo===ctx.root||t.repo===worktreePath(ctx.root,id,ctx.env)),'NOT_ACTIVE_TASK');
  requireSafe(!t.campaign?.session||t.campaign.session===key,'PROJECT_MISMATCH');
- const paths=layout(ctx.home,key,t);
+ const paths=layout(ctx.home,key,t,separate);
  for(const file of Object.values(paths.env))safe(ctx.home,path.relative(ctx.home,file));
  return {t,paths};
 }
@@ -293,7 +308,7 @@ function usage(ctx,scan,now){
  }
  try{
   const key=contractHash(real(git(ctx.root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd()));
-  bytes+=scan.packages.get(key)??0;
+  bytes+=scan.projectBytes.get(key)??0;
  }catch{/* inventory also works outside Git */}
  const config=safe(ctx.dir,ctx.policy+'.limit.json');
  const limit=fs.existsSync(config)?read(config).bytes:rules.high;
@@ -307,12 +322,21 @@ function preview(ctx,now,after=0,includeLanded=false,includeBuilds=false){
  const scan=inventory(ctx.home,ctx.compare,false,ctx.audit),candidates=[],held=[],duplicates=new Map();
  const inspect=(row,fn)=>{
   try{
+   if(after&&row.name.endsWith('.csv.gz'))throw Error('MANUAL_REVIEW');
    const item=fn(ctx,row,now);
    requireSafe(Number.isFinite(item.started)&&item.started>=after,'PREDATES_POLICY');
    if(after&&item.kind==='build'&&!includeBuilds)throw Error('MANUAL_REVIEW');
    if(after&&item.dirty&&!includeLanded)throw Error('MANUAL_REVIEW');
-   if(item.action==='deduplicate'){
-    const key=item.id+item.sha256;
+   if(item.content_sha256){
+    // Existing automatic policies only authorized CSV compression.
+    const key='csv/'+item.id+'/'+item.content_sha256;
+    const original=duplicates.get(key);
+    if(!original){duplicates.set(key,item);throw Error('KEEP_ORIGINAL');}
+    item.keep=original.name;
+    item.keep_sha256=original.sha256;
+   }
+   if(item.action==='deduplicate'&&!item.content_sha256){
+    const key='capture/'+item.id+'/'+item.sha256;
     if(!duplicates.has(key)){duplicates.set(key,item.name);throw Error('KEEP_ORIGINAL');}
     item.keep=duplicates.get(key);
    }
@@ -320,7 +344,9 @@ function preview(ctx,now,after=0,includeLanded=false,includeBuilds=false){
   }catch(e){held.push({name:row.name,bytes:row.bytes,reason:code(e)});}
  };
  for(const tree of scan.trees.values())inspect(tree,worktree);
- for(const file of scan.scratch.sort((a,b)=>a.name.localeCompare(b.name)))inspect(file,scratchFile);
+ // Prefer M20's content-addressed archive over a legacy named copy.
+ const priority=name=>/\/[a-f0-9]{64}\.csv\.gz$/.test(name)?0:1;
+ for(const file of scan.scratch.sort((a,b)=>priority(a.name)-priority(b.name)||a.name.localeCompare(b.name)))inspect(file,scratchFile);
  candidates.sort((a,b)=>a.name.localeCompare(b.name));
  const level=scan.total>=rules.high?'HIGH':scan.total>=rules.warn?'WARN':'NORMAL';
  return {home:ctx.home,project:ctx.root,project_usage:usage(ctx,scan,now),level,total_bytes:scan.total,files:scan.count,groups:scan.groups,
@@ -339,9 +365,9 @@ function applyOne(ctx,item,now){
  }
  const st=fs.statSync(file);
  const fresh=scratchFile(ctx,{name:item.name,bytes:st.size,latest:st.mtimeMs},now);
- const {keep,...expected}=item;
+ const {keep,keep_sha256,...expected}=item;
  requireSafe(contractHash(fresh)===contractHash(expected),'FILE_CHANGED');
- if(keep)requireSafe(hash(fs.readFileSync(safe(ctx.home,keep)))===item.sha256,'ORIGINAL_CHANGED');
+ if(keep)requireSafe(hash(fs.readFileSync(safe(ctx.home,keep)))===(keep_sha256??item.sha256),'ORIGINAL_CHANGED');
  if(item.action==='gzip'){
   const out=safe(ctx.home,item.name+'.gz');
   fs.writeFileSync(out,gzipSync(fs.readFileSync(file)),{flag:'wx',mode:0o600});
@@ -372,8 +398,8 @@ export async function storage(args,{env=process.env,repo=process.cwd(),now=Date.
  if(cmd==='history'&&args.length===1)return ctx.history();
  if(cmd==='workspace'&&args.length===2)return taskWorkspace(ctx,arg).paths;
  if(cmd==='store'&&args.length===4){
-  const {t}=taskWorkspace(ctx,arg);
-  return storeIntermediate(ctx,t,value,args[3],safe);
+  const {paths}=taskWorkspace(ctx,arg);
+  return storeIntermediate(ctx,paths,value,args[3],safe);
  }
  if(cmd==='audit'&&args.length===1){
   ctx.audit={group:path.basename(ctx.root).toLowerCase(),...legacyAudit(ctx.home,safe)};

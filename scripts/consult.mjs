@@ -117,7 +117,7 @@ function changes(repo,base,git){
  return {diff,changed,untracked};
 }
 
-export const reportsDir=(env=process.env)=>path.join(env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'reviews');
+export const reportsDir=(env=process.env)=>path.join(homeDir(env),'reviews');
 function saveReport(report,dir=reportsDir()){
  fs.mkdirSync(dir,{recursive:true});
  const file=path.join(dir,`${report.created_at.replace(/[:.]/g,'-')}-${report.kind}-${report.adapter}.json`);

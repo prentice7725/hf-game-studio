@@ -1,6 +1,6 @@
 // Windows real-frame verification. Never fall back to the interactive desktop.
+import {captureDir} from './storage-paths.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -33,7 +33,7 @@ export function capture(config,{bin=process.env.GODOT_BIN||'godot.exe',root=proc
   throw Error('INVALID_CAPTURE_CONFIG');
  const repo=fs.realpathSync(path.resolve(root,project));
  if(!fs.statSync(path.join(repo,'project.godot')).isFile())throw Error('GODOT_PROJECT_REQUIRED');
- const parent=path.resolve(process.env.HFGS_HOME||path.join(os.homedir(),'.hf-game-studio'),'captures');
+ const parent=path.resolve(captureDir('captures'));
  fs.mkdirSync(parent,{recursive:true});
  const dir=fs.mkdtempSync(path.join(parent,'run-'));
  const env={...process.env,HFGS_CAPTURE_PROJECT:repo,HFGS_CAPTURE_BIN:bin,HFGS_CAPTURE_SIZE:resolution,

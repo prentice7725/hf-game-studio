@@ -17,8 +17,9 @@
 // 대사창은 현재 장면 밖(루트)에 붙으므로 get_ui_elements를 root_path ".."로 부르고, 경로에 "/../"가 든 요소를 대사창으로 본다.
 // Dialogic은 input_action으로는 넘어가지 않고 같은 액션에 묶인 Enter 키로 넘어간다. project_run은 autosave:false로 부른다(장면이 저장되어 범위 밖 변경이 생김).
 // 종료 코드: 통과 0, 실패 1, 사용법·환경 오류 2.
+import {randomUUID} from 'node:crypto';
+import {captureDir} from './storage-paths.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import {spawn} from 'node:child_process';
@@ -307,7 +308,8 @@ export async function runScenario(scenario,{call,log=console.log,sleep=sleepMs,s
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  const args=process.argv.slice(2);
  let file,port=process.env.GODOT_AI_PORT??'8000',wsPort=process.env.GODOT_AI_WS_PORT??'9500';
- let shots=path.join(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'playtest');
+ let shots=captureDir('playtest');
+ if(process.env.HFGS_CAPTURE_ROOT?.trim())shots=path.join(shots,'run-'+randomUUID());
  for(let i=0;i<args.length;i++){
   const a=args[i];
   if(['--port','--ws-port','--shots'].includes(a)){

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {gunzipSync} from 'node:zlib';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {contractHash} from '../scripts/lib/execution.mjs';
 import {worktreePath} from '../scripts/wave.mjs';
@@ -284,4 +284,87 @@ test('M20 storage limit warns without enabling deletion and reports project grow
  assert.equal(next.project_usage.bytes_per_day,6);
  assert.equal(next.project_usage.delta_bytes,6);
  await assert.rejects(run('limit','-1'));
+});
+
+test('S11 compressed simulation duplicates require manual review and a surviving verified archive',async t=>{
+ const {write,run,task,env,repo,home}=job(t);
+ const directory='scratch-v1/completed/simulation/';
+ const csv='id,score\n'.repeat(500);
+ write('tasks/completed.json',{...task,land:undefined});
+ const stored=await run('store','completed','simulation',write('input.csv',csv));
+ write('tasks/completed.json',task);
+ const keep=path.join(home,stored.name);
+ const copy=write(directory+'copy.csv.gz','');
+ fs.writeFileSync(copy,gzipSync(csv,{level:9}));
+ const broken=write(directory+'invalid.csv.gz','bad');
+ const unique=write(directory+'unique.csv.gz','');
+ fs.writeFileSync(unique,gzipSync('unique'));
+ const status=await run('status','--duplicates');
+ const items=status.candidates.filter(r=>r.kind==='simulation');
+ assert.equal(items.length,1);
+ assert.equal(items[0].keep,stored.name);
+ assert.equal(items[0].bytes,fs.statSync(copy).size);
+ assert.ok(status.held.some(h=>h.name.endsWith('invalid.csv.gz')&&h.reason==='INVALID_ARCHIVE'));
+ await storage(['enable',status.policy],{env,repo,now:Date.now()-day});
+ await run('auto');
+ assert.ok(fs.existsSync(copy));
+ const plan=await run('clean','--dry-run');
+ fs.writeFileSync(keep,'changed');
+ await assert.rejects(run('clean','--apply',plan.digest),/STORAGE_PLAN_CHANGED/);
+ assert.ok(fs.existsSync(copy));
+ fs.writeFileSync(keep,gzipSync(csv,{level:1}));
+ const fresh=await run('clean','--dry-run');
+ const applied=await run('clean','--apply',fresh.digest);
+ assert.equal(applied.status,'DONE');
+ assert.equal(fs.existsSync(copy),false);
+ assert.equal(gunzipSync(fs.readFileSync(keep)).toString(),csv);
+ assert.ok(fs.existsSync(unique)&&fs.existsSync(broken));
+});
+test('S11 references in archived task history protect scratch files even after preview',async t=>{
+ const {write,run}=job(t);
+ const file=write('scratch-v1/completed/temp/trace.tmp','retain');
+ const plan=await run('clean','--dry-run');
+ assert.ok(plan.candidates.some(c=>c.name.endsWith('trace.tmp')));
+ write('task-history/past/old.json',{observations:[{file}]});
+ await assert.rejects(run('clean','--apply',plan.digest),/STORAGE_PLAN_CHANGED/);
+ assert.equal(fs.readFileSync(file,'utf8'),'retain');
+});
+
+test('S11 same task ID in another project keeps its own scratch, capture root and usage',async t=>{
+ const {task,write,run,home,repo,env}=job(t);
+ const key=task.campaign.session;
+ write('tasks/completed.json',{task_id:task.task_id,repo:path.join(home,'another')});
+ write('tasks/projects/completed/'+key+'.json',{...task,project_key:key,land:undefined});
+ const ws=await run('workspace','completed');
+ assert.equal(ws.scratch,'scratch-v1/completed/projects/'+key);
+ assert.equal(ws.env.HFGS_CAPTURE_DIR,undefined);
+ const {captureDir}=await import('../tools/storage-paths.mjs');
+ const fromWorkspace={...env,...ws.env,HFGS_CAPTURE_DIR:path.join(repo,'not-evidence')};
+ for(const kind of ['screenshots','playtest','captures']){
+  const output=captureDir(kind,fromWorkspace);
+  assert.equal(output,path.join(ws.env.HFGS_CAPTURE_ROOT,kind));
+  assert.ok(output.startsWith(path.join(home,'captures-v1',key)+path.sep));
+ }
+ assert.equal(captureDir('screenshots',{...fromWorkspace,HFGS_SCREENSHOT_DIR:home}),home);
+ const before=await run('status');
+ const png=write(path.relative(home,path.join(ws.env.HFGS_CAPTURE_ROOT,'screenshots','proof.png')),'evidence');
+ const data=await run('store','completed','simulation',write('input.csv','counter\n1\n'));
+ assert.ok(data.name.startsWith(ws.scratch+'/simulation/'));
+ const status=await run('status');
+ assert.equal(status.project_usage.bytes-before.project_usage.bytes,data.stored_bytes+8);
+ assert.ok(!status.candidates.some(c=>c.name===data.name||c.name.includes('proof.png')));
+ assert.equal(fs.readFileSync(png,'utf8'),'evidence');
+});
+test('S11 empty storage overrides never select the current project',async()=>{
+ const {homeDir,captureDir}=await import('../tools/storage-paths.mjs');
+ const {reportsDir}=await import('../scripts/consult.mjs');
+ const {libraryPath}=await import('../scripts/lib/reference-graph.mjs');
+ const base=path.join(os.homedir(),'.hf-game-studio');
+ for(const HFGS_HOME of ['','   ']){
+  const env={HFGS_HOME,HFGS_SCREENSHOT_DIR:' ',HFGS_CAPTURE_ROOT:''};
+  assert.equal(homeDir(env),base);
+  assert.equal(reportsDir(env),path.join(base,'reviews'));
+  assert.equal(libraryPath(env),path.join(base,'references-v1'));
+  assert.equal(captureDir('screenshots',env),path.join(base,'screenshots'));
+ }
 });

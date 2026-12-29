@@ -44,12 +44,25 @@ test('배포본의 두 마켓과 네 호스트 설치·갱신·사용자 파일 
  }
  const installed=install('status','claude',{root,home}).target;
  fs.writeFileSync(path.join(installed,'local.txt'),'custom');
- assert.throws(()=>install('update','claude',{root,home}),/변경/);
+ assert.throws(()=>install('update','claude',{root,home}),/변경.*local\.txt/);
  assert.equal(fs.readFileSync(path.join(installed,'local.txt'),'utf8'),'custom');
  fs.unlinkSync(path.join(root,'.hf-distribution.json'));
  fs.appendFileSync(path.join(root,'README.md'),'next');
  seal(root,'next');
- const res=install('update','codex',{root,home});
+ const env={HFGS_HOME:path.join(home,'custom-history')};
+ const target=install('status','codex',{root,home,env}).target;
+ const rename=fs.renameSync;
+ try{
+  fs.renameSync=(from,to)=>{
+   if(from===target&&to.startsWith(env.HFGS_HOME))throw Error('cross-device rename');
+   if(to===target&&path.basename(from)==='hf-game-studio')throw Error('publish interrupted');
+   return rename(from,to);
+  };
+  assert.throws(()=>install('update','codex',{root,home,env}),/publish interrupted/);
+ }finally{fs.renameSync=rename;}
+ assert.equal(verify(target).version,version);
+ const res=install('update','codex',{root,home,env});
+ assert.equal(path.dirname(res.backup),path.join(env.HFGS_HOME,'backups','codex'));
  assert.equal(res.status,'updated');
  assert.ok(!fs.readdirSync(path.dirname(res.target)).some(n=>n.startsWith('.hf-stage-')));
  assert.equal(verify(res.backup).version,version);

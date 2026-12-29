@@ -1,10 +1,10 @@
+import {homeDir} from '../../tools/storage-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 
-export const runtime=path.resolve(process.env.HFGS_HOME||path.join(os.homedir(),'.hf-game-studio'),'semantic','e5-v1');
+export const runtime=path.resolve(homeDir(),'semantic','e5-v1');
 export const revision='761b726dd34fb83930e26aab4e9ac3899aa1fa78';
 export const engine='3.8.1';
 export const model='Xenova/multilingual-e5-small';

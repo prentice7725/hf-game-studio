@@ -235,7 +235,7 @@ node "$storage" workspace "$taskId"
 
 - `estimated_bytes`와 `candidates`만 기존 승인 절차로 처리 가능하다. `legacy`는 저장소 이름과 같은 홈 하위 폴더(대소문자 무시)의 **조사 전용** 결과다. 같은 이름의 다른 프로젝트가 있을 수 있어 소유권을 가정하지 않는다. 어떤 경우에도 이 결과를 삭제 권한으로 쓰지 않는다.
 - `legacy.groups`는 상위 세 경로 단위의 분류다. `potential_bytes`는 256MiB 이하 CSV·TAR의 메모리 gzip(레벨 1) 절감량과 생성 폴더의 빌드 파일·PNG에서 SHA-256이 같은 사본의 논리 크기다. 보존본 이름이 있는 경로는 제외하지만 작업 중이거나 다른 곳에서 참조하는 자료도 포함될 수 있다. 실제 정리 전에 소유권과 검증 참조를 확인한다. `skipped`, `unreadable`도 확인한다.
-- `project_usage`는 같은 이름의 폴더, 해당 프로젝트의 작업트리, 작업표로 식별한 scratch 및 공유 패키지의 합계다. 직전 처리 이력과의 차이와 일 환산 증가량을 함께 표시한다. `node $storage limit 30`은 예시로 경고선을 30GiB로 설정한다. 기본 20GiB 또는 일 환산 1GiB 이상 증가 시 자동 점검에서 경고한다. 상한을 초과해도 작업을 중단하거나 보호 자료를 지우지 않는다.
+- `project_usage`는 같은 이름의 폴더, 해당 프로젝트의 작업트리, 작업표로 식별한 scratch, 실행별 화면 증거 및 공유 패키지의 합계다. 직전 처리 이력과의 차이와 일 환산 증가량을 함께 표시한다. `node $storage limit 30`은 예시로 경고선을 30GiB로 설정한다. 기본 20GiB 또는 일 환산 1GiB 이상 증가 시 자동 점검에서 경고한다. 상한을 초과해도 작업을 중단하거나 보호 자료를 지우지 않는다.
 
 **새 작업 운영** 작업 시작 후 `workspace`의 env를 해당 작업의 하위 프로세스에 적용한다. 패키지 원본이나 자격 증명이 다른 경우 공유하지 않는다. 명시적인 기존 환경 설정을 우선한다.
 
@@ -243,6 +243,7 @@ node "$storage" workspace "$taskId"
 $paths = (node $storage workspace $taskId | ConvertFrom-Json).env
 # 이 작업 전용 셸에서만 사용한다
 $env:NUGET_PACKAGES = $paths.NUGET_PACKAGES
+if (-not $env:HFGS_CAPTURE_ROOT) { $env:HFGS_CAPTURE_ROOT = $paths.HFGS_CAPTURE_ROOT }
 dotnet build --artifacts-path $paths.HFGS_BUILD_DIR
 node $storage store $taskId simulation $csv
 node $storage store $taskId capture $png
@@ -253,7 +254,8 @@ paths="$(node "$storage" workspace "$taskId")" || exit 1
 read_path() { node -e 'const env = JSON.parse(process.argv[1]).env; if (!env[process.argv[2]]) process.exit(1); process.stdout.write(env[process.argv[2]])' "$paths" "$1"; }
 # 이 작업 전용 셸에서만 사용한다
 NUGET_PACKAGES="$(read_path NUGET_PACKAGES)" || exit 1
-export NUGET_PACKAGES
+HFGS_CAPTURE_ROOT="${HFGS_CAPTURE_ROOT:-$(read_path HFGS_CAPTURE_ROOT)}" || exit 1
+export NUGET_PACKAGES HFGS_CAPTURE_ROOT
 buildDir="$(read_path HFGS_BUILD_DIR)" || exit 1
 dotnet build --artifacts-path "$buildDir"
 node "$storage" store "$taskId" simulation "$csv"
@@ -263,6 +265,10 @@ node "$storage" store "$taskId" capture "$png"
 - Git 공통 디렉터리별 NuGet 캐시를 공유한다. 빌드 출력은 작업 ID와 시작 시점별로 격리한다. 승인본과 배포본, 검사에 필요한 기준 데이터는 빌드 폴더에 두지 않는다.
 - 재생성 가능한 CSV와 캡처만 `store`에 전달한다. 반환된 `name`은 스튜디오 홈 상대 경로다. 원본은 변경하지 않는다. 임시 입력을 별도 영구 보관소에 반복 복사하지 않는다. CSV는 즉시 압축하고 해제 후 원본 해시를 확인하며 물리적 행 수를 반환한다. PNG는 작업 내 동일 바이트에 같은 경로를 반환한다. 출처가 필요한 승인·검증 화면은 별도 원래 경로로 보존한다.
 - 빌드 자동 정리는 `enable <policy> --include-builds`로 별도 승인받은 이후 시작한 작업에만 적용한다. 기존 `--include-landed`도 유지하려면 두 옵션을 함께 명시한다. 완료 보관본, 검증 ID, 통합 이력 및 참조 검사를 통과하고 최소 3일이 지난 전용 출력 파일만 대상으로 한다. 미완료·단독 작업, 공유 패키지, 임의 프로젝트 폴더와 기록 파일은 삭제하지 않는다. 기존 작업트리 정리 기간은 7일이다.
+
+- `workspace`가 반환하는 `scratch`는 홈 기준 상대 경로다. 같은 작업 ID가 다른 프로젝트에도 있으면 분리된 기록의 중간물은 `scratch-v1/<task_id>/projects/<Git 프로젝트 키>/`에 둔다. 기존 파일은 이동하지 않는다.
+- 검수할 화면은 `HFGS_CAPTURE_ROOT` 아래 프로젝트·실행별 보존 경로를 사용한다. 이 변수에는 `workspace`가 출력한 값을 쓴다. 웹은 screenshots, Godot 실화면 검사는 captures, 플레이테스트는 playtest 아래에 저장한다. `HFGS_SCREENSHOT_DIR`와 `--shots`를 명시하면 각각의 설정을 우선한다. Godot 자식 프로세스의 `HFGS_CAPTURE_DIR`는 이번 실행의 개별 출력 폴더다. 보존 경로의 화면은 자동 정리하지 않는다.
+- `status --duplicates`의 `duplicate_bytes_by_type`은 전체 홈에서 바이트가 같은 파일을 집계한다. 수동 정리의 `estimated_bytes`는 실제 후보만 집계한다. 압축률이 다른 CSV도 해제한 내용이 같으면 수동 정리 후보가 될 수 있다. 원본 해시로 이름을 붙인 압축본을 우선 남긴다. 손상·변조된 압축본과 단일본은 보류한다. 기존 자동 정리 정책으로 압축본을 삭제하지 않는다.
 
 ### 기존 파일을 정리할 때
 
@@ -284,9 +290,10 @@ node "$storage" store "$taskId" capture "$png"
 | 재생성 가능한 캐시 | 3일 | 전용 캐시 및 형식·해시가 유효한 의미 검색 벡터만 삭제 |
 | 통합 작업트리 | 7일 | 전체 완료된 세션의 보관본과 통합 커밋이 확인된 경우만 Git으로 제거 |
 | 시뮬레이션 CSV | 14일 | gzip으로 압축하고 압축 해제한 해시가 일치할 때만 원본 제거 |
+| 압축 시뮬레이션 CSV | 14일 | 수동 정리에서 같은 작업의 동일 내용 압축본 한 개 이상 유지 |
 | 중간 캡처 PNG | 14일 | 동일 작업 내에서 내용이 같은 사본을 한 장 남김 |
 | 중간 백업 TAR | 30일 | CSV와 같은 방식으로 압축 |
 
-프로젝트가 재생성 가능한 중간물로 분류한 파일만 `$HFGS_HOME/scratch-v1/<task_id>/` 아래 `temp/*.tmp`, `cache/*.cache`, `simulation/*.csv`, `capture/*.png`, `backup/*.tar`에 둔다. 하위 폴더와 256MiB 초과 파일은 제외한다. 실제 승인본·검증 자료는 여기에 넣지 않는다. 임의의 프로젝트 폴더나 기존 `tmp` 전체에 규칙을 적용하지 않는다. 공용 벡터 캐시는 다른 프로젝트에서도 재생성될 수 있다.
+프로젝트가 재생성 가능한 중간물로 분류한 파일만 `workspace`의 `scratch` 아래 `temp/*.tmp`, `cache/*.cache`, `simulation/*.csv`, `simulation/*.csv.gz`, `capture/*.png`, `backup/*.tar`에 둔다. 하위 폴더와 256MiB 초과 파일은 제외한다. 실제 승인본·검증 자료는 여기에 넣지 않는다. 임의의 프로젝트 폴더나 기존 `tmp` 전체에 규칙을 적용하지 않는다. 공용 벡터 캐시는 다른 프로젝트에서도 재생성될 수 있다.
 
 세션 보관 시각, 통합 시각, 작업 기록 및 대상의 마지막 수정 중 가장 늦은 시각부터 계산한다. 진행 중인 작업표, 보류·중단 작업, 증거 파일 연결, 승인·검토·검증 기록, 호출 예산, 학습 자료, 출처가 불분명한 파일은 보호한다. Git의 소유권 확인 실패, 무시 파일, 스테이징, 별도 커밋이나 검증 후 변경도 정리를 막는다. 보류됐다는 이유로 `--discard`나 전역 Git 예외를 쓰지 않는다.
