@@ -5,14 +5,12 @@ import path from 'node:path';
 import {contractHash} from './execution.mjs';
 import {redactText} from './redaction.mjs';
 import {patternId} from './pattern-confidence.mjs';
-import {checkMeta,lessons,saveLesson} from './lesson-store.mjs';
+import {checkMeta,lessonHistory,saveLesson,withLessonLock,keyOf,snapshot,reviewDir as dir} from './lesson-store.mjs';
 
 const catalog=JSON.parse(fs.readFileSync(new URL('./game-knowledge.json',import.meta.url),'utf8'));
 const labels={loop:'플레이 흐름',choice:'선택에 따른 결과 차이',retry:'재시작',
  playtest:'플레이 경로',human:'사용자 평가',experiment:'실험 측정'};
 const results={supported:'기대 조건 충족',refuted:'기대 조건 미충족',inconclusive:'판단 유보'};
-const dir=library=>path.join(library,'lesson-review-v1');
-const keyOf=row=>contractHash([row.project,row.source]);
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const write=(file,v)=>fs.writeFileSync(file,JSON.stringify(v,null,2)+'\n',{mode:0o600,flag:'wx'});
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
@@ -36,27 +34,19 @@ export function summarize(data,profile,selector,context,detail=''){
  return {row:{...meta,...data},review};
 }
 
-function snapshot(library,key){
- const file=path.join(dir(library),key+'.json');
- if(!fs.existsSync(file))return null;
- const {id,row,reasons}=read(file);
- if(!fs.lstatSync(file).isFile()||id!==contractHash({row,reasons})||keyOf(row)!==key)throw Error('REVIEW_HASH_MISMATCH');
- const receipt=path.join(dir(library),key+'.decision');
- let decision;
- if(fs.existsSync(receipt)){
-  const d=read(receipt);
-  if(d.id!==id||!['approve','dismiss'].includes(d.decision)||!fs.lstatSync(receipt).isFile())throw Error('INVALID_REVIEW_RECEIPT');
-  decision=d.decision;
- }
- return {id,row,reasons,decision};
-}
-
 // A manual import must respect queued decisions and the same source identity
 // as automatic collection, even if the caller supplies a different mechanic.
 export function recordOnce(library,row){
+ return withLessonLock(library,()=>recordLocked(library,row));
+}
+function recordLocked(library,row){
  const key=keyOf(row),prior=snapshot(library,key);
  if(prior&&prior.decision!=='approve')throw Error('LESSON_REVIEW_'+(prior.decision?'DISMISSED':'PENDING'));
- if(lessons(library).some(r=>keyOf(r)===key&&r.mechanic!==row.mechanic))throw Error('LESSON_SOURCE_CONFLICT');
+ const history=lessonHistory(library).filter(r=>keyOf(r)===key);
+ const active=history.find(r=>r.status==='ACTIVE');
+ if(history.length&&!active&&history.every(r=>r.status==='WITHDRAWN'))throw Error('LESSON_WITHDRAWN');
+ if(prior&&prior.approvedId!==contractHash(row))throw Error('LESSON_SOURCE_CONFLICT');
+ if(history.length&&active?.id!==contractHash(row))throw Error('LESSON_SOURCE_CONFLICT');
  return saveLesson(library,row);
 }
 
@@ -67,17 +57,32 @@ export function pending(library){
   .map(f=>snapshot(library,f.slice(0,-5))).filter(s=>!s.decision);
 }
 
-export function submit(library,{row,review,previousId}){
+export function submit(library,item){
+ return withLessonLock(library,()=>submitLocked(library,item));
+}
+function submitLocked(library,{row,review,previousId}){
  const key=keyOf(row);
  const previous=snapshot(library,key);
+ const history=lessonHistory(library),matches=history.filter(r=>keyOf(r)===key);
+ if(matches.some(r=>r.status==='CONFLICT'))throw Error('LESSON_SOURCE_CONFLICT');
+ const idMatches=id=>id===contractHash(row)||id===previousId;
  if(previous){
-  if(contractHash(previous.row)!==contractHash(row)&&contractHash(previous.row)!==previousId)throw Error('LESSON_SOURCE_CONFLICT');
-  return {status:previous.decision==='dismiss'?'DISMISSED':previous.decision?'EXISTS':'PENDING',id:previous.id};
+  if(!idMatches(contractHash(previous.row)))throw Error('LESSON_SOURCE_CONFLICT');
+  if(previous.decision!=='approve')return {status:previous.decision?'DISMISSED':'PENDING',id:previous.id};
+  const approved=matches.find(r=>r.id===previous.approvedId);
+  if(!approved)throw Error('INVALID_REVIEW_RECEIPT');
+  if(approved.status==='WITHDRAWN')return {status:'WITHDRAWN',id:previous.id,lesson:approved.id};
+  return {status:'EXISTS',id:previous.id};
  }
- const existing=lessons(library);
+ if(matches.length&&matches.every(r=>r.status==='WITHDRAWN')){
+  const prior=matches.find(r=>idMatches(r.id));
+  if(!prior)throw Error('LESSON_WITHDRAWN');
+  return {status:'WITHDRAWN',id:prior.id};
+ }
+ const existing=history.filter(r=>r.status==='ACTIVE');
  const prior=existing.find(r=>keyOf(r)===key);
  if(prior){
-  if(prior.id!==contractHash(row)&&prior.id!==previousId)throw Error('LESSON_SOURCE_CONFLICT');
+  if(!idMatches(prior.id))throw Error('LESSON_SOURCE_CONFLICT');
   return {status:'EXISTS',id:prior.id};
  }
  const reasons=[];
@@ -100,6 +105,9 @@ export function submit(library,{row,review,previousId}){
 // Validate all requested IDs before applying a partial or complete batch.
 // Publishing before writing the receipt makes interruption retries idempotent.
 export function resolveBatch(library,answers){
+ return withLessonLock(library,()=>resolveLocked(library,answers));
+}
+function resolveLocked(library,answers){
  if(!Array.isArray(answers)||!answers.length)throw Error('DECISIONS_REQUIRED');
  const open=new Map(pending(library).map(s=>[s.id,s]));
  const seen=new Set();
@@ -112,6 +120,8 @@ export function resolveBatch(library,answers){
    const {source,proof,kind,outcome,...meta}=row;
    checkMeta({...meta,...Object.fromEntries(missing.map(k=>[k,a[k]]))});
   }
+  const intent=path.join(dir(library),keyOf(row)+'.intent');
+  if(fs.existsSync(intent)&&(!fs.lstatSync(intent).isFile()||contractHash(read(intent))!==contractHash(a)))throw Error('DECISION_CONFLICT');
   seen.add(a.id);
  }
  const resolved=answers.map(a=>{

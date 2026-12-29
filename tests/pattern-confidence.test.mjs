@@ -153,3 +153,21 @@ test('S5 distinct falsification criteria cannot establish replication',()=>{
  rows[2].outcome='refuted';
  assert.equal(rate(rows).level,'mixed');
 });
+
+test('S13 withdrawal recomputes independent votes without rewriting an emitted plan',t=>{
+ const o=fixture(t),saved=[1,2,3].map(i=>saveLesson(o.library,row(i)));
+ const before=draft('상점 경영',o);
+ assert.equal(before.design.patterns[0].level,'replicated');
+ emit(before,o.out,o.repo);
+ const hashes=()=>fs.readdirSync(o.out,{recursive:true}).map(f=>path.join(o.out,f))
+  .filter(f=>fs.statSync(f).isFile()).map(fileHash);
+ const original=hashes();
+ runLessons(['withdraw',saved[0].id,'--reason','obsolete','--library',o.library]);
+ const after=draft('상점 경영',o);
+ assert.equal(after.design.patterns[0].level,'tentative');
+ assert.equal(after.design.patterns[0].score,75);
+ assert.ok(!JSON.stringify(after).includes(saved[0].id));
+ assert.deepEqual(hashes(),original);
+ assert.equal(submit(o.library,{row:row(1)}).status,'WITHDRAWN');
+ assert.throws(()=>submit(o.library,{row:row(1,{mechanic:'state'})}),/LESSON_WITHDRAWN/);
+});
