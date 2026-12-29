@@ -27,7 +27,7 @@ import {sharedPlan,sharedCheck} from './lib/shared-files.mjs';
 import {contractHash} from './lib/execution.mjs';
 import {pathToFileURL} from 'node:url';
 import {sealed} from './lib/review-receipt.mjs';
-import {plan,check,finish,completion,verificationIdentity,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,changedFiles,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
+import {plan,check,finish,completion,completionCurrent,verificationIdentity,loadKinds,criteriaFiles,readState,writeState,homeDir,dirtyPaths,changedFiles,hashFiles,slashPath,STUDIO_ROOT} from './task.mjs';
 import {reportsDir} from './consult.mjs';
 import {runChecks,passed,broken,quote} from './lib/checks.mjs';
 import {resolveHost,hostWarning} from './lib/host.mjs';
@@ -170,7 +170,7 @@ export const finished=(id,{repo,env,landedOnly=false})=>{
  if(same(s.land?.repo,repo))return s.land.integration?.ok===true;
  if(landedOnly||!s.verify?.ok||!same(s.repo,repo))return false;
  if(!s.contract)return true;
- const current=!!s.verify.id&&verificationIdentity(repo,s)===s.verify.id;
+ const current=completionCurrent(repo,s);
  return completion(s,current,repo,env).result.done;
 };
 // git이 무시해서 워크트리에 따라오지 않는 폴더(node_modules, .godot 등). 검사에 필요하면 워커가 워크트리 안에서 다시 만든다.

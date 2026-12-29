@@ -48,7 +48,9 @@ function authorize(state,env,host){
  const previous=local?assertLocalDirector(state.host_model,state.host,env):assertDirector(state.host_model,state.host);
  if(state.host!==host||(state.host_model!=='unknown'&&previous.base!==director.base))
   throw Error('DIRECTOR_CHANGED: 시작한 총괄 모델과 호스트를 확인할 것');
- if(!state.plan.team||state.held||state.verify?.ok)throw Error('활성화된 팀 작업이 아님');
+ // An early verify does not fulfill a mandatory STUDIO assignment.
+ const pendingTeam=local&&!state.studio?.resolution;
+ if(!state.plan.team||state.held||state.verify?.ok&&!pendingTeam)throw Error('활성화된 팀 작업이 아님');
 }
 
 function route(provider,team,env){

@@ -195,6 +195,18 @@ test('동기 공급자 확인 후 병렬 전문가를 시작한다',async()=>{
  assert.deepEqual(seen,['probe codex','probe claude','call codex','call claude']);
 });
 
+test('S10 STUDIO can still run after early verify but held and resolved jobs stay closed',async()=>{
+ const input={...task,team:{pool:['codex'],specialists:[{role:'systems-designer'}],deputies:0},execution:{version:1,mode:'STUDIO',budget:{calls:1},evidence:{AC1:['human']}}};
+ const early={...state(),plan:plan(input,{host:'codex'}),verify:{ok:true}};
+ let calls=0;
+ const opts={...mock,reserve:()=>{},invoke:async()=>{calls++;return {result};}};
+ await assert.rejects(dispatch({...early,held:{reason:'wait'}},opts),/활성화된 팀/);
+ await assert.rejects(dispatch({...early,studio:{resolution:{}}},opts),/활성화된 팀/);
+ await assert.rejects(dispatch({...state(),verify:{ok:true}},opts),/활성화된 팀/);
+ await dispatch(early,opts);
+ assert.equal(calls,1);
+});
+
 test('vNext STUDIO reserves the call budget for attempts and deputies',async()=>{
  const team={pool:['codex'],specialists:[{role:'systems-designer'},{role:'systems-designer'}],deputies:1,efforts:{codex:'high'}};
  const input={...task,team,execution:{version:1,mode:'STUDIO',budget:{calls:1},evidence:{AC1:['human']}}};
