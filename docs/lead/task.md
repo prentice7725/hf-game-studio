@@ -15,6 +15,28 @@
 
 새 작업에서 정적 검사나 수용 명령에 `tools/hfgs/`가 있으면 이 폴더의 JS·PowerShell 도구와 보조 스크립트 해시를 시작 시점에 고정한다. CRLF와 LF는 동일하게 취급하며 node_modules는 제외한다. `CHECK_TOOLS_CHANGED`가 나오면 기존 도구를 복원하고 다시 확인한다. 기존 작업의 검증 ID에는 소급 적용하지 않는다.
 
+### 보류한 작업 재개
+
+보류 사유가 해소됐으면 같은 저장소와 담당 세션에서 원래 작업 파일로 실행한다.
+
+```bash
+node "$HFGS/scripts/task.mjs" resume "$taskFile" --repo "$REPO" --json
+```
+
+`resume`은 보류 직전 상태를 보관하고 보류 사유와 재개 시각을 `hold_history`에 남긴다. 기준선, 예산, 승인, 검증 기록은 유지한다. 작업 계약·검사 기준·담당 권한을 다시 확인하며 변경된 파일을 되돌리지 않는다. 기존 검증본이 있으면 먼저 `reconcile`로 판정을 확인한다. 구현을 바꿨다면 `verify`가 필요하다. `start --restart`는 처음부터 다시 시작할 때만 사용한다.
+
+### 검증 후 커밋한 작업 확인
+
+단독 계약 작업의 검증본을 그대로 커밋했다면 `verify`를 반복하기 전에 `finish`를 실행한다. 성공하면 원래 검증 ID와 함께 `publication.verified_head`와 `publication.head`가 표시된다. 이 판정은 본 트리 선행 작업 확인에도 쓰인다.
+
+- 시작 전과 커밋 후 작업 트리가 깨끗하고, 검증 당시 HEAD를 유일한 부모로 둔 일반 커밋 한 개만 허용한다. 이전 기록에 검증 시점 HEAD가 없으면 시작 커밋으로만 대조한다.
+- 파일 범위와 내용, 검사 기준, 도구 및 승인 근거를 다시 확인한다. 추가 커밋, 일반 파일의 실행 권한 변경, 심볼릭 링크, 캠페인·작업표 통합에는 이 예외가 적용되지 않는다.
+- 미결 승인과 검토 의무는 유지된다. 새 증거 등록·전송에는 이전 검증 ID를 사용할 수 없다. 새로 검증하면 변경된 HEAD에 따라 새 ID가 발급될 수 있다.
+
+### 팀 실행과 위임이 남은 경우
+
+STUDIO 작업에서 검사를 먼저 마쳤다면 `finish`의 `studio_command`를 확인하고 승인한 예산 안에서 팀을 실행한다. 보고서 처리 후 구현이 바뀌었다면 다시 검증한다. HYBRID의 `DELEGATION_MISSING`에는 기존 `delegate` 지시가 함께 나온다. 실제 위임·통합을 완료하고 해당 검증본에 증거를 기록해야 한다. 총괄이 직접 구현한 사실만으로 위임을 대신할 수 없다.
+
 ## 작업 파일 작성
 
 `kind`를 고르고([SKILL.md](../../SKILL.md)의 작업 종류 표) `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…), 종류별 검사 입력(`schema`, `assets_manifest`, `screenshot`, `asset_pipeline`), `acceptance_map`(`"@auto"`는 자동 검사 전부), 읽을 문서 섹션(`context_sections`)을 적는다. 타입 검사·린트처럼 작업과 상관없이 언제나 통과해야 하는 검사는 `acceptance_commands`가 아니라 `static_commands`에 적는다(아래 "시작"). 화면을 바꾸는 작업(web-prototype, godot-scene)은 화면 검사가 있어야 한다: web-prototype은 `screenshot`, godot-scene은 `acceptance_commands`의 `godot-playtest.mjs`나 `godot-check.mjs shot`. 없으면 plan이 `VISUAL_CHECK_REQUIRED`로 거절한다. 화면이 바뀌지 않는 작업(규칙 함수만 고침)은 `no_visual_check`에 이유를 적는다. 이유는 리뷰어에게 넘어간다. 다른 작업의 결과를 읽는 작업은 `after`에 그 작업의 `task_id`를 적는다(웨이브를 나눌 때 쓴다, [waves.md](waves.md)). 예시는 `$HFGS/examples/tasks/`. 작업 파일과 작업 중 메모는 게임 저장소 밖(예: `~/.hf-game-studio/` 아래)이나 `.gitignore`된 곳에 둔다(저장소 안 문서에 적으면 범위 밖 변경이 된다). 범위 안 파일 곁에 Godot이 만드는 `.uid`·`.import`는 따로 적지 않아도 범위로 본다. Godot 작업이 데이터도 고치면 `schema`와 `expect`를 적는다. 데이터 검사(`validate-data.mjs --expect`)가 자동으로 만들어진다. 글자 값의 `--expect`를 `acceptance_commands`에 손으로 쓰면 따옴표가 셸에서 벗겨진다.
@@ -211,7 +233,7 @@ unset driveToken
 
 - 작업 도중 검사만 돌려 보려면 `task.mjs check TASK.json --repo $REPO`(정적 검사와 수용 검사를 나눠 보여 준다).
 - 검사 하나의 시간 제한은 기본 10분이다. 원래 더 걸리는 검사(긴 플레이테스트, 내보내기)가 있으면 작업 파일에 `check_timeout_minutes`(1~120)를 적는다. `check`·`verify`·`consult`가 출력 끝에 붙이는 `사용량:` 줄은 쓴 시간·토큰·비용을 알려 주기만 한다(못 잰 값은 "미측정").
-- 외부 도구 고장이나 사용자 결정 대기로 막혔으면 `task.mjs hold TASK.json --reason "이유"`로 보류를 남긴다. 범위 안 변경은 그대로 두니 버릴 것이면 git으로 되돌린다. 다시 할 때는 `start --restart`.
+- 외부 도구 고장이나 사용자 결정 대기로 막혔으면 `task.mjs hold TASK.json --reason "이유"`로 보류를 남긴다. 보류 사유를 해소한 뒤 같은 작업 파일로 `task.mjs resume TASK.json`을 실행한다.
 
 ## 검증(verify)
 

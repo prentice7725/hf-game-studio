@@ -1093,7 +1093,9 @@ test('HYBRID campaign binds delegation, automatic cross-family review and hard r
  const v=verify(input,opts);
  assert.ok(v.ok);
  assert.match(v.review_command,/--reviewer auto/);
- assert.ok(finish(input,opts).missing.some(m=>m.reason==='DELEGATION_MISSING'));
+ const pendingDelegation=finish(input,opts);
+ assert.ok(pendingDelegation.missing.some(m=>m.reason==='DELEGATION_MISSING'));
+ assert.deepEqual(pendingDelegation.delegate,first.delegate);
  recordEvidence(input,{...opts,record:{type:'delegation',agent_id:'worker-1',by:'lead',observation:'out.txt',integration:'confirmed output'}});
  assert.equal(step('next').review_command,v.review_command);
  const req={...reviewInputFromTask(input.task_id,{env}),reviewer:'auto'};

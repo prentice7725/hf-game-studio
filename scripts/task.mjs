@@ -12,8 +12,8 @@ import {cardBudget} from './lib/supplement-budget.mjs';
 //   check  TASK.json   정적 검사와 수용 검사만 돌린다(작업 도중 확인용).
 //   verify TASK.json   정적·수용 검사 통과 + 범위 밖 변경 없음 + 검사 기준 파일 불변을 확인하고, 다른 계열 리뷰 명령을 알려 준다.
 //                      --base REV는 리뷰 기준 커밋(기본 start 때의 HEAD)을 바꾼다. 작업 도중 준비 변경을 따로 커밋했을 때 쓴다.
-//   hold   TASK.json   막힌 작업을 보류로 남긴다(--reason 필수). 다시 하려면 start --restart.
-// 사용법: node scripts/task.mjs <plan|start|check|verify|hold|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host claude|codex|agy|gemini] [--restart] [--base REV] [--reason TEXT] [--json]
+//   hold   TASK.json   막힌 작업을 보류로 남긴다(--reason 필수). 이어서 할 때는 resume.
+// 사용법: node scripts/task.mjs <plan|start|check|verify|hold|resume|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host claude|codex|agy|gemini] [--restart] [--base REV] [--reason TEXT] [--json]
 //   --host  리드 호스트(없으면 HFGS_HOST, Claude Code는 자동 감지). 리드가 Google 계열이면 글 작업에 작가를 따로 부르지 않는다.
 // 상태는 HFGS_HOME(기본 ~/.hf-game-studio)/tasks/<task_id>.json에 남는다. 게임 저장소 안에는 쓰지 않는다.
 // 여러 작업을 작업마다 다른 워크트리에서 동시에 돌리는 것은 wave.mjs가 맡는다. 그때 --repo는 그 작업의 워크트리다.
@@ -695,8 +695,9 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.contract)assertContract(old,input,p);
  if(p.execution?.hybrid?.calls&&!campaign&&!old?.campaign&&!input.execution.budget)fail('HYBRID_BUDGET_APPROVAL_REQUIRED: execution.budget.calls 또는 승인된 캠페인 필요');
  if(old?.contract&&!p.execution)fail('PLAN_CHANGED: 실행 계약 제거 불가');
- if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 다시 하려면 --restart`);
+ if(old?.held&&!restart)fail(`보류한 작업(${old.held.reason}, ${old.held.at}): 이어서 하려면 task.mjs resume`);
  if(old&&!old.verify?.ok&&!restart)fail(`이미 시작한 작업: ${stateFile(p.task_id,env,repo)}. 이어서 하려면 check·verify를, 처음부터 다시 하려면 --restart`);
+ if(old?.verify?.ok&&old.contract&&!restart)fail('이미 검증한 작업: task.mjs finish로 완료 조건을 확인하세요.');
  if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env,repo)}. 다시 열려면 --restart`);
  const initial=verificationSnapshot(repo,{},git);
  if(workerBase&&(initial?.head!==workerBase||initial.branch!==null))fail('WORKER_BASE_CHANGED');
@@ -767,14 +768,46 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
 }
 
 // hold: 막힌 작업(외부 도구 고장, 사용자 결정 대기)을 내려놓는다. 시작 기록에 보류 이유를 남기고, 범위 안 변경은 건드리지 않는다.
-// 보류한 작업은 verify를 거절하고 start --restart로만 다시 연다.
+// 보류한 작업은 verify를 거절하고 resume으로 원래 기준선을 이어 쓴다.
 export function hold(input,{reason,env=process.env,repo}={}){
  if(!str(reason))fail('hold에는 --reason "이유"가 필요함');
  const state=readState(input?.task_id,env,repo);
  if(!state)fail(`시작 기록이 없음: ${stateFile(input?.task_id,env,repo)} (시작하지 않은 작업은 보류할 것이 없다)`);
  if(state.verify?.ok&&!state.contract)fail('이미 verify를 통과한 작업이라 보류할 수 없음');
+ if(state.held)archive(state,env);
  state.held={at:new Date().toISOString(),reason:reason.trim()};
  return {state,file:writeState(state,env)};
+}
+
+function assertTaskDirector(state,env){
+ const currentModel=hostModel(state.host,env);
+ if(state.contract){
+  const lead=contractDirector(currentModel,state.host,env);
+  if(state.host_model!=='unknown'&&lead.base!==contractDirector(state.host_model,state.host,env).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
+ }else{
+  const lead=assertDirector(currentModel,state.host);
+  if(lead.base!==assertDirector(state.host_model,state.host).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
+ }
+}
+
+export function resume(input,{env=process.env,repo=process.cwd(),root=STUDIO_ROOT,host=resolveHost({env}).host}={}){
+ const state=readState(input?.task_id,env,repo);
+ if(!state?.held)fail('TASK_NOT_HELD');
+ if(state.repo!==path.resolve(repo))fail('TASK_REPO_CHANGED');
+ checkSession(state,homeDir(env),env,{working:true});
+ if(state.host!==host)fail('DIRECTOR_CHANGED');
+ assertTaskDirector(state,env);
+ assertContract(state,input);
+ const p=plan(input,{repo,root,host,baselineWarning:false});
+ assertContract(state,input,p);
+ assertTools(repo,state.tools_sha256);
+ if(contractHash(hashFiles(repo,p.criteria_files))!==contractHash(state.criteria_before))
+  fail('PLAN_CHANGED: 검사 기준 파일 변경');
+ archive(state,env);
+ state.hold_history=[...(state.hold_history??[]),{...state.held,resumed_at:new Date().toISOString()}];
+ delete state.held;
+ writeState(state,env);
+ return {task_id:state.task_id,status:'RESUMED',verification_id:state.verify?.id??null};
 }
 
 export function check(input,{repo=process.cwd(),integrationPreview=false,root=STUDIO_ROOT,warn=()=>{},checks=runChecks,env=process.env,host=resolveHost({env}).host}={}){
@@ -833,16 +866,9 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const state=readState(p.task_id,env,repo);
  if(!state)fail(`시작 기록이 없음: 먼저 task.mjs start로 red-first 기준선을 남길 것 (${stateFile(p.task_id,env,repo)})`);
  if(path.resolve(repo)!==state.repo)fail(`시작한 저장소(${state.repo})와 다름: ${path.resolve(repo)}`);
- const currentModel=hostModel(state.host,env);
- if(state.contract){
-  const lead=contractDirector(currentModel,state.host,env);
-  if(state.host_model!=='unknown'&&lead.base!==contractDirector(state.host_model,state.host,env).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
- }else{
-  const lead=assertDirector(currentModel,state.host);
-  if(lead.base!==assertDirector(state.host_model,state.host).base)fail('DIRECTOR_CHANGED: 시작한 총괄 모델과 다름');
- }
+ assertTaskDirector(state,env);
  assertIntegrated(state);
- if(state.held)fail(`보류한 작업(${state.held.reason}): 다시 하려면 start --restart`);
+ if(state.held)fail(`보류한 작업(${state.held.reason}): 이어서 하려면 task.mjs resume`);
  // 리뷰 기준 커밋은 start 때의 HEAD에서 이어진 커밋이어야 한다(엉뚱한 커밋이면 리뷰 diff가 작업과 무관해진다).
  if(base!==undefined){
   base=git(repo,['rev-parse','--verify',`${base}^{commit}`]).trim();
@@ -914,7 +940,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const usage={checks_ms:checksDuration([...static_results,...results]),since_start_ms:Number.isFinite(since)&&since>=0?since:null};
  // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
  const previous=state.verify?.ok?state.verify:state.last_review_verification;
- state.verify={...(assetProof?{asset_receipt:assetProof}:{}),at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ state.verify={head:snapshot.head,...(assetProof?{asset_receipt:assetProof}:{}),at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
  state.verify.check_results=[...static_results,...results];
  state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
  if(state.contract){
@@ -961,7 +987,30 @@ function verificationDigest(state,head,files,criteria){
  const inputs=targets?approvalInputs(state.repo,targets):undefined;
  return contractHash({head,...(state.tools_sha256?{tools:state.tools_sha256}:{}),...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
 }
+// Only completion may recognize the immediate publication of a verified tree.
+// Calls, evidence registration and integration permissions keep strict HEAD binding.
+export function completionCurrent(repo,state,git=gitOut){
+ return !!state.verify?.id&&identity(repo,state,git,{})===state.verify.id;
+}
+function singlePublication(repo,state,current,verifiedHead,git){
+ if(!state.contract||state.board||state.campaign||state.land||!current.branch||!state.verify.ok||!state.verify.changed_hashes||current.dirty||
+    Object.keys(state.dirty_before??{}).length||!state.verify.changed?.length)return false;
+ if(git(repo,['rev-list','--parents','-1',current.head]).trim()!==current.head+' '+verifiedHead)return false;
+ const raw=git(repo,['diff','--raw','--no-renames','-z',verifiedHead,current.head,'--']).split('\0');
+ if(raw.length<3||raw.length%2!==1)return false;
+ for(let i=0;i<raw.length-1;i+=2){
+  const [oldMode,newMode]=raw[i].slice(1).split(' ');
+  const name=raw[i+1];
+  if(!['100644','100755','000000'].includes(oldMode)||
+     !(newMode===oldMode||newMode==='000000'||oldMode==='000000'&&newMode==='100644')||
+     !Object.hasOwn(state.verify.changed_hashes,name))return false;
+ }
+ return true;
+}
 export function verificationIdentity(repo,state,git=gitOut){
+ return identity(repo,state,git);
+}
+function identity(repo,state,git,publication){
  if(state.tools_sha256&&toolDigest(repo)!==state.tools_sha256)return null;
  if(state.verify?.asset_receipt&&!receiptCurrent(state.verify.asset_receipt,repo))return null;
  const current=verificationSnapshot(repo,state,git);
@@ -971,14 +1020,23 @@ export function verificationIdentity(repo,state,git=gitOut){
   if(contractHash(hashes)!==contractHash(state.verify.changed_hashes)||
      planContract(state.plan)!==(state.contract??state.baseline_contract).plan_sha256)return null;
  }
- return verificationDigest(state,current.head,nowHash,hashFiles(repo,state.plan.criteria_files));
+ const criteria=hashFiles(repo,state.plan.criteria_files);
+ const id=verificationDigest(state,current.head,nowHash,criteria);
+ const verifiedHead=state.verify.head??state.head;
+ if(publication&&state.verify.id&&id!==state.verify.id&&verifiedHead!==current.head&&
+    verificationDigest(state,verifiedHead,nowHash,criteria)===state.verify.id&&
+    singlePublication(repo,state,current,verifiedHead,git)){
+  Object.assign(publication,{head:current.head,verified_head:verifiedHead});
+  return state.verify.id;
+ }
+ return id;
 }
-export function executionState(input,{repo,env,root,host,git}){
+export function executionState(input,{repo,env,root,host,git=gitOut},publication){
  if(!TASK_ID.test(input?.task_id??''))fail('잘못된 task_id');
  const state=readState(input.task_id,env,repo);
  if(!state?.contract||state.repo!==path.resolve(repo))fail('EXECUTION_REQUIRED: 실행 계약이 있는 시작 기록 필요');
  assertContract(state,input,plan(input,{repo,root,baselineWarning:false,host:state.host??host}));
- return {state,current:!!state.verify?.id&&verificationIdentity(repo,state,git)===state.verify.id};
+ return {state,current:!!state.verify?.id&&identity(repo,state,git,publication)===state.verify.id};
 }
 export function recordEvidence(input,{repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut,record}={}){
  const {state,current}=executionState(input,{repo,env,root,host,git});
@@ -1036,9 +1094,15 @@ export function completion(state,current,repo,env){
 }
 export function finish(input,{reconcile=false,archiveDone=false,repo=process.cwd(),root=STUDIO_ROOT,env=process.env,host=resolveHost({env}).host,git=gitOut}={}){
  try{
-  const {state,current}=executionState(input,{repo,env,root,host,git});
+  const publication={};
+  const {state,current}=executionState(input,{repo,env,root,host,git},publication);
   const {result,review,approvals}=completion(state,current,repo,env);
   result.verification_id=state.verify?.id;
+  if(!state.held&&current&&result.missing.some(m=>m.reason==='DELEGATION_MISSING'))
+   result.delegate=hybridDispatch(state.plan).delegate;
+  if(!state.held&&!state.studio?.file&&result.missing.some(m=>m.reason.startsWith('STUDIO_REPORT_REQUIRED')))
+   result.studio_command='node '+quote(slashPath(path.join(root,'scripts','studio.mjs')))+' run '+state.task_id;
+  if(publication.head)result.publication=publication;
   if(reconcile)result.reconciliation={
    verification_id:state.verify?.id,current,plan_sha256:state.contract.plan_sha256,
    review_sha256:review?contractHash(review):null,original_verdict:review?.verdict??null,
@@ -1155,7 +1219,7 @@ function withReview(data,repo,id){
 
 function main(){
  const [cmd,file]=process.argv.slice(2),a=parseArgs(process.argv.slice(4));
- if(!['plan','start','check','verify','hold','evidence','finish','reconcile','approval-request','approval-approve','approval-history','approval-revoke'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
+ if(!['plan','start','check','verify','hold','resume','evidence','finish','reconcile','approval-request','approval-approve','approval-history','approval-revoke'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|resume|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
  const repo=path.resolve(a.repo??process.cwd()),input=JSON.parse(fs.readFileSync(file,'utf8')),warn=m=>console.error('경고: '+m);
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='plan'||cmd==='start'))warn(hostWarning(resolved));
@@ -1192,9 +1256,14 @@ function main(){
   console.log(formatTaskUsage(usage));
   return ok?0:1;
  }
+ if(cmd==='resume'){
+  const resumed=resume(input,{repo,host});
+  console.log(a.json?JSON.stringify(resumed):'재개: '+resumed.task_id+' (기존 기준선 유지)');
+  return 0;
+ }
  if(cmd==='hold'){
   const {state,file:f}=hold(input,{reason:a.reason,repo});
-  console.log(`보류: ${state.task_id} (${state.held.reason}). 기록: ${f}\n범위 안 변경은 그대로다. 버릴 것이면 git으로 되돌리고, 다시 할 때는 start --restart.`);
+  console.log(`보류: ${state.task_id} (${state.held.reason}). 기록: ${f}\n범위 안 변경은 그대로다. 이어서 하려면 task.mjs resume을 사용한다.`);
   return 0;
  }
  if(cmd==='evidence'){

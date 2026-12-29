@@ -1,5 +1,9 @@
 # 변경 내역
 
+## 미출시
+
+- S10. 보류한 작업을 기존 기준선으로 재개하고, 검증본을 그대로 커밋한 단독 작업의 완료 판정을 복구한다. STUDIO 선검증과 HYBRID 위임 누락에 대한 후속 절차를 추가했다.
+
 ## 0.5.1
 
 - Concurrent task updates now reject stale writes. Wave dependencies require completed verification and approvals.
