@@ -184,3 +184,65 @@ test('M16 CLI sync, wave integration rechecks the main checkout and recovers wit
  write('rules.md',body);
  assert.ok(land([file],{repo,env}).ok);
 });
+
+for(const approved of [false,true])test('S18 Drive expiry pauses the same verification without replacing approvals, pinned='+approved,async t=>{
+ const {repo,write,commit,env}=fixture(t,[drive]);
+ let version='77';
+ const fetchImpl=async url=>url.includes('/export?')?new Response(body):
+  Response.json({id:drive.file_id,mimeType:'application/vnd.google-apps.document',version,trashed:false});
+ const remote=cmd=>sources([cmd,'game','--drive'],{repo,fetchImpl,readToken:()=>'fixture'});
+ const [saved]=(await remote('sync')).results;
+ commit();
+ const input=task(approved?{ref:'game',allow_review:true,version,sha256:saved.sha256}:{ref:'game'});
+ input.execution.review='self';
+ input.success_criteria.push('AC2: confirm');
+ input.execution.evidence={AC2:['human']};
+ const opts={repo,env};
+ const {file}=start(input,opts);
+ write('out.txt','working');
+ const id=verify(input,opts).verification_id;
+ recordEvidence(input,{...opts,record:{type:'self_review',by:'lead',observation:'checked',boundaries:'code',risks:'none'}});
+ recordEvidence(input,{...opts,record:{type:'human',ac:'AC2',by:'user',decision:'confirmed',observation:'approved'}});
+ assert.equal(finish(input,opts).status,'DONE');
+ const before=fs.readFileSync(file);
+ const excerptFile=path.join(repo,saved.path),original=fs.readFileSync(excerptFile);
+ const now=Date.now();
+ t.mock.timers.enable({apis:['Date'],now});
+ const expire=()=>t.mock.timers.tick(3*3600000);
+ expire();
+ const paused=finish(input,opts);
+ assert.equal(paused.status,'BLOCKED');
+ assert.match(paused.next,/SOT_REVALIDATION_REQUIRED: game.*EXPIRED/);
+ assert.throws(()=>verify(input,opts),/SOT_REVALIDATION_REQUIRED/);
+ assert.deepEqual(fs.readFileSync(file),before);
+ if(approved){
+  assert.throws(()=>resolveRef(repo,{...input.execution.sources[0],sha256:'0'.repeat(64)}),/SOT_APPROVAL_CHANGED/);
+  fs.appendFileSync(excerptFile,'changed');
+  assert.match(finish(input,opts).next,/SOT_APPROVAL_CHANGED/);
+  fs.writeFileSync(excerptFile,original);
+  const denied=await sources(['check','game','--drive'],{repo,fetchImpl:async()=>new Response('',{status:403}),readToken:()=>'fixture'});
+  assert.equal(denied.ok,false);
+  assert.match(finish(input,opts).next,/SOT_REVALIDATION_REQUIRED/);
+ }
+ // Keep the clock advanced. Only a successful version check should recover.
+ assert.equal((await sources(['check','game'],{repo})).results[0].state,'EXPIRED');
+ assert.equal((await remote('check')).results[0].state,'CURRENT');
+ const resumed=finish(input,opts);
+ assert.equal(resumed.status,'DONE');
+ assert.equal(resumed.verification_id,id);
+ assert.deepEqual(fs.readFileSync(file),before);
+ if(!approved){
+  const checks=(_repo,commands)=>{
+   expire();
+   return commands.map(command=>({command,exit_code:0,stdout:'',stderr:'',duration_ms:1}));
+  };
+  assert.throws(()=>verify(input,{...opts,checks}),/SOT_REVALIDATION_REQUIRED: game.*EXPIRED/);
+  assert.deepEqual(fs.readFileSync(file),before);
+ }
+ version='78';
+ assert.equal((await remote('check')).results[0].state,'STALE');
+ const changed=finish(input,opts);
+ assert.equal(changed.status,'BLOCKED');
+ assert.match(changed.next,approved?/SOT_APPROVAL_CHANGED/:/PLAN_CHANGED/);
+ assert.deepEqual(fs.readFileSync(file),before);
+});
