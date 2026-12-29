@@ -221,3 +221,19 @@ test('S12 CLI distinguishes missing embeddings from opt-out without changing exe
   assert.deepEqual(plans,baseline);
  }
 });
+
+test('S20 genre boundaries and scoped negatives in Korean and English',()=>{
+ const genres=concept=>infer({concept}).genres;
+ assert.deepEqual(genres('농장 게임, 상점은 제외'),['farm']);
+ assert.deepEqual(genres('history of interaction in a supermarket workshop'),[]);
+ assert.ok(genres('A farming game about mercenaries and exploration').includes('expedition'));
+ assert.ok(genres('A farming game about mercenaries and exploration').includes('explore'));
+ assert.ok(genres('deck-building roguelike').includes('deckbuilding'));
+ for(const concept of ['farming avoids combat but includes trade','neither combat nor inventory, with trade']){
+  const d=infer({concept});
+  assert.ok(d.forbidden.includes('combat'));
+  assert.ok(d.required.includes('trade'));
+  if(concept.startsWith('neither'))assert.ok(d.forbidden.includes('inventory'));
+ }
+ assert.deepEqual(genres('neither action nor puzzle, with farming'),['farm']);
+});

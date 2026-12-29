@@ -17,6 +17,14 @@ node "$HFGS/scripts/consult.mjs" preflight --task "$taskId"
 node "$HFGS/scripts/consult.mjs" review --task "$taskId"
 ```
 
+실행 계약이 없는 작업도 `verify`가 남긴 작업 해시와 검증 ID가 있으면 같은 `preflight --task` 명령을 쓴다. 전결 없는 수동 검토에서는 `--reviewer`를 생략하거나 구체적인 수신처를 지정한다. 검사 대응표와 묶음 준비 상태를 확인하며 사전 확인 자체는 외부 호출이나 전송 승인이 아니다. 프로젝트 전결이 활성화된 저장소의 자동 검토·증거 첨부·전결 발송은 기존대로 실행 계약이 필요하다.
+
+### 읽기 전용 관련 파일과 바이너리
+
+작업 시작 전에 작업 JSON의 최상위에 `"review_context": ["src/rules.ts", "docs/controls.md"]`를 지정할 수 있다. 각 경로는 저장소 기준이며 Git이 추적하는 변경 없는 일반 파일이어야 한다. 쓰기 범위와 겹치는 파일, 비공개 경로, 등록 정본, 링크와 와일드카드는 허용하지 않는다. 정본은 `execution.sources`를 사용한다. 목록과 파일의 SHA-256을 검증에 묶으며, 다른 파일이 필요해지면 새 계약으로 다시 시작한다. 검토자에게는 가림 처리한 본문과 `read_only: true`만 제공하고 패치는 보내지 않는다. 전송 전에 이 파일까지 승인 범위에 포함되는지 확인한다.
+
+바이너리는 경로·바이트 수·SHA-256만 보내며 보고서에 **내용 미검토**로 표시한다. 삭제한 파일은 검증 기준 커밋의 바이트를 사용한다. `FULL`은 요구한 묶음 항목이 다 있다는 뜻이다. 픽셀·소리·모델의 품질이나 실행 동작까지 확인했다는 뜻으로 해석하지 않는다. 별도 시각 증거와 사람 확인 조건은 유지한다. 전결 없는 PNG도 이 규칙을 따른다. 전결로 PNG를 보낼 때는 기존 채택 확인과 기술 검사에 연결한 메타데이터가 필요하다. 비공개 경로, 해시 불일치, 읽을 수 없는 파일이나 크기 한도를 넘긴 묶음은 계속 차단한다.
+
 다른 계열 모델을 읽기 전용 전문가로 부른다. 전문가는 파일을 고치지 않고 결과를 JSON으로 돌려주며, 파일은 리드가 쓴다. 호출 전후로 작업 트리(추적되지 않은 파일 내용 포함)를 비교해 바뀌었으면 답을 버린다. 보고서는 `~/.hf-game-studio/reviews/`(HFGS_HOME으로 변경)에 남는다.
 
 - **리뷰:** `node $HFGS/scripts/consult.mjs review --task <task_id>`. verify가 이 명령을 출력하고, 리뷰는 verify를 통과한 작업 기록(그때의 plan과 `--base`)을 읽는다. 작업 밖에서 리뷰할 때만 `--repo $REPO --base <커밋> --criteria "AC1: ..." --check "<검사 명령>"`을 직접 쓴다. 기본 리뷰어는 작성자와 계열이 다른 첫 전문가다(Claude·Google 계열 리드면 Codex(Sol), Codex 리드면 Claude(Opus)). `--reviewer codex|claude|agy|gemini-api`로 바꾼다. `cross_family`는 작성자와 다른 계열을 요구한다. `independent`는 같은 계열의 독립 검토도 허용한다. Gemini API는 검증본이 있는 작업에만 쓴다. 리드가 아닌 모델이 쓴 변경이면 `--author codex|claude|agy|gemini`, agy가 썼으면 `--author-model`까지 적는다. 검토 판정이 pass면 종료 코드 0, decision 또는 redo면 1이다. 발송 전 호스트 심사 보류는 2다. 근거가 부족한 redo는 별도로 표시하며 실행 계약의 완료 판정은 계속 차단한다. 용량 초과(`at capacity`)·과부하 같은 일시 오류는 한 번 다시 부르고, 또 실패하면 다른 계열로 바꾸라고 알린다(글쓰기도 같다).

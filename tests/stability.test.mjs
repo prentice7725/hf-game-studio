@@ -453,3 +453,85 @@ test('S16 local exclusions cannot hide edits or additions, restored bytes retain
  assert.equal(done.verification_id,id);
  assert.deepEqual(fs.readFileSync(file),saved);
 });
+
+test('S20 global excludes ignore only host noise and still guard hidden sources',()=>{
+ const a=setup('global'),x=card('global',true);
+ const home=path.join(tmp,'global-home');
+ fs.mkdirSync(home);
+ fs.writeFileSync(path.join(home,'.gitconfig'),'[core]\n excludesFile = ~/.ignore\n');
+ fs.writeFileSync(path.join(home,'.ignore'),'.DS_Store\n.claude/settings.local.json\n*.gd\n');
+ const prior={HOME:process.env.HOME,GIT_CONFIG_GLOBAL:process.env.GIT_CONFIG_GLOBAL};
+ try{
+  process.env.HOME=home;
+  process.env.GIT_CONFIG_GLOBAL=path.join(home,'.gitconfig');
+  fs.mkdirSync(path.join(a.repo,'.claude'));
+  const config=path.join(a.repo,'.claude/settings.local.json');
+  fs.writeFileSync(config,'{}');
+  start(x,a);
+  fs.writeFileSync(config,'{"enabled":true}');
+  fs.writeFileSync(path.join(a.repo,'src/.DS_Store'),'host');
+  assert.equal(git(a.repo,'status','--porcelain'),'');
+  fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+  assert.ok(verify(x,a).ok);
+  fs.writeFileSync(path.join(a.repo,'src/hidden.gd'),'changed');
+  assert.throws(()=>verify(x,a),/LOCAL_EXCLUDES_CHANGED/);
+ }finally{for(const [k,v] of Object.entries(prior))if(v===undefined)delete process.env[k];else process.env[k]=v;}
+});
+
+for(const contract of [true,false])test('S20 prep base, pinned read-only context and preflight '+contract,()=>{
+ const a=setup('prep'+contract),x=card('prep'+contract,contract);
+ if(contract)x.execution.review='cross_family';
+ x.review_context=['src/old.txt'];
+ x.scope.paths.push('deleted.bin','large.dat');
+ fs.writeFileSync(path.join(a.repo,'deleted.bin'),Buffer.from([0,1,2]));
+ git(a.repo,'add','deleted.bin');git(a.repo,'commit','-qm','binary');
+ fs.writeFileSync(path.join(a.repo,'prep.md'),'initial draft');
+ const {file}=start(x,a);
+ fs.writeFileSync(path.join(a.repo,'prep.md'),'PREP_ONLY');
+ git(a.repo,'add','prep.md');git(a.repo,'commit','-qm','prep');
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'new');
+ fs.unlinkSync(path.join(a.repo,'deleted.bin'));
+ fs.writeFileSync(path.join(a.repo,'large.dat'),Buffer.alloc(900000));
+ const v=verify(x,{...a,base:'HEAD'});
+ assert.ok(v.ok,JSON.stringify(v.errors));
+ assert.deepEqual(JSON.parse(fs.readFileSync(file)).verify.changed,['deleted.bin','large.dat','src/new.txt']);
+ const z={...reviewInputFromTask(x.task_id,a),host:'claude',reviewer:'codex',model:'gpt-6.1-sol'};
+ const opts={env:a.env,dir:path.join(a.env.HFGS_HOME,'reviews'),invoke:assert.fail};
+ const before=fs.readFileSync(file);
+ const summary=review({...z,preflight:true},opts);
+ assert.equal(summary.ready,true);
+ assert.equal(summary.external.check_map.length,z.checks.length);
+ assert.equal(summary.external.passed,z.checks.length);
+ assert.equal(summary.binary_metadata,2);
+ assert.equal(summary.read_only_files,1);
+ assert.deepEqual(fs.readFileSync(file),before);
+ const {report}=review(z,{...opts,invoke:(_,{prompt})=>{
+  const ctx=JSON.parse(prompt).files.find(f=>f.file==='src/old.txt');
+  assert.equal(ctx.read_only,true);
+  assert.equal(ctx.content,'old');
+  assert.equal(ctx.patch,undefined);
+  assert.doesNotMatch(prompt,/PREP_ONLY/);
+  return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
+ }});
+ assert.ok(report.bundle_manifest.included.some(i=>i.read_only));
+ assert.equal(report.binary_notice.status,'내용 미검토');
+ assert.deepEqual(report.binary_notice.files.sort(),['deleted.bin','large.dat']);
+ assert.equal(report.bundle_manifest.included.find(i=>i.deleted).binary.size,3);
+ assert.equal(report.coverage,'FULL');
+ fs.writeFileSync(path.join(a.repo,'src/old.txt'),'tamper');
+ assert.throws(()=>review({...z,preflight:true},opts),/VERIFICATION_CHANGED/);
+ fs.writeFileSync(path.join(a.repo,'src/old.txt'),'old');
+ fs.writeFileSync(path.join(a.repo,'prep.md'),'initial draft');
+ const late=verify(x,{...a,base:'HEAD'});
+ assert.equal(late.ok,false);
+ assert.ok(late.errors.some(e=>e.includes('prep.md')));
+});
+
+test('S20 context rejects private, escaping, changed and writable paths',()=>{
+ const a=setup('private-context'),x=card('private-context');
+ for(const name of ['.env','src/new.txt'])fs.writeFileSync(path.join(a.repo,name),'private');
+ for(const name of ['.env','../outside','src/new.txt','src/*.gd'])
+  assert.throws(()=>start({...x,review_context:[name]},a),/REVIEW_CONTEXT/);
+ fs.writeFileSync(path.join(a.repo,'src/old.txt'),'dirty');
+ assert.throws(()=>start({...x,review_context:['src/old.txt']},a),/REVIEW_CONTEXT/);
+});

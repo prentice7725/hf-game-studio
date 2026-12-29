@@ -1,3 +1,4 @@
+import {reviewCertificate} from '../scripts/lib/review-certificate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -72,7 +73,7 @@ test('PNG binding is local, immutable and never permits attaching original bytes
  state.verify.id=sha('different');
  assert.equal(bundle().manifest.coverage,'PARTIAL');
 });
-test('Missing required text, private paths and unrelated binaries remain blocked and redacted',t=>{
+test('Missing text and private paths remain blocked while verified binaries use metadata',t=>{
  const {put,bundle,state}=fixture(t);
  put('secretS/save-slot.txt','sensitive');
  put('blob.bin',Buffer.from([0,1,2]));
@@ -81,5 +82,53 @@ test('Missing required text, private paths and unrelated binaries remain blocked
  const result=bundle();
  assert.equal(result.manifest.coverage,'PARTIAL');
  assert.doesNotMatch(JSON.stringify(result),/save-slot|sensitive/);
- assert.deepEqual(bundleSummary(result).excluded_counts,{'private-input':1,'binary-file':2,'missing-file':1});
+ assert.equal(bundleSummary(result).binary_metadata,2);
+ assert.deepEqual(bundleSummary(result).excluded_counts,{'private-input':1,'missing-file':1});
+});
+
+test('S20 manual PNG and binary review sends only verified metadata',t=>{
+ const {put,state,home}=fixture(t);
+ put('shot.png',png);put('model.glb',Buffer.from('NO_RAW_PAYLOAD'));
+ const result=projectBundle(state,null,home,git,{});
+ assert.equal(result.manifest.coverage,'FULL');
+ assert.doesNotMatch(JSON.stringify(result),/NO_RAW_PAYLOAD|iVBORw0KGgo/);
+ for(const entry of result.payload.files){
+  assert.equal(entry.binary.sha256,state.verify.changed_hashes[entry.file]);
+  assert.equal(entry.binary.size,entry.file.endsWith('.png')?png.length:14);
+  assert.equal(entry.binary.content_reviewed,false);
+  assert.equal(entry.patch,undefined);
+  assert.equal(entry.content,undefined);
+ }
+ fs.writeFileSync(path.join(state.repo,'shot.png'),'tamper');
+ assert.equal(projectBundle(state,null,home,git,{}).manifest.coverage,'PARTIAL');
+});
+
+test('S20 delegated inventory distinguishes read-only text, binary metadata and changed source',t=>{
+ const {state,put,home,bundle}=fixture(t);
+ put('src.js','new');
+ put('asset.bin',Buffer.from([0,2,3]));
+ put('reference.md','unchanged context');
+ state.plan.review_context=['reference.md'];
+ state.criteria_before={'reference.md':state.verify.changed_hashes['reference.md']};
+ delete state.verify.changed_hashes['reference.md'];
+ state.contract.plan_sha256=planContract(state.plan);
+ const b=bundle();
+ assert.equal(b.manifest.coverage,'FULL');
+ const cert=reviewCertificate({state,grant:{...grant,spec:{}},route:{reviewer:'claude',model:'test'},bundle:b,
+  remaining:{daily:1,monthly:1,task:1},local:[]});
+ assert.equal(cert.scope.files.find(f=>f.file==='src.js').kind,'text_and_patch');
+ const ctx=cert.scope.files.find(f=>f.file==='reference.md');
+ assert.equal(ctx.kind,'read_only_text');
+ assert.equal(ctx.verified_sha256,sha('unchanged context'));
+ assert.doesNotMatch(JSON.stringify(cert),/unchanged context/);
+ const binary=cert.scope.files.find(f=>f.file==='asset.bin');
+ assert.equal(binary.kind,'binary_metadata');
+ assert.equal(binary.content_reviewed,false);
+ assert.equal(binary.verified_sha256,sha(Buffer.from([0,2,3])));
+ assert.equal(binary.size,3);
+ assert.equal(b.payload.files.find(f=>f.read_only).content,'unchanged context');
+ state.plan.review_context=['.env'];
+ const blocked=projectBundle(state,null,home,git,{});
+ assert.equal(blocked.manifest.coverage,'PARTIAL');
+ assert.doesNotMatch(JSON.stringify(blocked),/\.env/);
 });

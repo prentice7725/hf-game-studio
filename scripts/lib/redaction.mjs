@@ -40,7 +40,7 @@ export function redactText(text,counts={}, {preserveLines=false}={}) {
  text=text.replace(/(\\"(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\\"\s*:\s*\\")[\s\S]*?(\\")/gi,(m,p,end)=>{
   counts.secret=(counts.secret??0)+1;return replacement(m,p+placeholder('secret')+end);
  });
- text=text.replace(/((?:["']?\b(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\b["']?)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}&]+)/gi,(m,p,v,offset,source)=>{
+ text=text.replace(/((?:["']?\b(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\b["']?)\s*(?::|=(?!=|>))(?![ \t]*(?:await[ \t]+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*[ \t]*\([^\r\n]*\))\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}&]+)/gi,(m,p,v,offset,source)=>{
   if(/^Token\)?$/.test(v)&&/token:\s*$/.test(p)&&/\bfunc\s+\w+\s*\([^)]*$/.test(source.slice(Math.max(0,offset-256),offset)))return m;
   // A preceding pass may have masked only part of this value. Mask the whole
   // assignment even when it already contains a placeholder (including user input).

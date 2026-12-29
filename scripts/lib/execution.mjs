@@ -88,7 +88,7 @@ export function unclassified(plan){
   .filter(ac=>!plan.acceptance_map?.[ac]?.length&&!plan.execution.evidence[ac]?.length);
 }
 export function planContract(plan){
- const fields=['wave_role','shared','kind','objective','scope','allow_out_of_scope','success_criteria','criteria_files','acceptance_commands','acceptance_map','static_commands','static_off','execution','team','change_profile','no_visual_check','check_timeout_minutes'];
+ const fields=['wave_role','shared','kind','objective','scope','allow_out_of_scope','review_context','success_criteria','criteria_files','acceptance_commands','acceptance_map','static_commands','static_off','execution','team','change_profile','no_visual_check','check_timeout_minutes'];
  return contractHash(Object.fromEntries(fields.map(key=>[key,plan[key]])));
 }
 export function assertContract(state,input,plan){
