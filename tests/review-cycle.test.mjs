@@ -1,3 +1,4 @@
+import {redactText} from '../scripts/lib/redaction.mjs';
 import {displayCheck} from '../scripts/lib/checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -475,4 +476,57 @@ test('S15 rerun must match the approved command identity even when all exit code
   return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
  }});
  assert.equal(report.checks_reused,false);
+});
+
+test('S21 sensitive expressions are masked in source, patch and the actual review prompt',t=>{
+ const samples=[
+ ['api_key=abcdef0123456789 (expired)','abcdef0123456789'],
+ ['password: SuperSecret99 (admin)','SuperSecret99'],
+ ['password=hunter2x(abc)','hunter2x'],
+ ['api_key = String("prod-key-778899")','prod-key-778899'],
+ ['secret = Buffer.from("cHJvZC1rZXk=")','cHJvZC1rZXk='],
+ ['z.string().default("prod-key-778899")','prod-key-778899'],
+ ['if (password=="hunter2hunter2")','hunter2hunter2'],
+ ['env("K") || "prod-key-778899"','prod-key-778899'],
+ ["if (pwd === 'hidden comparison')",'hidden comparison'],
+ ['token = readKey("hidden argument")','hidden argument'],
+ ['secret = getToken() || "hidden fallback"','hidden fallback'],
+ ['api_key = String ("spaced argument")','spaced argument'],
+ ['if ("left secret" === password)','left secret'],
+ ['password=first|hiddenTail','hiddenTail'],
+ ['token = getUser(readId())',null],
+ ['pwd == door.code',null]
+];
+ const {env,home,repo,state,git,commands}=fixture(t);
+ const text=samples.map(([line])=>line).join('\n');
+ fs.writeFileSync(path.join(repo,'main.js'),text);
+ state.verify.changed_hashes['main.js']=sha(text);
+ state.verify.id=verificationIdentity(repo,state,git);
+ state.verify.receipt=receipt(state,checkContext(repo,env));
+ const patch=samples.map(([line])=>'+'+line).join('\n');
+ let sent;
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
+ review(input,{env,git:(cwd,args)=>args[0]==='diff'&&args.includes('--no-textconv')?patch:git(cwd,args),dir:home,
+  invoke:(_,{prompt})=>{
+   sent=prompt;
+   return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
+  }});
+ let wire;
+ invoke({name:'mock',auth:[],command:({prompt})=>({args:[],stdin:prompt}),parse:()=>({result:{}})},
+  {repo,prompt:sent,probed:{executable:'mock',prefix_args:[]},spawn:(_exe,_args,opts)=>{
+   wire=opts.input;
+   return {status:0,stdout:'{}',stderr:''};
+  }});
+ const [entry]=JSON.parse(wire).files;
+ assert.deepEqual(entry,JSON.parse(sent).files[0]);
+ for(const [line,value] of samples){
+  if(value){
+   assert.ok(!redactText(line).includes(value),line);
+   assert.ok(!sent.includes(value)&&!wire.includes(value),line);
+  }else{
+   assert.equal(redactText(line),line);
+   assert.ok(entry.content.includes(line)&&entry.patch.includes(line),line);
+  }
+ }
+ assert.equal(fs.readFileSync(path.join(repo,'main.js'),'utf8'),text);
 });

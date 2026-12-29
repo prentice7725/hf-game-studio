@@ -173,7 +173,7 @@ export function bundleSummary(bundle){
   reasons[reason]=(reasons[reason]??0)+1;
   actions.add(reason==='png-adoption-unbound'?'consult.mjs bind-png':
    reason==='png-original-not-permitted'?'use gameplay screenshots only':
-   reason.includes('size-limit')?'reduce bundle size':
+   reason.includes('size-limit')?'reduce bundle size or adjust HFGS_DIFF_MAX (default 200000, max 500000)':
    reason.includes('png')?'check adoption, run ID, PNG and technical AC':
    reason==='missing-file'?'restore verified file':'check scope and protected inputs');
  }

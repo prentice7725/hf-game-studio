@@ -58,6 +58,8 @@ function negated(before){
 // English genre names are tokens, including the inflections previously
 // represented by stems. Keep Korean particles attached to the preceding word.
 const variants={
+ market:'markets?',tycoon:'tycoons?',rpg:'rpgs?',soulslike:'soulslikes?',
+ detective:'detectives?',mystery:'myster(?:y|ies)','visual novel':'visual novels?',story:'stor(?:y|ies)',
  mercenar:'mercenar(?:y|ies)',farm:'farm(?:s|er|ers|ing)?',
  deckbuild:'deckbuild(?:er|ers|ing)?','deck.build':'deck[ -]build(?:er|ers|ing)?',
  rogue:'rogue(?:like|lite)?s?',explor:'explor(?:e|es|er|ers|ing|ation)',
@@ -70,7 +72,8 @@ function genreMatch(text,genre){
 }
 function negativeHit(text,hit){
  const before=text.slice(0,hit.index),after=text.slice(hit.index+hit[0].length);
- return negated(before)||/^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
+ return negated(before)||/^\s*(?:이|가)\s*(?:아닌|아니라)/.test(after)||
+  /^\s*(?:은|는|을|를|이|가|도)?\s*(?:없|금지|제외|불가|하지 않|없이|빼|말고|없는|안 함|미지원|금물)/.test(after);
 }
 
 function mentions(text,m){

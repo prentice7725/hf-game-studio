@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {resolveExecutable} from './platform.mjs';
 import {cliEnv} from './env.mjs';
-import {redactText} from './redaction.mjs';
+import {redactText,redactPrompt} from './redaction.mjs';
 
 export function hasOption(help,option){
  const escaped=option.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -170,7 +170,7 @@ function createRequestDir(repo){
  return fs.mkdtempSync(path.join(temp,'hfgs-cli-'));
 }
 export function invoke(adapter,{repo,prompt,schema,options={},timeoutMs=INVOKE_TIMEOUT_MS,spawn=spawnSync,probed,beforeDispatch,now=Date.now}={}){
- const counts={},masked=redactText(prompt,counts);
+ const counts={},masked=redactPrompt(prompt,counts);
  const cli=probed??adapter.probe(options);
  const dir=createRequestDir(repo);
  try{
