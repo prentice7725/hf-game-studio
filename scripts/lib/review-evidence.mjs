@@ -1,3 +1,4 @@
+import {reviewChecks} from './review-checks.mjs';
 import {frameTags,frameLabel,validatePairs} from './review-pairs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,7 +133,8 @@ export function evidenceSummary(state,reviewer,model,evidence,approved=false,sup
  if(evidence&&!approved)missing.push('TRANSFER_APPROVAL_REQUIRED');
  const completion={status:result.status,missing:result.missing.map(({type,ac,reason})=>({type,ac,reason:reason.split(':')[0]}))};
  return {verification_id:state.verify.id,reviewer,model,local,completion,authorities:result.authorities,
-  external:{checks:checks.length,passed,images:evidence?.frames.length??0,files:evidence?.file_count??0,
+  external:{checks:supplement?0:checks.length,passed:supplement?0:passed,
+   check_map:supplement?[]:reviewChecks(state.plan,checks),images:evidence?.frames.length??0,files:evidence?.file_count??0,
    frames:evidence?.frames??[],bytes:evidence?.bytes_total??0,manifest_sha256:evidence?.manifest_sha256??null,transfer_approved:approved},
   missing,ready:!missing.length};
 }

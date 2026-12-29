@@ -34,6 +34,7 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {ADAPTERS,geminiAdapter} from './lib/adapters/index.mjs';
+import {reviewChecks} from './lib/review-checks.mjs';
 import {runChecks} from './lib/checks.mjs';
 export {runChecks};
 import {invoke as invokeCli,readOnlyOrders,INVOKE_TIMEOUT_MS} from './lib/cli.mjs';
@@ -272,6 +273,10 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  const home=homeDir(env);
  const grant=currentGrant(home,repo,{requireExplicit:!!taskState&&(!reviewer||reviewer==='auto')});
  const scopedState=taskState??legacyState;
+ if(scopedState){
+  const {static_commands=[],acceptance_commands=[]}=scopedState.plan;
+  if(contractHash(commands)!==contractHash([...static_commands,...acceptance_commands]))fail('REVIEW_CHECK_MISMATCH');
+ }
  if(legacyState&&(!legacyState.verify.id||legacyState.held||verificationIdentity(repo,legacyState,git)!==legacyState.verify.id))fail('VERIFICATION_CHANGED');
  const explicitManifest=evidenceApproval;
  if(certificateId!==undefined&&(!grant||!taskState||preflight||!/^[a-f0-9]{64}$/.test(certificateId)))fail('INVALID_REVIEW_CERTIFICATE');
@@ -441,7 +446,8 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
  // 검사가 파일을 만들거나 고칠 수 있으므로 diff와 목록은 검사가 끝난 뒤의 상태로 다시 받는다. 리뷰어가 보는 것과 작업 트리 비교의 기준이 같아진다.
  const {diff,changed,untracked}=!scopedState&&commands.length&&!reused?changes(repo,base,git):before;
  // Keep local screenshot paths, raw logs and free-form inputs out of external checks.
- const sharedChecks=scopedState?checks.map(({exit_code},i)=>({check:i+1,exit_code})):checks;
+ const sharedChecks=scopedState?reviewChecks(scopedState.plan,checks):checks;
+ if(scopedState&&contractHash(sharedChecks)!==contractHash(verified.payload.checks))fail('REVIEW_CHECK_MISMATCH');
  const isolated=!!scopedState;
  const bundle=verified;
  const sources=taskState?.plan.execution.sources??[];
@@ -451,7 +457,7 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
   ...(scopedState?.plan.no_visual_check?['No visual check was run. Verify whether this affects acceptance.']:[]),
   ...(scopedState?.plan.static_off?['Automatic static checks were disabled. Account for missing coverage.']:[])
  ];
- const basePrompt=bundle?JSON.stringify({instructions:REVIEW_ORDERS.map(line=>line===WORKSPACE_ORDER?'Inspect every supplied file and patch. Do not access the workspace.':line),
+ const basePrompt=bundle?JSON.stringify({instructions:REVIEW_ORDERS.map(line=>line===WORKSPACE_ORDER?'Inspect every supplied file and patch. Do not access the workspace. controller_checks.criteria lists the exact AC IDs assigned to each acceptance check. An empty list is not AC evidence. Labels describe the tool only. command_sha256 identifies the local command. A zero exit code confirms execution success, not assertion coverage. Commands and raw output are intentionally private.':line),
   ...(controllerNotes.length?{controller_notes:controllerNotes}:{}),task:'Review only the supplied bundle. Cite files and lines. Local execution and file access are unavailable. approved_png is integration metadata only. Original pixels were NOT provided. Never infer art quality from metadata. Request a decision if original inspection is required.',...bundle.payload,controller_checks:sharedChecks,manifest:bundle.manifest,result_schema:REVIEW_SCHEMA}):reviewPrompt({criteria,base,diff,untracked,changed,checks:sharedChecks,notes:[...notes,...sourceNotes],reviewer});
  const pairTask='Map frames in order by id, pair, role, scene, viewport and ac. Reference is an alternative only. Compare current to adopted. Check whether the adopted content, labels and interaction guidance remain visible in current. If comparison evidence is missing use decision and EVIDENCE_MISSING for the affected AC and pair.';
  const scoped=parent?{parent,needs:request.needs,manifest_sha256:evidence.manifest_sha256,frames:evidence.frames}:null;

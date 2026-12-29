@@ -1,3 +1,4 @@
+import {displayCheck} from '../scripts/lib/checks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -217,7 +218,7 @@ test('preflight separates local decisions from approved images and blocks incomp
  review({...input,...approved},{env,git,dir:home,spawn:assert.fail,invoke:(_,{prompt})=>{
   assert.ok(!prompt.includes('PRIVATE'));
   assert.deepEqual(JSON.parse(prompt).local_decisions,[{ac:'AC1',status:'confirmed'}]);
-  assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,exit_code:0}]);
+  assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,type:'acceptance',criteria:[],label:'Acceptance check',command_sha256:sha('node --version'),exit_code:0}]);
   return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
  }});
  fs.appendFileSync(image,'changed');
@@ -412,4 +413,66 @@ test('S14 invalid review payloads and local report failures do not complete card
  assert.deepEqual(usage(state,home),{spent:5,review_attempts:5,review_failures:4,reviews:1});
  assert.throws(()=>run(ok),/BUDGET_EXHAUSTED/);
  assert.equal(calls,5);
+});
+
+test('S15 nine checks retain AC1/AC3 links without sharing private commands or output',t=>{
+ const {home,env,state,repo,git}=fixture(t);
+ state.host='claude';state.host_model='claude-opus-5-6';
+ const shared=['dotnet','test','PRIVATE/Project.csproj'];
+ const commands=['node --version',shared,'node --test',shared,'npm test',
+  ['node','tools/hfgs/godot-check.mjs','all','--project',home],
+  'node -e "PRIVATE"','node --test','node --version'];
+ Object.assign(state.plan,{static_commands:commands.slice(0,2),acceptance_commands:commands.slice(2),
+  acceptance_map:{AC1:['dotnet test PRIVATE/Project.csproj','node --test'],AC3:['node --test',displayCheck(commands[5])]},
+  success_criteria:['AC1: rules','AC2: opinion','AC3: integration']});
+ state.contract.plan_sha256=planContract(state.plan);
+ state.verify.check_results=commands.map(c=>({command:displayCheck(c),exit_code:0,output_tail:'PRIVATE '+home,visual_paths:[home]}));
+ state.verify.id=verificationIdentity(repo,state,git);
+ state.verify.receipt=receipt(state,checkContext(repo,env));
+ const input={taskState:state,repo,checks:commands,criteria:state.plan.success_criteria,base:state.head,author:state.host,host:state.host,authorModel:state.host_model,reviewer:'codex'};
+ const run=(extra={},invoke=assert.fail)=>review({...input,...extra},{env,git,dir:home,spawn:assert.fail,invoke});
+ const preview=run({preflight:true});
+ const rows=preview.external.check_map;
+ assert.equal(rows.length,9);
+ assert.deepEqual(rows.map(r=>r.criteria),[[],[],['AC1','AC3'],['AC1'],[],['AC3'],[],['AC1','AC3'],[]]);
+ assert.equal(rows[1].type,'static');
+ assert.deepEqual(rows[3],{check:4,type:'acceptance',criteria:['AC1'],label:'.NET test',command_sha256:sha(displayCheck(shared)),exit_code:0});
+ assert.equal(rows[5].label,'Godot regression test');
+ assert.equal(rows[6].label,'Acceptance check');
+ assert.ok(!JSON.stringify(preview).includes('PRIVATE'));
+ const result=run({},(adapter,{prompt})=>{
+  assert.equal(adapter.name,'codex');
+  const message=JSON.parse(prompt);
+  assert.deepEqual(message.controller_checks,rows);
+  assert.deepEqual(message.checks,rows);
+  assert.ok(!prompt.includes('PRIVATE')&&!prompt.includes(home)&&!prompt.includes('node --version'));
+  return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
+ });
+ assert.equal(result.report.checks_reused,true);
+ assert.equal(result.report.checks[0].output_tail,'PRIVATE '+home);
+ const missing=structuredClone(state);
+ missing.verify.check_results.pop();
+ assert.throws(()=>run({taskState:missing}),/REVIEW_CHECK_MISMATCH/);
+ const altered=structuredClone(state);
+ altered.verify.check_results.reverse();
+ assert.throws(()=>run({taskState:altered,preflight:true}),/REVIEW_CHECK_MISMATCH/);
+});
+
+test('S15 rerun must match the approved command identity even when all exit codes are zero',t=>{
+ const {home,env,state,repo,git,commands}=fixture(t);
+ state.plan.acceptance_map={AC1:commands};
+ state.contract.plan_sha256=planContract(state.plan);
+ state.verify.id=verificationIdentity(repo,state,git);
+ delete state.verify.receipt;
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
+ const deps={env,git,dir:home,spawn:()=>({status:0,stdout:'PRIVATE OUTPUT'}),invoke:assert.fail};
+ const before=review({...input,preflight:true},deps).external.check_map;
+ assert.deepEqual(before[0].criteria,['AC1']);
+ assert.throws(()=>review({...input,checks:['node --help']},{...deps,spawn:assert.fail}),/REVIEW_CHECK_MISMATCH/);
+ const {report}=review(input,{...deps,invoke:(_,{prompt})=>{
+  assert.deepEqual(JSON.parse(prompt).controller_checks,before);
+  assert.ok(!prompt.includes('PRIVATE OUTPUT'));
+  return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
+ }});
+ assert.equal(report.checks_reused,false);
 });

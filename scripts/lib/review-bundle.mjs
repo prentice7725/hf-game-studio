@@ -1,3 +1,4 @@
+import {reviewChecks} from './review-checks.mjs';
 import {approvedPng,privateInput} from './review-png.mjs';
 import {isUtf8} from 'node:buffer';
 import fs from 'node:fs';
@@ -88,7 +89,7 @@ export function projectBundle(state,grant,home,git,env,evidence){
  const {plan,verify:v}=state,hashes=v.changed_hashes,required=Object.keys(hashes);
  const png=grant&&required.some(n=>/\.png$/i.test(n))?approvedPng(state,grant,home,git):null;
  return buildReviewBundle({repo:state.repo,base:v.base,git,changed:[],untracked:[],required,
-  criteria:plan.success_criteria??[],checks:(v.check_results??[]).map(({exit_code},i)=>({check:i+1,exit_code})),
+  criteria:plan.success_criteria??[],checks:reviewChecks(plan,v.check_results),
   sources:plan.execution?.sources??[],verificationId:v.id,
   delegated:{png,hashes,frames:new Set(evidence?.frames.map(f=>f.sha256))},
   limit:env.HFGS_DIFF_MAX===undefined?200000:Number(env.HFGS_DIFF_MAX)});
