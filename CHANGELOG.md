@@ -1,5 +1,11 @@
 # 변경 내역
 
+## 0.5.1
+
+- Concurrent task updates now reject stale writes. Wave dependencies require completed verification and approvals.
+- Recover interrupted wave publication and prevent conflicting execution modes in the same project.
+- Enforce exclusive bounds, uniqueItems and oneOf. Unsupported schema keywords and Godot launch errors are tool failures.
+
 ## 0.5.0
 
 - **작업 기록** — 실행 계약이 없어도 시작한 입력·기준과 검증본을 확인한다. 동일 ID를 프로젝트별로 구분한다. 파일 이름을 바꾸면 원본 삭제와 신규 파일을 모두 검사한다.

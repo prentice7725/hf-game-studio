@@ -49,7 +49,7 @@ export function gdFiles(project,dirs=SCRIPT_DIRS){
 export function godot(bin,args,{project,timeoutMs=10*60*1000,spawn=spawnSync,prefix=[]}={}){
  const cmd=prefix.length?prefix[0]:bin,cmdArgs=prefix.length?[...prefix.slice(1),bin,...args]:args;
  const r=spawn(cmd,cmdArgs,{cwd:project,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,windowsHide:true});
- if(r.error)throw Error(`Godot 실행 실패: ${r.error.code==='ETIMEDOUT'?`${Math.round(timeoutMs/1000)}초 시간 초과`:r.error.message}`);
+ if(r.error)throw Object.assign(Error(`Godot 실행 실패: ${r.error.code==='ETIMEDOUT'?`${Math.round(timeoutMs/1000)}초 시간 초과`:r.error.message}`),{usage:true});
  return {status:r.status,signal:r.signal??null,output:`${r.stdout??''}\n${r.stderr??''}`};
 }
 const tail=(s,n=1500)=>s.trim().slice(-n);

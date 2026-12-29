@@ -11,6 +11,10 @@
 - 같은 작업 ID가 여러 게임에 있으면 해당 게임 루트에서 명령을 실행한다. 첫 작업의 기존 위치를 유지하고 다른 프로젝트는 Git 공통 디렉터리로 구분한다. 이전 형식에 시작 입력 해시가 없으면 저장한 계획과 비교한다.
 - 다시 검증하거나 재시작할 때 이전 상태를 `HFGS_HOME/task-history/<task_id>/`에 보존한다. CLI `finish` 성공 시 완료 판정도 보존한다. `reconcile`은 읽기 전용이다. 커밋으로 HEAD가 바뀌면 기존 승인을 새 검증본의 판정으로 간주하지 않는다.
 
+동시에 실행한 명령이 늦게 끝나면 먼저 저장된 보류·증거·승인을 보호한다. `TASK_STATE_BUSY`는 저장 중이라는 뜻이다. `TASK_STATE_CHANGED`가 나오면 현재 상태와 보류 사유를 확인하고 필요한 명령만 다시 실행한다. `TASK_STATE_INVALID`가 나오면 표시된 파일을 보존하고 이전 기록과 대조한다. 자동으로 재시작하지 않는다.
+
+새 작업에서 정적 검사나 수용 명령에 `tools/hfgs/`가 있으면 이 폴더의 JS·PowerShell 도구와 보조 스크립트 해시를 시작 시점에 고정한다. CRLF와 LF는 동일하게 취급하며 node_modules는 제외한다. `CHECK_TOOLS_CHANGED`가 나오면 기존 도구를 복원하고 다시 확인한다. 기존 작업의 검증 ID에는 소급 적용하지 않는다.
+
 ## 작업 파일 작성
 
 `kind`를 고르고([SKILL.md](../../SKILL.md)의 작업 종류 표) `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…), 종류별 검사 입력(`schema`, `assets_manifest`, `screenshot`, `asset_pipeline`), `acceptance_map`(`"@auto"`는 자동 검사 전부), 읽을 문서 섹션(`context_sections`)을 적는다. 타입 검사·린트처럼 작업과 상관없이 언제나 통과해야 하는 검사는 `acceptance_commands`가 아니라 `static_commands`에 적는다(아래 "시작"). 화면을 바꾸는 작업(web-prototype, godot-scene)은 화면 검사가 있어야 한다: web-prototype은 `screenshot`, godot-scene은 `acceptance_commands`의 `godot-playtest.mjs`나 `godot-check.mjs shot`. 없으면 plan이 `VISUAL_CHECK_REQUIRED`로 거절한다. 화면이 바뀌지 않는 작업(규칙 함수만 고침)은 `no_visual_check`에 이유를 적는다. 이유는 리뷰어에게 넘어간다. 다른 작업의 결과를 읽는 작업은 `after`에 그 작업의 `task_id`를 적는다(웨이브를 나눌 때 쓴다, [waves.md](waves.md)). 예시는 `$HFGS/examples/tasks/`. 작업 파일과 작업 중 메모는 게임 저장소 밖(예: `~/.hf-game-studio/` 아래)이나 `.gitignore`된 곳에 둔다(저장소 안 문서에 적으면 범위 밖 변경이 된다). 범위 안 파일 곁에 Godot이 만드는 `.uid`·`.import`는 따로 적지 않아도 범위로 본다. Godot 작업이 데이터도 고치면 `schema`와 `expect`를 적는다. 데이터 검사(`validate-data.mjs --expect`)가 자동으로 만들어진다. 글자 값의 `--expect`를 `acceptance_commands`에 손으로 쓰면 따옴표가 셸에서 벗겨진다.

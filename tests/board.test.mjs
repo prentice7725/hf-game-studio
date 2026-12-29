@@ -108,3 +108,13 @@ test('M15 rejects absent identities, model changes and stale approvals',async t=
  await assert.rejects(call(lead,'cancel',digest),/BOARD_CLOSE_DENIED/);
  await call(next,'cancel',digest);
 });
+
+test('S8 a board cannot adopt worktrees of an open ordinary wave',async t=>{
+ const {repo,lead,cards,spec,call}=fixture(t);
+ const {digest}=await call(lead,'plan',spec);
+ const opts={repo,env:lead,host:'claude'};
+ open([cards[0]],opts);
+ await assert.rejects(call(lead,'approve',spec,digest),/ACTIVE_WAVE/);
+ close([cards[0]],{...opts,discard:true});
+ assert.equal((await call(lead,'approve',spec,digest)).status,'ACTIVE');
+});

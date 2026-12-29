@@ -34,7 +34,11 @@ test('있는 파일은 덮어쓰지 않고, --force도 문서는 건드리지 �
  fs.writeFileSync(path.join(repo,'tools','hfgs','validate-data.mjs'),'old');
  assert.deepEqual(install(repo,{log:m=>logs.push(m)}),[]);
  assert.ok(logs.some(l=>l.includes('hyperfusion.config.json은 v2에서 쓰지 않음')));
- const forced=install(repo,{force:true,log:()=>{}});
+ const env={HFGS_HOME:path.join(repo,'.git','test-home')};
+ const forced=install(repo,{force:true,log:()=>{},env});
+ const backups=path.join(env.HFGS_HOME,'backups','setup');
+ const [id]=fs.readdirSync(backups);
+ assert.equal(fs.readFileSync(path.join(backups,id,'tools/hfgs/validate-data.mjs'),'utf8'),'old');
  assert.ok(forced.includes('tools/hfgs/validate-data.mjs'));
  assert.equal(fs.readFileSync(path.join(repo,'hyperfusion.config.json'),'utf8'),'{"mine":true}','지우지 않는다');
  assert.equal(fs.readFileSync(path.join(repo,'design','gdd.md'),'utf8'),'내 GDD');

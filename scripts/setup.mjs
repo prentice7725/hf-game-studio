@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {compileTokens} from '../tools/design-tokens.mjs';
-import {STUDIO_ROOT,TOOLS_DIR} from './task.mjs';
+import {randomUUID} from 'node:crypto';
+import {homeDir,STUDIO_ROOT,TOOLS_DIR} from './task.mjs';
 import {HOSTS,normalizeHost,resolveHost,hostWarning} from './lib/host.mjs';
 
 // 'all'이면 모든 호스트, 아니면 그 호스트 하나.
@@ -36,10 +37,27 @@ export function plan(root=STUDIO_ROOT,{host='claude'}={}){
  return files;
 }
 
-export function install(repo,{force=false,root=STUDIO_ROOT,log=console.log,host='claude'}={}){
+export function install(repo,{force=false,root=STUDIO_ROOT,log=console.log,host='claude',env=process.env}={}){
  if(!fs.existsSync(path.join(repo,'.git')))throw Error(`Git 저장소가 아님: ${repo} (task.mjs가 작업 전후를 git으로 비교하므로 Git 저장소가 필요)`);
  const done=[];
- for(const [src,dst,update] of plan(root,{host})){
+ const files=plan(root,{host});
+ if(force){
+  const backup=path.join(homeDir(env),'backups','setup',randomUUID());
+  let count=0;
+  for(const [src,dst,update] of files){
+   const target=path.join(repo,dst);
+   if(!update||!fs.existsSync(target))continue;
+   if(!fs.lstatSync(target).isFile())throw Error('SETUP_UNSAFE_TARGET: '+dst);
+   const bytes=fs.readFileSync(target);
+   if(bytes.equals(fs.readFileSync(path.join(root,src))))continue;
+   const copy=path.join(backup,dst);
+   fs.mkdirSync(path.dirname(copy),{recursive:true,mode:0o700});
+   fs.writeFileSync(copy,bytes,{flag:'wx',mode:0o600});
+   count++;
+  }
+  if(count)log('갱신 전 백업 '+count+'개: '+backup);
+ }
+ for(const [src,dst,update] of files){
   const target=path.join(repo,dst),exists=fs.existsSync(target);
   if(exists&&!(force&&update)){log(`건너뜀(이미 있음): ${dst}`);continue;}
   fs.mkdirSync(path.dirname(target),{recursive:true});
