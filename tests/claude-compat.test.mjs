@@ -161,3 +161,53 @@ test('Claude MCP resolves only the matching project, with approval and pinned sh
  local.disabledMcpServers=['asset_pipeline'];save();
  assert.throws(get,/DISABLED/);
 });
+
+for(const name of ['settings.json','settings.local.json'])test('S17 committed Claude '+name+' can veto a shared server but cannot authorize it',t=>{
+ const {home,repo}=fixture(t);
+ const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
+ const key='asset-pipeline',enabled={enabledMcpjsonServers:[key]};
+ const project=path.join(repo,'.claude',name),user=path.join(home,'.claude','settings.json');
+ const shared=path.join(repo,'.mcp.json'),bytes=JSON.stringify({mcpServers:{[key]:{command:'shared'}}});
+ const env={CLAUDECODE:'1',HFGS_CLAUDE_MCP_SHA256:createHash('sha256').update(bytes).digest('hex')};
+ const get=()=>serverCommand({home,repo,env}).command;
+ fs.mkdirSync(path.dirname(project));
+ fs.writeFileSync(shared,bytes);
+ fs.writeFileSync(user,JSON.stringify(enabled));
+ fs.writeFileSync(path.join(home,'.claude.json'),JSON.stringify({mcpServers:{[key]:{command:'fallback'}}}));
+ fs.writeFileSync(project,JSON.stringify({...enabled,disabledMcpjsonServers:[key]}));
+ git('init','-q');git('add','-f','.');
+ git('-c','user.name=t','-c','user.email=t@example.invalid','commit','-qm','policy');
+ assert.throws(get,/CLAUDE_MCP_DISABLED/);
+ assert.equal(git('status','--porcelain').length,0);
+ fs.writeFileSync(project,JSON.stringify({...enabled,disabledMcpjsonServers:['other']}));
+ assert.equal(get(),'shared');
+ fs.unlinkSync(user);
+ assert.throws(get,/CLAUDE_MCP_APPROVAL_REQUIRED/);
+ fs.writeFileSync(user,JSON.stringify(enabled));
+ fs.appendFileSync(shared,' ');
+ assert.throws(get,/CLAUDE_MCP_HASH_APPROVAL_REQUIRED/);
+ assert.equal(fs.readFileSync(user,'utf8'),JSON.stringify(enabled));
+});
+
+test('S17 invalid project denial settings stop shared MCP resolution',t=>{
+ const {home,repo}=fixture(t);
+ const bytes=JSON.stringify({mcpServers:{asset_pipeline:{command:'shared'}}});
+ fs.writeFileSync(path.join(repo,'.mcp.json'),bytes);
+ const env={CLAUDECODE:'1',HFGS_CLAUDE_MCP_SHA256:createHash('sha256').update(bytes).digest('hex')};
+ fs.writeFileSync(path.join(home,'.claude','settings.json'),JSON.stringify({enabledMcpjsonServers:['asset_pipeline']}));
+ fs.mkdirSync(path.join(repo,'.claude'));
+ for(const invalid of ['{','{"disabledMcpjsonServers":"asset_pipeline"}']){
+  fs.writeFileSync(path.join(repo,'.claude','settings.json'),invalid);
+  assert.throws(()=>serverCommand({home,repo,env}),/CLAUDE_MCP_INVALID_SETTINGS/);
+ }
+});
+
+test('S17 a linked checkout settings directory cannot supply shared MCP policy',t=>{
+ const {home,repo}=fixture(t);
+ const bytes=JSON.stringify({mcpServers:{assetpipe:{command:'shared'}}});
+ const env={CLAUDECODE:'1',HFGS_CLAUDE_MCP_SHA256:createHash('sha256').update(bytes).digest('hex')};
+ fs.writeFileSync(path.join(repo,'.mcp.json'),bytes);
+ fs.writeFileSync(path.join(home,'.claude','settings.json'),JSON.stringify({enabledMcpjsonServers:['assetpipe']}));
+ fs.symlinkSync(path.join(home,'.claude'),path.join(repo,'.claude'),process.platform==='win32'?'junction':'dir');
+ assert.throws(()=>serverCommand({home,repo,env}),/CLAUDE_MCP_INVALID_SETTINGS/);
+});

@@ -235,20 +235,29 @@ function findAntigravityServer(home){
  return pickServer(path.join(home,'.gemini','settings.json'));
 }
 
-// Only an explicit untracked/ignored result can authorize a checkout-local
-// setting. A staged deletion followed by a new copy yields multiple records.
-function untrackedClaudeSettings(root){
+// Repository settings may veto a shared server. Only an explicitly
+// untracked or ignored local file may also grant permission.
+function checkoutClaudeSettings(root){
+ const dir=path.join(root,'.claude');
+ const stat=fs.lstatSync(dir,{throwIfNoEntry:false});
+ if(!stat)return [];
+ if(!stat.isDirectory())fail('CLAUDE_MCP_INVALID_SETTINGS');
+ const denyOnly=c=>({disabledMcpjsonServers:c.disabledMcpjsonServers});
+ const shared=denyOnly(approvalSettings(path.join(dir,'settings.json')));
  const name='.claude/settings.local.json',file=path.join(root,name);
- if(!fs.existsSync(file)||!fs.lstatSync(path.dirname(file)).isDirectory()||!fs.lstatSync(file).isFile())return {};
+ if(!fs.lstatSync(file,{throwIfNoEntry:false}))return [shared];
+ // A staged deletion followed by a new copy yields multiple records.
  const r=spawnSync('git',['-C',root,'--no-optional-locks','status','--porcelain=v1','-z',
   '--no-renames','--ignored','--untracked-files=all','--',name],{encoding:'utf8',windowsHide:true});
- if(r.status!==0||!['?? ','!! '].some(prefix=>r.stdout===prefix+name+'\0'))return {};
- return approvalSettings(file);
+ const untracked=r.status===0&&['?? ','!! '].some(prefix=>r.stdout===prefix+name+'\0');
+ const local=approvalSettings(file);
+ return [shared,untracked?local:denyOnly(local)];
 }
 
 function approvalSettings(file){
- if(!fs.existsSync(file))return {};
- if(!fs.lstatSync(file).isFile())fail('CLAUDE_MCP_INVALID_SETTINGS');
+ const stat=fs.lstatSync(file,{throwIfNoEntry:false});
+ if(!stat)return {};
+ if(!stat.isFile())fail('CLAUDE_MCP_INVALID_SETTINGS');
  const settings=readJsonc(file);
  if(!settings||typeof settings!=='object'||Array.isArray(settings))fail('CLAUDE_MCP_INVALID_SETTINGS');
  for(const key of ['enabledMcpjsonServers','disabledMcpjsonServers']){
@@ -286,7 +295,7 @@ function findClaudeServer(home,env,repo){
    // A checkout-provided settings.json must never count as user approval.
    const rel=fs.existsSync(userFile)?path.relative(root,fs.realpathSync.native(userFile)):null;
    const user=rel&&(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep))?approvalSettings(userFile):{};
-   const sources=[project,user,untrackedClaudeSettings(root)];
+   const sources=[project,user,...checkoutClaudeSettings(root)];
    if(sources.some(c=>includes(c.disabledMcpjsonServers,key)))fail('CLAUDE_MCP_DISABLED: '+key);
    if(!sources.some(c=>includes(c.enabledMcpjsonServers,key)))fail('CLAUDE_MCP_APPROVAL_REQUIRED: '+key);
    if(env.HFGS_CLAUDE_MCP_SHA256!==hash)fail('CLAUDE_MCP_HASH_APPROVAL_REQUIRED: '+source+' sha256='+hash);
