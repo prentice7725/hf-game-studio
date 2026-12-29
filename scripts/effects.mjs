@@ -1,3 +1,4 @@
+import {homeDir} from '../tools/storage-paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +30,7 @@ export function effect(mode,kind,project){
   return {kind,target,created:true};
  }
  const check=mode==='check';
- const base=check?os.tmpdir():path.join(process.env.HFGS_HOME||path.join(os.homedir(),'.hf-game-studio'),'effects');
+ const base=check?os.tmpdir():path.join(homeDir(),'effects');
  fs.mkdirSync(base,{recursive:true});
  const dir=fs.mkdtempSync(path.join(base,kind+'-'));
  try{

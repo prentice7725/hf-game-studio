@@ -11,6 +11,7 @@
 // 실패 조건: 서버가 뜨지 않음, 페이지 오류(uncaught exception), 콘솔 error, 선택자 없음, 기대 문구 없음.
 // 스크린샷은 저장소 밖(HFGS_HOME/screenshots, HFGS_SCREENSHOT_DIR로 변경)에 저장한다. 임시 폴더는 정리되면 화면 증거가 사라진다. 저장소 안에 쓰면 verify가 범위 밖 변경으로 본다.
 // Playwright가 대상 저장소나 전역에 설치되어 있어야 한다.
+import {captureDir} from './storage-paths.mjs';
 import {serverEnv,prepareServer,verifyResponse,proof} from './browser-server.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -235,7 +236,7 @@ async function capture(o){
    try{await waitForVisible(page,o.readySelector,undefined,o.timeout);}
    catch{return [...problems,`화면 준비 시간 초과: ${o.readySelector}`];}
   }
-  const dir=process.env.HFGS_SCREENSHOT_DIR??path.join(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'),'screenshots');
+  const dir=captureDir('screenshots');
   const name=(o.name??o.selector).replace(/[^\w.-]+/g,'_').slice(0,60)||'screen';
   const runId=`${Date.now()}-${randomUUID().slice(0,8)}`;
   const shot=async(step,baseline=false)=>{

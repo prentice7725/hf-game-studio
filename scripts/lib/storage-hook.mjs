@@ -1,12 +1,12 @@
 // CLI boundary only. Never hold the session lock while running maintenance.
+import {homeDir} from '../../tools/storage-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 export function maintain(repo=process.cwd(),milestone=false){
- const home=path.resolve(process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio'));
+ const home=path.resolve(homeDir());
  if(!fs.existsSync(path.join(home,'storage-v1')))return;
  try{
   const script=fileURLToPath(new URL('../storage.mjs',import.meta.url));

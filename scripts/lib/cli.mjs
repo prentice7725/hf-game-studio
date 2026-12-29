@@ -1,6 +1,7 @@
 // 외부 모델 CLI(Codex, Claude, Antigravity)를 읽기 전용 전문가로 부르는 공통 부분.
 // 출처: hyperfusion scripts/adapters/common.mjs (MIT). v2의 전문가는 파일을 고치지 않고 결과를 JSON으로만 돌려주므로
 // 구현 라운드·리스·재개(resume)는 빼고 플래그 확인, 결과 JSON 꺼내기, 읽기 전용 지시문, 실행만 옮겼다.
+import {homeDir} from '../../tools/storage-paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,7 +145,7 @@ function cleanExpired(folder){
  }
 }
 function createRequestDir(repo){
- const root=fs.realpathSync(repo),home=process.env.HFGS_HOME??path.join(os.homedir(),'.hf-game-studio');
+ const root=fs.realpathSync(repo),home=homeDir();
  const wanted=path.resolve(home,'tmp');
  let ancestor=wanted;
  while(!fs.existsSync(ancestor)&&path.dirname(ancestor)!==ancestor)ancestor=path.dirname(ancestor);

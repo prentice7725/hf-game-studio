@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {homeDir} from '../tools/storage-paths.mjs';
 import {authorities} from './lib/approval-engine.mjs';
 import {approvalInputs,approvalHistory,projectApprovals,requestApproval,revokeApproval} from './lib/approval-ledger.mjs';
 import {cardBudget} from './lib/supplement-budget.mjs';
@@ -22,7 +23,6 @@ import {checkOnlyChange,reuseReview} from './lib/review-reuse.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
@@ -97,7 +97,7 @@ export const toolDriftWarning=files=>`게임 저장소의 검사 도구 ${files.
 // 이보다 큰 설계 문서는 통째로 읽지 않는다. Claude Code의 Read는 한 번에 약 2.5만 토큰까지라
 // 큰 문서는 읽기가 실패해 나눠 다시 읽고, 작업마다 반복되면 토큰이 크게 늘어난다(원본 템플릿 #64, #136).
 export const LARGE_DOC_BYTES=40*1024;
-export const homeDir=(env=process.env)=>env.HFGS_HOME?.trim()||path.join(os.homedir(),'.hf-game-studio');
+export {homeDir};
 // Keep the original path for the first owner. A second checkout gets its own
 // record; worktrees sharing a Git common directory belong to one project.
 function ownerKey(repo){
@@ -1236,7 +1236,7 @@ function main(){
    let storage;
    try{
     const common=fs.realpathSync.native(gitOut(repo,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd());
-    storage=storageLayout(homeDir(),contractHash(common),state);
+    storage=storageLayout(homeDir(),contractHash(common),state,path.dirname(f)!==path.join(homeDir(),'tasks'));
    }catch{warn('저장 경로를 확인할 수 없습니다. storage.mjs workspace로 확인하세요.');}
    console.log(JSON.stringify({plan:p,state,storage,...hybridDispatch(p)},null,2));return 0;
   }
