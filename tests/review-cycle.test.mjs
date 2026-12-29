@@ -38,7 +38,7 @@ test('review reuses a fresh receipt only for the same checks, inputs and verifie
  let calls=0;
  const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
  const run=()=>review(input,{env,git,dir:home,spawn:()=>{calls++;return {status:0};},
-  invoke:()=>({result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}})});
+  invoke:()=>({result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}})});
  assert.equal(run().report.checks_reused,true);
  assert.equal(calls,0);
  assert.equal(reusable(state,commands,{...env,NODE_ENV:'test'}),false);
@@ -106,7 +106,7 @@ test('review evidence pins recipient, manifest, files and verification; free tex
    assert.equal(JSON.parse(prompt).review_evidence.metrics[0].values.fps,60);
    assert.equal(options.approvedInputs.files[0].sha256,sha(png));
    assert.equal(prompt.includes(home),false);
-   return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};
+   return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
   }});
  assert.equal(result.report.review_evidence.manifest_sha256,hash);
  assert.throws(()=>send('fake'),/MISMATCH/);
@@ -171,7 +171,7 @@ test('Claude review sends only approved frame bytes on stdin and validates the s
   assert.equal(session_id,request.session);
   assert.equal(message.content[1].source.data,png.toString('base64'));
   assert.equal(message.content.at(-1).text,req.prompt);
-  const result={type:'result',subtype:'success',session_id,structured_output:{verdict:'pass',findings:[],blocking_criteria:[]}};
+  const result={type:'result',subtype:'success',session_id,structured_output:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
   const stream='{"type":"system"}\n'+JSON.stringify(result)+'\n';
   assert.throws(()=>adapter.parse(stream,{...request,session:'wrong'}),/세션/);
   assert.throws(()=>adapter.parse(JSON.stringify({...result,permission_denials:[{tool_name:'Write'}]}),request),/허용/);
@@ -218,7 +218,7 @@ test('preflight separates local decisions from approved images and blocks incomp
   assert.ok(!prompt.includes('PRIVATE'));
   assert.deepEqual(JSON.parse(prompt).local_decisions,[{ac:'AC1',status:'confirmed'}]);
   assert.deepEqual(JSON.parse(prompt).controller_checks,[{check:1,exit_code:0}]);
-  return {result:{verdict:'pass',summary:'ok',findings:[],blocking_criteria:[]}};
+  return {result:{verdict:'pass',summary:'ok',confidence:'high',findings:[],blocking_criteria:[]}};
  }});
  fs.appendFileSync(image,'changed');
  assert.throws(()=>run(approved),/EVIDENCE_CHANGED/);
@@ -380,4 +380,36 @@ test('Condotta M4.5c DECISION accepts only a single verbatim human screen identi
  assert.equal(check(),'DONE');
  fs.unlinkSync(csv);
  assert.equal(check(),'FAILED');
+});
+
+test('S14 invalid review payloads and local report failures do not complete card reviews',t=>{
+ const {home,env,state,repo,git,commands}=fixture(t);
+ Object.assign(state.plan.execution,{mode:'STUDIO',budget:{calls:5}});
+ state.contract.plan_sha256=planContract(state.plan);
+ state.verify.id=verificationIdentity(repo,state,git);
+ state.verify.receipt=receipt(state,checkContext(repo,env));
+ const input={taskState:state,repo,base:state.head,checks:commands,criteria:['AC1: done'],author:'codex',host:'codex',authorModel:'gpt-6',reviewer:'claude'};
+ const ok={summary:'ok',verdict:'pass',confidence:'high',findings:[],blocking_criteria:[]};
+ const output=path.join(home,'reviews');
+ let calls=0;
+ const run=(result,dir=output)=>review(input,{env,git,dir,invoke:()=>{calls++;return {result};}});
+ assert.throws(()=>run({...ok,verdict:'unrecognized'}),/INVALID_REVIEW_RESULT/);
+ assert.throws(()=>run({...ok,findings:[{file:'a',line:1,severity:'minor',issue:'test',suggestion:'fix',disposition:'noted'}]}),/INVALID_REVIEW_RESULT/);
+ const occupied=path.join(home,'overloaded');
+ fs.writeFileSync(occupied,'keep');
+ assert.throws(()=>run(ok,occupied),/EEXIST|REVIEW_REPORT/);
+ assert.equal(calls,3);
+ assert.equal(fs.existsSync(output),false);
+ assert.deepEqual(usage(state,home),{spent:3,review_attempts:3,review_failures:3,reviews:0});
+ const saved=review(input,{env,git,dir:output,invoke:()=>{
+  if(++calls===4)throw Object.assign(Error('transient'),{retryable:true,usage:{promptTokenCount:3},duration_ms:40});
+  return {result:ok,usage:{promptTokenCount:7},duration_ms:60};
+ }});
+ const report=JSON.parse(fs.readFileSync(saved.file,'utf8'));
+ assert.equal(report.attempt_usage.calls,2);
+ assert.equal(report.usage.input_tokens,10);
+ assert.equal(report.duration_ms,100);
+ assert.deepEqual(usage(state,home),{spent:5,review_attempts:5,review_failures:4,reviews:1});
+ assert.throws(()=>run(ok),/BUDGET_EXHAUSTED/);
+ assert.equal(calls,5);
 });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {validate} from '../tools/validate-data.mjs';
 import {inCodex} from './lib/host.mjs';
 import {reviewCertificate} from './lib/review-certificate.mjs';
 import {blockerSchema,reviewRules,authorities,validBlocker} from './lib/approval-engine.mjs';
@@ -121,7 +122,7 @@ export const reportsDir=(env=process.env)=>path.join(homeDir(env),'reviews');
 function saveReport(report,dir=reportsDir()){
  fs.mkdirSync(dir,{recursive:true});
  const file=path.join(dir,`${report.created_at.replace(/[:.]/g,'-')}-${report.kind}-${report.adapter}.json`);
- fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n');
+ fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
  return file;
 }
 
@@ -463,6 +464,20 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
    local_decisions:initialReadiness.local.filter(r=>r.type==='human').map(({ac,status})=>({ac,status}))}:{})});
  // A supplemental approval covers one attempt, including transient failures.
  const invokeOnce=parent||certificateId?(run=>run()):retrying;
+ // Build and persist the report inside both budget scopes. An unusable
+ // response still costs a call but must not count as a completed review.
+ function publish(r){
+  const actualFamily=r.model_version?familyOf(null,r.model_version):null;
+  const {verdict,advisory}=judge(r.result);
+  const report={review_format:2,...(legacyState?{task_id:legacyState.task_id,verification_id:legacyState.verify.id,coverage:bundle.manifest.coverage,bundle_manifest:bundle.manifest}:{}),...(certificateId?{approval_certificate_id:certificateId}:{}),kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
+   ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
+   findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
+  if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
+  report.backlog=followUps(report);
+  if(scopedState?.review_receipts&&!parent)sealReview(home,report);
+  return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
+ }
+ let previousFailure;
  const r=invokeOnce(()=>reviewAttempt(taskState,home,env,reserve=>{
   let ticket;
   try{
@@ -506,23 +521,23 @@ function runReview({repo,base,reviewer,author,authorModel,criteria=[],checks:com
      if(grant&&response.model_version&&response.model_version!==model)fail('PROJECT_REVIEW_MODEL_MISMATCH');
      const blockers=response.result?.blocking_criteria;
      if(!Array.isArray(blockers)||!blockers.every(validBlocker))fail('INVALID_REVIEW_BLOCKERS');
+     if(validate(REVIEW_SCHEMA,response.result).length)fail('INVALID_REVIEW_RESULT');
      if(scopedState&&verificationIdentity(repo,scopedState,git)!==scopedState.verify.id)fail('VERIFICATION_CHANGED');
      return response;
    },{git});
-   ticket?.finish('completed',checked.result);
-   return checked;
-  }catch(e){ticket?.finish('failed');throw e;}
+   try{
+    const published=publish(previousFailure?{...checked,attempt_usage:aggregateAttempts(previousFailure,checked)}:checked);
+    ticket?.finish('completed',checked.result);
+    return {...checked,published};
+   }catch(error){
+    // A local storage error must never trigger another external request.
+    error.retryable=false;
+    throw error;
+   }
+  }catch(e){previousFailure=e;ticket?.finish('failed');throw e;}
  },card?.approval?{standalone:request,approval:card.approval,reviewer,model:reviewerModel,manifest_sha256:evidence.manifest_sha256}:
   taskState?.campaign?.session?reviewScope(taskState,reviewer,reviewerModel,evidence?.manifest_sha256):undefined,grant?.id));
- const actualFamily=r.model_version?familyOf(null,r.model_version):null;
- const {verdict,advisory}=judge(r.result);
- const report={review_format:2,...(legacyState?{task_id:legacyState.task_id,verification_id:legacyState.verify.id,coverage:bundle.manifest.coverage,bundle_manifest:bundle.manifest}:{}),...(certificateId?{approval_certificate_id:certificateId}:{}),kind:parent?'review-supplement':'review',...(grant?{project_grant:grant.id,local_manifest:localManifest,reused_from:taskState.verify.review_reuse?.from}:{}),...(taskState?{task_id:taskState.task_id,verification_id:taskState.verify.id,coverage:bundle?.manifest.coverage??(sourceMissing||reviewer==='agy'&&diff.length>DIFF_MAX.agy?'PARTIAL':'FULL'),...(bundle?{bundle_manifest:bundle.manifest}:{}),author_family:authorFamily,reviewer_family:actualFamily??reviewerFamily}:{}),created_at:new Date().toISOString(),repo,base,head:git(repo,['rev-parse','HEAD']).trim(),adapter:reviewer,model:reviewerModel,...(r.model_version?{model_version:r.model_version}:{}),author,author_model:authorModel??null,
-  ...(evidence?{review_evidence:evidence}:{}),criteria,checks,checks_reused:reused,verdict,advisory,summary:r.result.summary,confidence:r.result.confidence,blocking_criteria:r.result.blocking_criteria,
-  findings:r.result.findings.map((f,i)=>({id:`F${i+1}`,...f})),session_id:r.session_id??null,redacted:r.redacted,...metered(r)};
- if(parent)Object.assign(report,{parent,budget_approval:card?.approval,bundle_manifest:scoped,coverage:'PAIR_ONLY',criteria:[],checks:[]});
- report.backlog=followUps(report);
- if(scopedState?.review_receipts&&!parent)sealReview(home,report);
- return {report,file:saveReport(report,dir??reportsDir(env)),warnings:r.warnings??[]};
+ return r.published;
 }
 
 // 보고서에 남기는 사용량. 재지 못한 값은 null이다(lib/usage.mjs).

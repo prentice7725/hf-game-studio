@@ -140,7 +140,14 @@ test('codex: 성공한 명령의 출력에 샌드박스 오류 문구가 있어�
 test('agy: 켜진 MCP 서버 이름을 표에서 읽는다',()=>{
  const out='NAME             TYPE   STATUS   COMMAND/URL\nasset_pipeline   stdio  enabled  c:/x.exe\nold   http  disabled  http://x\n';
  assert.deepEqual(agy.enabledMcpServers(cli,{spawn:()=>({status:0,stdout:out})}),['asset_pipeline']);
- assert.deepEqual(agy.enabledMcpServers(cli,{spawn:()=>({status:1})}),[]);
+ for(const failure of [{status:1,stderr:'sensitive'},{status:null,error:{code:'ETIMEDOUT'}},{status:0,stdout:''},
+  {status:0,stdout:'unexpected output'},{status:0,stdout:out+'other http unknown url'}]){
+  for(const strict of [false,true])assert.throws(()=>agy.enabledMcpServers(cli,{strict,spawn:()=>failure}),
+   e=>e.message.includes(strict?'AGY_DELEGATION_UNVERIFIED':'AGY_MCP_UNVERIFIED')&&!e.message.includes('sensitive'));
+ }
+ assert.deepEqual(agy.enabledMcpServers(cli,{strict:true,spawn:()=>({status:0,stdout:'No MCP servers configured.\r\n'})}),[]);
+ assert.throws(()=>agy.enabledMcpServers(cli,{spawn:()=>{throw Error('sensitive');}}),/AGY_MCP_UNVERIFIED/);
+ assert.deepEqual(agy.enabledMcpServers(cli,{strict:true,spawn:()=>({status:0,stdout:out.split('\n')[0]+'\n'})}),[]);
 });
 
 test('claude: CLI가 알려 준 비용이 있을 때만 cost_usd를 남긴다',()=>{
