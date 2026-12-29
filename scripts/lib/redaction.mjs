@@ -1,7 +1,8 @@
 import {isIP} from 'node:net';
 
 const placeholder=kind=>`[REDACTED:${kind}]`;
-const SECRET_FIELD=/^(?:[\w.-]+[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)$/i;
+const fieldName=/(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)/i;
+const SECRET_FIELD=new RegExp("^(?:[\\w.-]+[_-])?"+fieldName.source+"$","i");
 export const isSecretField=key=>SECRET_FIELD.test(key);
 // 경로·식별자 필드는 가리면 뜻이 사라지므로, 여기에 비밀값이 섞이면 가리지 않고 실패시킨다.
 const CONTROL_FIELD=new Set(['task_id','repo_root','id','file','files','paths']);
@@ -14,11 +15,27 @@ const DENSITY_IMAGE_DOMAIN=/^\d+(?:\.\d+)?x?\.(?:png|apng|jpe?g|gif|webp|avif|bm
 const isImageDensityName=match=>DENSITY_IMAGE_DOMAIN.test(match.slice(match.lastIndexOf('@')+1));
 
 // Transport-only filtering. Local provenance artifacts stay unchanged; audit never stores originals.
-export function redactText(text,counts={}, {preserveLines=false}={}) {
- // Evidence pointers refer to raw string line numbers, including masked blocks.
- const replacement=(match,masked)=>preserveLines
-  ?masked+'\n'.repeat(Math.max(0,(match.match(/\n/g)??[]).length-(masked.match(/\n/g)??[]).length))
-  :masked;
+export function redactText(text,counts={}) {
+ return maskText(text,counts,placeholder);
+}
+
+// Use a marker distinct from any existing sample labels. Count surviving
+// replacements once when a whole call also hides one of its arguments.
+export function measuredRedaction(raw){
+ let label='REDACTED';
+ while(raw.includes('['+label+':'))label+='_';
+ const masked=maskText(raw,{},kind=>'['+label+':'+kind+']');
+ const marker=new RegExp('\\['+label+':([a-z-]+)\\]','g');
+ const count=masked.match(marker)?.length??0;
+ if(!count)return {text:masked,count,ratio:0};
+ const size=Array.from(raw).length;
+ const visible=Array.from(masked.replace(marker,'')).length;
+ return {text:masked.replace(marker,(_,kind)=>placeholder(kind)),count,ratio:Math.max(0,size-visible)/size};
+}
+
+function maskText(text,counts,placeholder){
+ // Preserve original separators, including CRLF, even for multiline PEM blocks.
+ const replacement=(match,masked)=>masked+(match.match(/[\r\n\u2028\u2029]/g)??[]).join('');
  if(text.length>8*1024*1024)throw Object.assign(Error('Redaction text size limit exceeded'),{code:'REDACTION_UNSAFE'});
  const replace=(kind,pattern,filter=()=>true)=>{
   text=text.replace(pattern,match=>{
@@ -33,26 +50,39 @@ export function redactText(text,counts={}, {preserveLines=false}={}) {
  text=text.replace(/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)([^\s/@]+:[^\s/@]+)@/gi,(m,p)=>{
   counts.secret=(counts.secret??0)+1;return replacement(m,p+placeholder('secret')+'@');
  });
- text=text.replace(/(\bBearer\s+)([A-Za-z0-9._~+\/-]+=*)/gi,(m,p)=>{
+ text=text.replace(/(\bBearer[ \t]+)([A-Za-z0-9._~+\/-]+=*)/gi,(m,p)=>{
   counts.token=(counts.token??0)+1;return replacement(m,p+placeholder('token'));
  });
+ // Never let whitespace, quotes or unbalanced calls consume another physical line.
+ text=text.replace(/[^\r\n\u2028\u2029]+/g,line=>credentialName.test(line)?redactLine(line,counts,placeholder):line);
+ replace('email',/[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?\.[A-Za-z]{2,63}/g,match=>!isImageDensityName(match));
+ // IPv6, including compressed and IPv4-mapped forms. Validate candidates to avoid model/version matches.
+ replace('ip',/(?<![\w:])(?:[A-Fa-f0-9]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Fa-f0-9]{1,4})?(?:%[\w.-]+)?(?![\w:])/g,v=>isIP(v.split('%')[0])===6);
+ replace('ip',/\b(?:\d{1,3}\.){3}\d{1,3}\b/g,v=>isIP(v)===4);
+ return text;
+}
+
+const credentialName=new RegExp("\\b(?:[\\w.-]{1,64}[_-])?"+fieldName.source+"\\b","i");
+const literal=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/;
+const reverseComparison=new RegExp(literal.source+"(?=\\s*[!=]==?\\s*"+credentialName.source+")","gi");
+function redactLine(text,counts,placeholder){
  // Quoted JSON/shell/diff assignments, including spaces inside quoted passwords.
  text=text.replace(/(\\"(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\\"\s*:\s*\\")[\s\S]*?(\\")/gi,(m,p,end)=>{
-  counts.secret=(counts.secret??0)+1;return replacement(m,p+placeholder('secret')+end);
+  counts.secret=(counts.secret??0)+1;return p+placeholder('secret')+end;
  });
  // Only keep unquoted, unambiguous reads. A credential can itself look
  // like a call (hunter2x(abc)), so parentheses alone are not sufficient.
  const readCall=/^(?:await[ \t]+)?(?:[a-z_$][\w$]*\.)*(?:get|read|fetch|load|lookup|find|resolve)[a-z_$]*\((?:[a-z_$][\w$.]*(?:\(\))?)?\)$/i;
  const reference=/^[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*$/i;
- const mask=(m,p,quote='')=>{
+ const mask=(p,quote='')=>{
   counts.secret=(counts.secret??0)+1;
-  return replacement(m,p+quote+placeholder('secret')+quote);
+  return p+quote+placeholder('secret')+quote;
  };
  // Defaults may appear outside a named binding, including in schema chains.
- text=text.replace(/((?:\.default[ \t]*\(|\benv[ \t]*\(|\|\|)\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/gi,
-  (m,p,value)=>mask(m,p,value[0]));
- text=text.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)(?=\s*===?\s*\b(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)\b)/gi,m=>mask(m,"",m[0]));
- const binding=/(["']?\b(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)\b["']?\s*(:|===?|=(?!>))\s*)/gi;
+ text=text.replace(/((?:\?\?|\bos\.environ\.get\(\s*["'][\w.-]+["']\s*,|\.default[ \t]*\(|\benv[ \t]*\(|\|\|)\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/gi,
+  (m,p,value)=>mask(p,value[0]));
+ text=text.replace(reverseComparison,m=>mask('',m[0]));
+ const binding=new RegExp("([\"']?" + credentialName.source + "[\"']?\\s*(?::\\s*[\\w.]+\\s*(?==))?(:=?|[!=]==?|=(?!>))\\s*)",'gi');
  let cursor=0,output='',hit;
  while((hit=binding.exec(text))){
   const [prefix,,op]=hit,start=binding.lastIndex;
@@ -84,17 +114,12 @@ export function redactText(text,counts={}, {preserveLines=false}={}) {
   if(!value)continue;
   binding.lastIndex=end;
   if(value==='Token'&&/token:\s*$/.test(prefix)&&/\bfunc\s+\w+\s*\([^)]*$/.test(text.slice(Math.max(0,hit.index-256),hit.index)))continue;
-  if(readCall.test(value)||op.startsWith('==')&&reference.test(value))continue;
+  if(readCall.test(value)||/^[!=]=/.test(op)&&reference.test(value))continue;
   const delimiter=/^["'`]/.test(value)?value[0]:'';
-  output+=text.slice(cursor,hit.index)+mask(prefix+value,prefix,delimiter);
+  output+=text.slice(cursor,hit.index)+mask(prefix,delimiter);
   cursor=end;
  }
- text=output+text.slice(cursor);
- replace('email',/[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?\.[A-Za-z]{2,63}/g,match=>!isImageDensityName(match));
- // IPv6, including compressed and IPv4-mapped forms. Validate candidates to avoid model/version matches.
- replace('ip',/(?<![\w:])(?:[A-Fa-f0-9]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Fa-f0-9]{1,4})?(?:%[\w.-]+)?(?![\w:])/g,v=>isIP(v.split('%')[0])===6);
- replace('ip',/\b(?:\d{1,3}\.){3}\d{1,3}\b/g,v=>isIP(v)===4);
- return text;
+ return output+text.slice(cursor);
 }
 
 // Review prompts contain JSON-encoded source and patches. Redact the decoded

@@ -5,7 +5,7 @@ import {isUtf8} from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {redactText,redactValue} from './redaction.mjs';
+import {measuredRedaction,redactValue} from './redaction.mjs';
 import {sections} from './markdown.mjs';
 import {normalize,sha,privateSourcePath} from './source-registry.mjs';
 
@@ -55,6 +55,15 @@ function deletedMetadata(repo,base,name){
  if(r.error||r.status!==0)return null;
  return {size:r.stdout.length,sha256:hash(r.stdout),content_reviewed:false};
 }
+
+function reviewText(raw,stats,field){
+ const {text,count,ratio}=measuredRedaction(raw);
+ stats[field]={count,ratio};
+ return text;
+}
+
+// A deleted file has only a patch. Never dilute a masked file with other files.
+const heavilyMasked=item=>(item.redaction?.content??item.redaction?.patch)?.ratio>=0.30;
 
 export function buildReviewBundle({repo,base,git,changed,untracked,required,reviewContext=[],contextHashes={},criteria,checks,sources=[],verificationId,delegated,limit=200000}){
  if(!Number.isSafeInteger(limit)||limit<1||limit>500000)throw Error('INVALID_DIFF_LIMIT');
@@ -122,15 +131,16 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,revi
    included.push({...entry,sha256:hash(encoded),required:true});
    continue;
   }
-  if(bytes)content=redactText(bytes.toString('utf8'));
+  const redaction={};
+  if(bytes)content=reviewText(bytes.toString('utf8'),redaction,'content');
   if((content?.length??0)+patch.length>limit*2){omit('bundle-size-limit');continue;}
-  const cleanPatch=redactText(patch);
+  const cleanPatch=reviewText(patch,redaction,'patch');
   const count=Array.from(content??'').length+Array.from(cleanPatch).length;
   if(used+count>limit){omit('bundle-size-limit');continue;}
   used+=count;
   const entry={file:name,...(readOnly?flags:{patch:cleanPatch}),...(content===null?{deleted:true}:{content})};
   files.push(entry);
-  included.push({file:name,...flags,sha256:hash(JSON.stringify(entry)),required:true});
+  included.push({file:name,...flags,sha256:hash(JSON.stringify(entry)),required:true,redaction});
  }
  for(const source of sources){
   const name=source.path??'unavailable-source';
@@ -145,15 +155,17 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,revi
   const text=fs.readFileSync(file,'utf8'),section=sections(text).find(s=>s.title===source.section);
   if(source.ref&&sha(normalize(text))!==source.sha256)throw Error('SOT_APPROVAL_CHANGED');
   if(!section){omit('source-section-missing');continue;}
-  const content=redactText(text.split(/\r?\n/).slice(section.start-1,section.end).join('\n'));
+  const redaction={};
+  const content=reviewText(text.split(/\r?\n/).slice(section.start-1,section.end).join('\n'),redaction,'content');
   const count=Array.from(content).length;
   if(used+count>limit){omit('source-size-limit');continue;}
   const entry={file:name,section:source.section,lines:[section.start,section.end],version:source.version,content};
-  excerpts.push(entry);included.push({file:name,section:source.section,lines:entry.lines,sha256:hash(JSON.stringify(entry)),required:source.required});
+  excerpts.push(entry);included.push({file:name,section:source.section,lines:entry.lines,sha256:hash(JSON.stringify(entry)),required:source.required,redaction});
   used+=count;
  }
+ const redaction_count=included.reduce((total,item)=>total+(item.redaction?.content?.count??0)+(item.redaction?.patch?.count??0),0);
  return {payload:{criteria:redactValue(criteria),checks:redactValue(checks),files,...(excerpts.length?{excerpts}:{})},
-  manifest:{included,excluded,coverage:excluded.some(e=>e.required)?'PARTIAL':'FULL',characters:used,...(verificationId?{verification_id:verificationId}:{})}};
+  manifest:{included,excluded,redaction_count,coverage:excluded.some(e=>e.required)||included.some(heavilyMasked)?'PARTIAL':'FULL',characters:used,...(verificationId?{verification_id:verificationId}:{})}};
 }
 
 // All three callers inspect the same verified paths, never unrelated changes.
@@ -177,7 +189,12 @@ export function bundleSummary(bundle){
    reason.includes('png')?'check adoption, run ID, PNG and technical AC':
    reason==='missing-file'?'restore verified file':'check scope and protected inputs');
  }
- return {bundle_ready:bundle.manifest.coverage==='FULL',excluded_counts:reasons,
+ const heavy=bundle.manifest.included.filter(heavilyMasked);
+ if(heavy.length){
+  reasons['excessive-redaction']=heavy.length;
+  actions.add('inspect local masking and separate sensitive data from reviewable code before verifying again');
+ }
+ return {redaction_count:bundle.manifest.redaction_count,redaction_files:bundle.manifest.included.filter(x=>x.redaction).map(({file,redaction})=>({file,...redaction})),bundle_ready:bundle.manifest.coverage==='FULL',excluded_counts:reasons,
   binary_metadata:bundle.manifest.included.filter(x=>x.binary).length,read_only_files:bundle.manifest.included.filter(x=>x.read_only).length,
   png_metadata:bundle.manifest.included.filter(x=>x.approved_png).length,next_actions:[...actions]};
 }
