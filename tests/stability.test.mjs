@@ -1,3 +1,4 @@
+import {sha,assertStaged} from '../scripts/lib/publication-proof.mjs';
 import {milestoneStatus} from '../scripts/milestone.mjs';
 import {sealReview} from '../scripts/lib/review-receipt.mjs';
 import test,{after} from 'node:test';
@@ -542,4 +543,91 @@ test('S20 context rejects private, escaping, changed and writable paths',()=>{
   assert.throws(()=>start({...x,review_context:[name]},a),/REVIEW_CONTEXT/);
  fs.writeFileSync(path.join(a.repo,'src/old.txt'),'dirty');
  assert.throws(()=>start({...x,review_context:['src/old.txt']},a),/REVIEW_CONTEXT/);
+});
+
+// Verify the persisted receipt, not just the in-memory Git conversion helper.
+function publicationCase(a,names,write){
+ const x=card('publish-'+path.basename(a.repo),true);
+ x.scope.paths.push(...names);
+ const file=path.join(a.env.HFGS_HOME,'roadmap.json');
+ fs.writeFileSync(file,JSON.stringify({milestones:[{id:'M1',act:1,status:'PLANNED',task_id:x.task_id}]}));
+ start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ write();
+ const result=verify(x,a);
+ assert.ok(result.ok,JSON.stringify(result.errors));
+ const v=readState(x.task_id,a.env,a.repo).verify;
+ assert.equal(v.id,result.verification_id);
+ recordEvidence(x,{...a,record:{type:'self_review',by:'lead',observation:'reviewed',boundaries:'files',risks:'none'}});
+ const done=finish(x,{...a,archiveDone:true});
+ assert.equal(done.status,'DONE',JSON.stringify(done));
+ git(a.repo,'add','src');
+ const publish=()=>{
+  git(a.repo,'commit','-qm','publish');
+  if(!Object.values(v.git_forms).some(form=>form?.unverified))assert.equal(finish(x,a).status,'DONE');
+  return milestoneStatus({...a,file}).milestones[0];
+ };
+ return {v,publish};
+}
+
+test('publication matches real LFS objects, Godot text and index executable bit through milestone',()=>{
+ const a=setup('conversion'),{repo}=a;
+ git(repo,'lfs','install','--local','--skip-repo');
+ git(repo,'config','core.autocrlf','true');
+ git(repo,'config','core.fileMode','false');
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.ogg filter=lfs -text\n*.png filter=lfs -text\n');
+ git(repo,'add','.gitattributes');
+ git(repo,'update-index','--chmod=+x','src/old.txt');
+ git(repo,'commit','-qm','attributes');
+ const media=['src/a.ogg','src/b.png'],text=['src/c.svg','src/c.uid','src/c.import'];
+ const {v,publish}=publicationCase(a,[...media,...text,'src/old.txt'],()=>{
+  fs.writeFileSync(path.join(repo,'src/old.txt'),'edited',{mode:0o644});
+  for(const name of text)fs.writeFileSync(path.join(repo,name),'α\r\nβ\r\n');
+  for(const name of media)fs.writeFileSync(path.join(repo,name),Buffer.from(name+'\0\r\n'));
+ });
+ for(const name of media){
+  assert.equal(v.git_forms[name].lfs,true,JSON.stringify(v.git_forms));
+  const bytes=fs.readFileSync(path.join(repo,name));
+  assert.equal(v.changed_hashes[name],sha(bytes));
+  assert.equal(git(repo,'show',':'+name),'version https://git-lfs.github.com/spec/v1\noid sha256:'+sha(bytes)+'\nsize '+bytes.length);
+ }
+ for(const name of text)assert.equal(v.git_forms[name].eol,true);
+ assert.equal(v.git_forms['src/old.txt'].mode,'100755');
+ assertStaged(repo,v);
+ const row=publish();
+ assert.equal(row.status,'DONE',row.reason);
+ assert.deepEqual(row.link.eol.sort(),text.sort());
+ assertStaged(repo,v,'HEAD');
+});
+
+test('publication binds dangling symlink target without reading its destination',t=>{
+ const a=setup('link'),name='src/link',file=path.join(a.repo,name);
+ git(a.repo,'config','core.symlinks','true');
+ try{fs.symlinkSync('absent',file,'file');}
+ catch(e){if(process.platform==='win32'&&e.code==='EPERM')return t.skip('Windows symlink privilege unavailable');throw e;}
+ fs.unlinkSync(file);
+ const {v,publish}=publicationCase(a,[name],()=>fs.symlinkSync('absent',file,'file'));
+ assert.equal(v.changed_hashes[name],sha('absent'));
+ assert.equal(v.git_forms[name].mode,'120000');
+ assertStaged(a.repo,v);
+ assert.equal(publish().status,'DONE');
+ fs.unlinkSync(file);
+ fs.symlinkSync('different',file,'file');
+ git(a.repo,'add',name);
+ assert.throws(()=>assertStaged(a.repo,v),/PUBLICATION_OBJECT_CHANGED/);
+});
+
+test('publication keeps local verification when a filter cannot be verified, blocks staging and milestone',()=>{
+ const a=setup('unknown'),name='src/file.custom';
+ fs.writeFileSync(path.join(a.repo,'.gitattributes'),'*.custom filter=example\n');
+ git(a.repo,'config','filter.example.clean','sed s/hello/goodbye/');
+ git(a.repo,'add','.gitattributes');git(a.repo,'commit','-qm','attrs');
+ const {v,publish}=publicationCase(a,[name],()=>fs.writeFileSync(path.join(a.repo,name),'hello\n'));
+ assert.equal(v.changed_hashes[name],sha('hello\n'));
+ assert.deepEqual(v.git_forms[name],{unverified:true,reason:'UNVERIFIED_GIT_CONVERSION'});
+ assert.ok(v.git_forms['src/new.txt'].id);
+ assert.throws(()=>assertStaged(a.repo,v),/GIT_FORM_UNVERIFIED/);
+ const row=publish();
+ assert.equal(row.reason,'GIT_FORM_UNVERIFIED');
+ assert.deepEqual(row.unverified,[{path:name,reason:'UNVERIFIED_GIT_CONVERSION'}]);
 });

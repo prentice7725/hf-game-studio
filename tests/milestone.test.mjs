@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import {assertStaged,gitForms} from '../scripts/lib/publication-proof.mjs';
+import {assertStaged,gitForms,matchesLfsPointer} from '../scripts/lib/publication-proof.mjs';
 import {milestoneStatus} from '../scripts/milestone.mjs';
 import {contractHash} from '../scripts/lib/execution.mjs';
 import {ownerKey} from '../scripts/task.mjs';
@@ -132,4 +132,27 @@ test('new receipt binds clean blob and mode, rejects staged edits, cannot normal
  fs.writeFileSync(path.join(repo,'file.bin'),'abc\ndef\n');
  git('add','file.bin');
  assert.throws(()=>assertStaged(repo,v),/PUBLICATION_OBJECT_CHANGED/);
+});
+
+test('gitForms isolates a failed clean process without discarding other hashes',t=>{
+ const {repo,git}=fixture(t);
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.bad filter=broken\n');
+ git('config','filter.broken.clean','exit 1');
+ git('config','filter.broken.required','true');
+ const inputs={'ok.txt':'ok','broken.bad':'x'};
+ for(const [name,data] of Object.entries(inputs))fs.writeFileSync(path.join(repo,name),data);
+ const files=Object.fromEntries(Object.entries(inputs).map(([name,data])=>[name,createHash('sha256').update(data).digest('hex')]));
+ const forms=gitForms(repo,files);
+ assert.ok(forms['ok.txt'].id);
+ assert.deepEqual(forms['broken.bad'],{unverified:true,reason:'GIT_FORM_FAILED'});
+});
+
+test('LFS pointer must match both original SHA-256 and byte count',t=>{
+ const {repo,git}=fixture(t);
+ const digest=createHash('sha256').update('pixels').digest('hex');
+ fs.writeFileSync(path.join(repo,'pointer'),'version https://git-lfs.github.com/spec/v1\noid sha256:'+digest+'\nsize 6\n');
+ const id=git('hash-object','--no-filters','pointer');
+ assert.equal(matchesLfsPointer(id,digest,6),true);
+ assert.equal(matchesLfsPointer(id,digest,7),false);
+ assert.equal(matchesLfsPointer(id,'a'.repeat(64),6),false);
 });

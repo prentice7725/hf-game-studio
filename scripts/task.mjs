@@ -31,7 +31,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
-import {gitForms} from './lib/publication-proof.mjs';
+import {assertStaged,gitForms} from './lib/publication-proof.mjs';
 import {worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
@@ -638,8 +638,16 @@ export function inScope(file,allowed){
 }
 export function hashFiles(repo,paths){
  return Object.fromEntries(paths.map(p=>{
-  const file=path.join(repo,p);
-  if(!fs.existsSync(file)||fs.statSync(file).isDirectory())return [p,null];
+  let file=repo;
+  const parts=p.split(/[\\/]/);
+  for(const part of parts.slice(0,-1)){
+   file=path.join(file,part);
+   if(!fs.lstatSync(file,{throwIfNoEntry:false})?.isDirectory())return [p,null];
+  }
+  file=path.join(file,parts.at(-1));
+  const stat=fs.lstatSync(file,{throwIfNoEntry:false});
+  if(!stat||stat.isDirectory())return [p,null];
+  if(stat.isSymbolicLink())return [p,crypto.createHash('sha256').update(fs.readlinkSync(file,{encoding:'buffer'})).digest('hex')];
   return [p,crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')];
  }));
 }
@@ -1050,9 +1058,13 @@ function singlePublication(repo,state,current,verifiedHead,git){
  for(let i=0;i<raw.length-1;i+=2){
   const [oldMode,newMode]=raw[i].slice(1).split(' ');
   const name=raw[i+1];
+  if(!Object.hasOwn(state.verify.changed_hashes,name))return false;
+  if(state.verify.git_forms&&git===gitOut&&['100644','100755','120000','000000'].includes(oldMode))continue;
   if(!['100644','100755','000000'].includes(oldMode)||
-     !(newMode===oldMode||newMode==='000000'||oldMode==='000000'&&newMode==='100644')||
-     !Object.hasOwn(state.verify.changed_hashes,name))return false;
+     !(newMode===oldMode||newMode==='000000'||oldMode==='000000'&&newMode==='100644'))return false;
+ }
+ if(state.verify.git_forms&&git===gitOut){
+  try{assertStaged(repo,state.verify,current.head);}catch{return false;}
  }
  return true;
 }

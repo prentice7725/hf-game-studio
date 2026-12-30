@@ -8,11 +8,10 @@ import {isDeepStrictEqual} from 'node:util';
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const git=(repo,args,input)=>execFileSync('git',['--no-replace-objects','--literal-pathspecs',...args],
  {cwd:repo,input,stdio:'pipe',windowsHide:true,maxBuffer:128*1024*1024});
-const plain=/\.(?:[cm]?[jt]sx?|cs|csproj|sln|gd|tscn|tres|godot|json|jsonl|md|txt|csv|tsv|ya?ml|toml|xml|html|css|py|ps1|sh|rs|cpp|c|h|hpp|ini|cfg|glsl|gdshader|lua|sql)$/i;
-function lf(name,bytes){
- if(!plain.test(name)||!isUtf8(bytes)||bytes.includes(0))return null;
+function lf(bytes){
+ if(!isUtf8(bytes)||bytes.includes(0))return null;
  const normalized=bytes.toString('utf8').replace(/\r\n/g,'\n');
- return normalized.includes('\r')?null:Buffer.from(normalized);
+ return Buffer.from(normalized);
 }
 const blob=(bytes,length)=>createHash(length===64?'sha256':'sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 
@@ -40,65 +39,112 @@ export function blobHashes(repo,objects){
  return hashes;
 }
 
-function safeText(repo,names,commit){
- if(!names.length)return new Set();
+function attributes(repo,names,commit){
+ if(!names.length)return {allowed:new Set(),lfs:new Set()};
  const fields=git(repo,['check-attr',...(commit?['--source='+commit]:[]),'-z','--stdin','text','filter','working-tree-encoding','ident'],
   names.join('\0')+'\0').toString().split('\0');
- const allowed=new Set(names);
- if(fields.length!==names.length*12+1)return new Set();
+ const allowed=new Set(names),lfs=new Set();
+ if(fields.length!==names.length*12+1)throw Error('INVALID_GIT_ATTRIBUTES');
  for(let i=0;i<fields.length-1;i+=3){
   const [name,key,value]=fields.slice(i,i+3);
+  if(key==='filter'&&value==='lfs')lfs.add(name);
   if(key==='text'?!['set','auto','unspecified'].includes(value):!['unset','unspecified'].includes(value))allowed.delete(name);
  }
- return allowed;
+ return {allowed,lfs};
 }
 
 function validPath(name){
  if(!name||name.split(/[\\/]/).some(p=>!p||p==='.'||p==='..')||/[:\r\n\0]/.test(name))throw Error('INVALID_PUBLICATION_PATH');
 }
 
-function original(repo,name,expected){
+function source(repo,name){
  validPath(name);
  let file=repo;
+ const target=path.join(repo,name);
  for(const part of name.split('/')){
   file=path.join(file,part);
-  if(fs.lstatSync(file).isSymbolicLink())throw Error('UNSAFE_PUBLICATION_PATH');
+  if(file!==target&&fs.lstatSync(file).isSymbolicLink())throw Error('UNSAFE_PUBLICATION_PATH');
  }
- const stat=fs.statSync(file);
- if(!stat.isFile())throw Error('INVALID_PUBLICATION_FILE');
- const bytes=fs.readFileSync(file);
+ const stat=fs.lstatSync(file);
+ if(!stat.isFile()&&!stat.isSymbolicLink())throw Error('INVALID_PUBLICATION_FILE');
+ return {file,stat};
+}
+function original(repo,name,expected){
+ const {file,stat}=source(repo,name);
+ const bytes=stat.isSymbolicLink()?fs.readlinkSync(file,{encoding:'buffer'}):fs.readFileSync(file);
  if(sha(bytes)!==expected)throw Error('PUBLICATION_SOURCE_CHANGED');
  return {bytes,stat};
 }
 
 // Git's clean representation is additional evidence, never a replacement for the raw hash.
-export function gitForms(repo,files){
- const names=Object.keys(files),present=names.filter(n=>files[n]!==null);
- names.forEach(validPath);
- const forms=Object.fromEntries(names.map(n=>[n,null]));
- if(!present.length)return forms;
+const unknown=reason=>({unverified:true,reason});
+// Bind the complete canonical v1 pointer to the verified bytes.
+export function matchesLfsPointer(id,digest,size){
+ const pointer=Buffer.from('version https://git-lfs.github.com/spec/v1\noid sha256:'+digest+'\nsize '+size+'\n');
+ return blob(pointer,id.length)===id;
+}
+
+function inspectForms(repo,present,files,forms){
  const modes=new Map();
  for(const entry of git(repo,['ls-files','--stage','-z','--',...present]).toString().split('\0').filter(Boolean)){
   const tab=entry.indexOf('\t');
+  if(!entry.slice(0,tab).endsWith(' 0'))throw Error('PUBLICATION_INDEX_CONFLICT');
   modes.set(entry.slice(tab+1),entry.slice(0,6));
  }
- const allowed=safeText(repo,present);
- const ids=git(repo,['hash-object','--stdin-paths'],present.join('\n')+'\n').toString().trim().split(/\r?\n/);
- if(ids.length!==present.length)throw Error('INVALID_GIT_FORMS');
- for(const [i,name] of present.entries()){
-  const {bytes,stat}=original(repo,name,files[name]),id=ids[i];
-  const mode=process.platform==='win32'?modes.get(name)??'100644':stat.mode&0o100?'100755':'100644';
-  const normalized=allowed.has(name)?lf(name,bytes):null;
-  const eol=blob(bytes,id.length)!==id;
-  if(eol&&(!normalized||blob(normalized,id.length)!==id))throw Error('UNVERIFIED_GIT_CONVERSION: '+name);
-  forms[name]={mode,id,eol};
+ const fileMode=git(repo,['config','--type=bool','--default=true','core.fileMode']).toString().trim()==='true';
+ const length=git(repo,['rev-parse','--show-object-format']).toString().trim()==='sha256'?64:40;
+ const regular=[];
+ for(const name of present){
+  if(source(repo,name).stat.isSymbolicLink()){
+   const {bytes}=original(repo,name,files[name]);
+   forms[name]={mode:'120000',id:blob(bytes,length),eol:false};
+  }else regular.push(name);
  }
+ if(!regular.length)return;
+ const {allowed,lfs}=attributes(repo,regular);
+ const ids=git(repo,['hash-object','--stdin-paths'],regular.join('\n')+'\n').toString().trim().split(/\r?\n/);
+ if(ids.length!==regular.length)throw Error('INVALID_GIT_FORMS');
+ for(const [i,name] of regular.entries()){
+  const {bytes,stat}=original(repo,name,files[name]),id=ids[i];
+  if(stat.isSymbolicLink()||id.length!==length||!/^[a-f0-9]+$/.test(id))throw Error('INVALID_GIT_FORMS');
+  const executable=fileMode?Boolean(stat.mode&0o100):modes.get(name)==='100755';
+  const mode=executable?'100755':'100644';
+  if(lfs.has(name)&&bytes.length){
+   forms[name]=matchesLfsPointer(id,files[name],bytes.length)?{mode,id,eol:false,lfs:true,size:bytes.length}:unknown('LFS_POINTER_MISMATCH');
+  }else if(blob(bytes,length)===id)forms[name]={mode,id,eol:false};
+  else{
+   const normalized=allowed.has(name)&&lf(bytes);
+   forms[name]=normalized&&blob(normalized,length)===id?{mode,id,eol:true}:unknown('UNVERIFIED_GIT_CONVERSION');
+  }
+ }
+}
+
+export function gitForms(repo,files){
+ const names=Object.keys(files),forms=Object.fromEntries(names.map(n=>[n,null]));
+ // Isolate failures without copying filter stderr or local paths into receipts.
+ function inspect(batch){
+  if(!batch.length)return;
+  try{inspectForms(repo,batch,files,forms);}
+  catch(error){
+   if(batch.length===1){
+    forms[batch[0]]=unknown(/^[A-Z_]+$/.test(error.message)?error.message:'GIT_FORM_FAILED');
+    return;
+   }
+   const mid=Math.floor(batch.length/2);
+   inspect(batch.slice(0,mid));inspect(batch.slice(mid));
+  }
+ }
+ inspect(names.filter(n=>files[n]!==null));
  return forms;
 }
 
 export function assertStaged(repo,verify,commit){
  const files=verify.changed_hashes,names=Object.keys(files);
  const expected=verify.git_forms??gitForms(repo,files);
+ for(const name of names){
+  const form=expected[name];
+  if(form?.unverified)throw Error('GIT_FORM_UNVERIFIED: '+name+' ('+form.reason+')');
+ }
  const args=commit?['ls-tree','-z',commit]:['ls-files','--stage','-z'];
  const entries=new Map();
  for(const row of git(repo,[...args,'--',...names]).toString().split('\0').filter(Boolean)){
@@ -119,11 +165,11 @@ export function legacyEol(repo,state,commit,mismatches,gitRead){
  if(gitRead('rev-list','--parents','-1',commit).toString().trim()!==commit+' '+state.verify.base)return false;
  const changed=gitRead('diff','--name-only','-z','--no-renames',state.verify.base,commit,'--').toString().split('\0').filter(Boolean);
  if(!isDeepStrictEqual(names.sort(),changed.sort()))return false;
- const allowed=safeText(repo,mismatches.map(m=>m.name),commit);
+ const {allowed}=attributes(repo,mismatches.map(m=>m.name),commit);
  return mismatches.every(({name,id,mode})=>{
   if(!allowed.has(name)||mode!=='100644')return false;
-  const {bytes}=original(state.repo,name,state.verify.changed_hashes[name]);
-  const normalized=lf(name,bytes);
+  const {bytes,stat}=original(state.repo,name,state.verify.changed_hashes[name]);
+  const normalized=stat.isFile()&&lf(bytes);
   return normalized&&blob(normalized,id.length)===id;
  });
 }
