@@ -1,3 +1,4 @@
+import {registrationPreflight} from './lib/registration-preflight.mjs';
 // One approved board per Git common directory. Each call is short-lived:
 // the director process is never the owner of a running service.
 import {maintain} from './lib/storage-hook.mjs';
@@ -334,6 +335,20 @@ async function operate(command,args,here,env){
 }
 
 export async function sessions([command,...args],{repo=process.cwd(),env=process.env}={}){
+ if(command==='preflight'){
+  if(!text(args[0])||args.length>2||args.length===2&&args[1]!=='--all')throw Error('INVALID_SESSION_ARGUMENTS');
+  const thread=requireMode(env),{root,key,dir}=location(repo,env);
+  const live=worktreeStatus(root,gitOut);
+  if(live.dirty||!live.branch)throw Error('CLEAN_BRANCH_REQUIRED');
+  if(fs.existsSync(boardFile(dir)))throw Error('ACTIVE_WAVE_BOARD');
+  if(fs.existsSync(path.join(dir,'state.json')))throw Error('STUDIO_ALREADY_ACTIVE');
+  const proposed=proposal(real(args[0]),root,env,thread,live.head);
+  const book=ledger(dir);
+  const held=Object.create(null);
+  if(book.active)Object.assign(held,classify(proposed,book,key,gitOut,currentGrant(homeDir(env),root)?.id).held);
+  for(const {p} of proposed.phases)if(readState(p.task_id,env,root))held[p.task_id]='TASK_ALREADY_EXISTS';
+  return registrationPreflight({root,base:live.head,digest:proposed.digest,rows:proposed.phases,held,env,all:args.length===2});
+ }
  const counts={'delegation-plan':[1],delegate:[2],register:[1],history:[0],revoke:[1],authorize:[1,2],plan:[1],approve:[2],status:[0],join:[1],takeover:[2],leave:[0],note:[2],
   'budget-request':[4,6],'budget-approve':[2],next:[0,1],retry:[1],ask:[1],answer:[1],archive:[1]};
  if(!Object.hasOwn(counts,command)||!counts[command].includes(args.length))throw Error('INVALID_SESSION_ARGUMENTS');
@@ -348,6 +363,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   const result=await sessions(process.argv.slice(2));
   if(['register','join','archive'].includes(process.argv[2]))maintain(process.cwd(),result.status==='ARCHIVED');
   console.log(JSON.stringify(result,null,2));
+  if(result.blocked>0&&process.argv[2]==='preflight')process.exitCode=2;
  }
  catch(e){console.error(e.message);process.exitCode=1;}
 }

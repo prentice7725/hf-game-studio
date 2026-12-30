@@ -52,3 +52,29 @@
 - 해상도, PNG 개수와 형식, 모든 표식, 종료 코드, 데스크톱 소속, 전면 활성화 표본을 검사한다. 300프레임 또는 90초를 넘기는 장기 시나리오는 분리한다. 격리 실패 시 일반 창으로 재시도하지 않는다.
 - 실행마다 `HFGS_HOME/captures/run-*`에 로컬 프로필과 로그, 성공 시 `capture.json`을 남긴다. OS 키보드·마우스를 조작하지 않는다. CPU와 GPU는 공유하며 포커스는 표본 측정이다. 신뢰하는 게임 빌드에서만 실행한다.
 - 외부 검토에는 승인한 PNG만 별도 목록에 담는다. 실행 폴더 전체와 프로필, 엔진 로그는 첨부하지 않는다.
+
+## Godot C#과 .NET 검사
+
+기존 GDScript 작업은 그대로 둔다. C# 작업에서는 아래 필드를 작업 카드에 합치고 실제 수용 기준에 명령을 연결한다.
+
+```json
+{
+  "kind": "godot-dotnet",
+  "dotnet": {
+    "project": "Game.Godot/Game.Godot.csproj",
+    "tests": "Game.Tests",
+    "configurations": ["Debug", "Release"],
+    "test_framework": "xunit",
+    "minimum_tests": {"Debug": 932, "Release": 932},
+    "headless": true,
+    "regression": ["verify.ps1"]
+  },
+  "acceptance_map": {"AC1": ["@auto"]}
+}
+```
+
+경로는 저장소 기준 슬래시 표기다. SDK와 xUnit VSTest 어댑터를 설치하고 프로젝트와 테스트 대상 각각에 대해 `dotnet restore`를 먼저 실행한다. 일반 검사는 `--no-restore`로 실행한다. 이전 기준 932는 예시다. 최소 건수를 생략하면 각 구성에서 실제 실행 1건이 필요하다. 구성마다 build 후 test를 실행하며 새 임시 디렉터리의 TRX만 읽고 집계 후 지운다. 건너뛴 시험은 실행 건수에 넣지 않는다. 도구·빌드 오류, TRX 누락·손상 또는 실행 0건은 착수 시 기대한 실패로 인정하지 않는다.
+
+헤드리스 실행은 선택이다. 사용하면 Debug를 포함하고 `GODOT_BIN` 또는 `HFGS_GODOT_BIN`을 .NET 지원 실행 파일로 지정한다. Windows에서는 콘솔 실행 파일을 권장한다. Godot.NET.Sdk 프로젝트의 시작 장면에서 C# 초기화가 끝나면 `GD.Print("HFGS_READY");`를 출력한다. 화면 검사가 필요한 경우 캡처 검사를 별도 연결한다. 회귀 스크립트는 pwsh로 실행한다. 기존 verify.ps1이 같은 빌드와 시험을 이미 실행한다면 중복 부분을 분리한다.
+
+빌드 성공만으로 신규 기능이 입증되지 않는다. 새 기능의 수용 검사가 구현 전 실패하도록 작성하고 기존 회귀 기준을 낮추지 않는다. 전체가 이미 통과해야 하는 작업이면 기존 baseline_green 사유 규칙을 따른다.

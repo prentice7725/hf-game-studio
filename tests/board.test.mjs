@@ -118,3 +118,20 @@ test('S8 a board cannot adopt worktrees of an open ordinary wave',async t=>{
  close([cards[0]],{...opts,discard:true});
  assert.equal((await call(lead,'approve',spec,digest)).status,'ACTIVE');
 });
+
+test('S26 independent board preflight runs static and acceptance baselines without registering',async t=>{
+ const {spec,lead,call,cards,inputs,git}=fixture(t);
+ const before=await call(lead,'status');
+ const planned=await call(lead,'preflight',spec);
+ assert.equal(planned.executed,false);
+ const green=['node','-e','process.exit(0)'];
+ fs.writeFileSync(cards[0],JSON.stringify({...inputs[0],acceptance_commands:[green],acceptance_map:{AC1:[green]}}));
+ fs.writeFileSync(cards[1],JSON.stringify({...inputs[1],static_commands:[['node','--check','missing.js']]}));
+ const check=await call(lead,'preflight',spec,'--all');
+ assert.equal(check.blocked,2,JSON.stringify(check));
+ assert.equal(check.cards[0].reason,'ACCEPTANCE_ALREADY_GREEN',JSON.stringify(check));
+ assert.equal(check.cards[0].criteria[0].status,'pass');
+ assert.match(check.cards[1].reason,/STATIC_/);
+ assert.deepEqual(await call(lead,'status'),before);
+ assert.equal(git('status','--porcelain'),'');
+});

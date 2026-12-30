@@ -1,3 +1,4 @@
+import {loadParity} from './runtime-parity.mjs';
 // node tools/hfgs/simulation-runner.mjs vectors.json model.mjs [results.json ...]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,13 +19,19 @@ export function validateSuite({cases,tolerance=0}){
  }
 }
 
-export async function runSuite(suite,simulate){
+export async function runSuite(suite,simulate,parity,modelFile){
  validateSuite(suite);
+ if(suite.runtime_parity!==undefined){
+  if(parity)throw Error('DUPLICATE_RUNTIME_PARITY');
+  parity=loadParity(suite.runtime_parity);
+ }
+ if(parity){if(!modelFile)throw Error('RUNTIME_PARITY_UNVERIFIED: model');parity.requireModel(modelFile);}
  const results={},failures=[];
  for(const {id,seed,input,expected} of suite.cases){
   const run=async()=>structuredClone(await simulate(structuredClone(input),seed,id));
   try{
    const actual=await run();
+   parity?.requireSample(id,seed,input,actual);
    if(!metrics(actual))throw Error('출력은 유한한 수치 객체여야 함');
    if(!isDeepStrictEqual(actual,await run()))failures.push({id,seed,error:'비결정적 결과'});
    Object.defineProperty(results,id,{value:actual,enumerable:true});
@@ -56,6 +63,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   if(summary)args.shift();
   const single=args[0]==='--case';
   const id=single?args.splice(0,2)[1]:undefined;
+  let parity;
+  if(args[0]==='--parity'){
+   const [,reference,candidate]=args.splice(0,3);
+   parity=loadParity({reference,candidate});
+  }
   const [file,...models]=args;
   if(!file||!models.length)throw Error('simulation-runner.mjs [--summary] [--case ID] vectors.json model.mjs|results.json [...]');
   const suite=read(file);
@@ -77,7 +89,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
     simulate=(_,seed,id)=>saved[id];
    }else ({simulate}=await import(pathToFileURL(path.resolve(model)).href));
    if(typeof simulate!=='function')throw Error('simulate export 필요: '+model);
-   const {results,failures}=await runSuite(suite,simulate);
+   const {results,failures}=await runSuite(suite,simulate,parity,model);
    if(first)failures.push(...compareRuns(suite,first,results));
    first??=results;
    const report=summary?{model,cases:suite.cases.length,failedCases:new Set(failures.map(f=>f.id)).size,

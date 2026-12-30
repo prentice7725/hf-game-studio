@@ -1,3 +1,4 @@
+import {loadParity} from './runtime-parity.mjs';
 // node tools/hfgs/balance-sweep.mjs experiment.json model.mjs [--seed N]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,9 @@ function distribution(xs){
  return {mean:average(xs),p10:quantile(.1),p50:quantile(.5),p90:quantile(.9)};
 }
 
-export async function sweep({start=1,count,variants,targets={}},simulate,replay){
+export async function sweep({start=1,count,variants,targets={},runtime_parity},simulate,replay,modelFile){
+ const parity=runtime_parity===undefined?null:loadParity(runtime_parity);
+ if(parity){if(!modelFile)throw Error('RUNTIME_PARITY_UNVERIFIED: model');parity.requireModel(modelFile);}
  if(!Number.isSafeInteger(start)||!Number.isInteger(count)||count<1||count>10000||!Number.isSafeInteger(start+count-1)||
   !Array.isArray(variants)||variants.length<2||variants.length>32||
   variants.some(v=>typeof v?.id!=='string'||!v.id.trim()||!record(v.input))||
@@ -35,6 +38,7 @@ export async function sweep({start=1,count,variants,targets={}},simulate,replay)
     fields??=Object.keys(sample).sort();
     if(!isDeepStrictEqual(fields,Object.keys(sample).sort()))throw Error('비교안의 지표 불일치');
     if(!isDeepStrictEqual(sample,await run()))throw Error('비결정적 결과');
+    parity?.requireSample(id,seed,input,sample);
     samples.push(sample);
    }catch(e){throw Error(id+' seed='+seed+' '+e.message);}
   }
@@ -64,8 +68,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   if(!model||extra.length||(flag!==undefined&&(flag!=='--seed'||!/^[-]?\d+$/.test(n))))throw Error('balance-sweep.mjs experiment.json model.mjs [--seed N]');
   const config=JSON.parse(fs.readFileSync(file,'utf8'));
   const {simulate}=await import(pathToFileURL(path.resolve(model)));
-  const report=await sweep(config,simulate,flag?Number(n):undefined);
+  const report=await sweep(config,simulate,flag?Number(n):undefined,model);
   console.log(JSON.stringify(report,null,2));
   if(report.failures.length)process.exitCode=1;
- }catch(e){console.error(e.message);process.exitCode=2;}
+ }catch(e){console.error(e.message);process.exitCode=e.message.includes('RUNTIME_PARITY_FAILED')?1:2;}
 }

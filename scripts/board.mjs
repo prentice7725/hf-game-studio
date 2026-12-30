@@ -1,3 +1,4 @@
+import {registrationPreflight} from './lib/registration-preflight.mjs';
 // One manually coordinated wave per project. The host owns session creation.
 import {maintain} from './lib/storage-hook.mjs';
 import fs from 'node:fs';
@@ -68,6 +69,18 @@ function view(b,who,env){
 }
 
 export async function board([cmd,...args],{repo=process.cwd(),env=process.env}={}){
+ if(cmd==='preflight'){
+  if(!valid(args[0])||args.length>2||args.length===2&&args[1]!=='--all')throw Error('INVALID_BOARD_ARGUMENTS');
+  const who=actor(env),here=locate(repo,homeDir(env),gitOut,contractHash);
+  if(readBoard(here.dir)||fs.existsSync(path.join(here.dir,'state.json')))throw Error('BOARD_ALREADY_ACTIVE');
+  const {plan:spec,digest}=proposal(args[0],here,who,env);
+  const rows=spec.jobs.map(j=>{
+   const input=read(j.card),p=plan(input,{repo:here.root,host:j.host,baselineWarning:false});
+   if(contractHash(input)!==j.input||planContract(p)!==j.contract)throw Error('BOARD_INPUT_CHANGED');
+   return {input,p};
+  });
+  return registrationPreflight({root:here.root,base:spec.base,digest,rows,env,all:args.length===2});
+ }
  const counts={integrate:args.length||1,'takeover-plan':0,takeover:1,plan:1,approve:2,status:0,join:1,leave:0,release:1,note:2,block:2,resume:1,report:1,return:2,archive:1,cancel:1};
  if(!Object.hasOwn(counts,cmd)||args.length!==counts[cmd]||!args.every(valid))throw Error('INVALID_BOARD_ARGUMENTS');
  const who=actor(env),here=locate(repo,homeDir(env),gitOut,contractHash);
@@ -182,6 +195,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
   const result=await board(process.argv.slice(2));
   if(['approve','join','archive'].includes(process.argv[2]))maintain(process.cwd(),result.status==='ARCHIVED');
   console.log(JSON.stringify(result,null,2));
+  if(result.blocked>0&&process.argv[2]==='preflight')process.exitCode=2;
   if(result.integration?.ok===false)process.exitCode=1;
  }
  catch(e){console.error(e.message);process.exitCode=1;}
