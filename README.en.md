@@ -1,6 +1,6 @@
 # hf-game-studio
 
-[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.5.1`.
+[Plugin and standalone installation](README.md#배포본으로-설치하거나-업데이트하기) · Build with `npm run distribute -- ../hf-studio-0.6.0`.
 
 [한국어](README.md) · [日本語](README.ja.md)
 
