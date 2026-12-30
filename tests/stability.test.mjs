@@ -1,3 +1,4 @@
+import {registrationPreflight} from '../scripts/lib/registration-preflight.mjs';
 import {contractHash} from '../scripts/lib/execution.mjs';
 import {sha,assertStaged} from '../scripts/lib/publication-proof.mjs';
 import {milestoneStatus} from '../scripts/milestone.mjs';
@@ -8,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {start,verify,check,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
+import {plan,start,verify,check,readState,dirtyPaths,hold,recordEvidence,finish,writeState} from '../scripts/task.mjs';
 import {mainRoot,open,land,close,worktreePath} from '../scripts/wave.mjs';
 import {redactText} from '../scripts/lib/redaction.mjs';
 import {privateInput} from '../scripts/lib/review-png.mjs';
@@ -725,4 +726,58 @@ test('S36 identical bytes cannot replace a verified link with a regular file',t=
  assert.equal(next.ok,true);
  assert.notEqual(next.verification_id,original.verification_id);
  assert.equal(finish(x,a).done,false);
+});
+
+test('S39 offline registration checks real LFS bytes or holds the card without touching the checkout',()=>{
+ const {repo,env,host}=setup('lfs-start');
+ git(repo,'lfs','install','--local','--skip-repo');
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.ogg filter=lfs -text\n');
+ const name='src/music.ogg',file=path.join(repo,name),data=Buffer.from('sound\0test');
+ fs.writeFileSync(file,data);
+ git(repo,'add','.gitattributes',name);
+ git(repo,'commit','-qm','lfs');
+ const pointer=git(repo,'show',':'+name)+'\n';
+ const oid=sha(data),cache=path.join(repo,'.git','lfs','objects',oid.slice(0,2),oid.slice(2,4),oid);
+ const input=card('offline',true);
+ const cmd=['node','-e',"process.exit(require('fs').statSync('src/music.ogg').size===10?0:1)"];
+ input.acceptance_commands=[cmd];input.acceptance_map={AC1:[cmd]};
+ const base=git(repo,'rev-parse','HEAD');
+ const run=()=>registrationPreflight({root:repo,env,base,all:true,rows:[{input,p:plan(input,{repo,host})}]}).cards[0];
+ assert.equal(run().reason,'ACCEPTANCE_ALREADY_GREEN');
+ assert.throws(()=>start(input,{repo,env,host}),/ACCEPTANCE_ALREADY_GREEN/);
+ input.baseline_green='original audio exists';
+ assert.equal(run().status,'PASS');
+ assert.deepEqual(fs.readFileSync(file),data);
+ fs.writeFileSync(file,Buffer.alloc(data.length));
+ assert.equal(run().reason,'LFS_SOURCE_MISMATCH');
+ fs.writeFileSync(file,pointer);
+ assert.equal(run().reason,'LFS_POINTER_ONLY');
+ fs.writeFileSync(file,data);
+ fs.writeFileSync(cache,Buffer.alloc(data.length));
+ assert.equal(run().reason,'LFS_CACHE_MISMATCH');
+ fs.unlinkSync(cache);
+ assert.equal(run().reason,'LFS_CACHE_MISSING');
+ assert.equal(fs.existsSync(cache),false);
+ assert.deepEqual(fs.readFileSync(file),data);
+ assert.equal(readState(input.task_id,env,repo),null);
+});
+
+test('S38 changing only the game trace cannot turn a red vector into an approved result',()=>{
+ const a=setup('vectors-pin'),x=card('vectors-pin',true);
+ const write=(file,doc)=>fs.writeFileSync(path.join(a.repo,file),JSON.stringify(doc));
+ x.simulation={vectors:'suite.json',models:['src/model.mjs']};
+ x.scope.paths.push('src/model.mjs');
+ x.acceptance_map.AC1.push('@auto');
+ write('suite.json',{runtime_parity:{reference:'game.json',candidate:'bot.json'},cases:[{id:'a',seed:1,input:{},expected:{win:1}}]});
+ write('game.json',{rules_version:2});
+ write('bot.json',{rules_version:1});
+ git(a.repo,'add','.');
+ git(a.repo,'commit','-qm','recorded traces');
+ // Stand in for a failing simulator. Changed criteria must stop verify before it runs.
+ const checks=(_repo,commands,options)=>commands.map(command=>({command:String(command),exit_code:options.activity.phase==='static'?0:1,output_tail:''}));
+ const {file}=start(x,{...a,checks});
+ const saved=fs.readFileSync(file);
+ write('game.json',{rules_version:1});
+ assert.throws(()=>verify(x,{...a,checks:assert.fail}),/PLAN_CHANGED/);
+ assert.deepEqual(fs.readFileSync(file),saved);
 });

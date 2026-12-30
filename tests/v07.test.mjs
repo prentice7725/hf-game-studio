@@ -115,3 +115,19 @@ test('S27 no balance aggregate on mismatched or missing samples; historical runs
  assert.equal(run('simulation-runner','--parity','game.json','simulation.json','vectors.json','model.mjs').status,1);
  assert.equal(run('runtime-parity','game.json','simulation.json').status,1);
 });
+
+test('S38 nested parity pins the game trace and protects it from writable aliases',t=>{
+ const {repo,write}=fixture(t);
+ const input={...task,simulation:{vectors:'vectors.json',models:['model.mjs']}};
+ write('vectors.json',{runtime_parity:parity,cases:[]});
+ write('game.json',{rules_version:2});
+ write('simulation.json',{rules_version:1});
+ const make=extra=>plan({...input,...extra},{repo,host:'codex'});
+ const fixed=make({}).criteria_files;
+ for(const file of ['vectors.json','game.json','simulation.json'])assert.ok(fixed.includes(file));
+ assert.throws(()=>make({runtime_parity:parity}),/DUPLICATE_RUNTIME_PARITY/);
+ for(const file of ['game.json','./game.json'])assert.throws(()=>make({scope:{paths:[file,'model.mjs']}}),/PARITY_SCOPE_CONFLICT/);
+ assert.throws(()=>make({allow_out_of_scope:['game.json']}),/PARITY_SCOPE_CONFLICT/);
+ const generated=make({scope:{paths:['simulation.json','model.mjs']}}).criteria_files;
+ assert.ok(generated.includes('game.json')&&!generated.includes('simulation.json'));
+});

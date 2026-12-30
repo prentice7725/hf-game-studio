@@ -104,7 +104,12 @@ function saveAudit(plan,json,issue){
 export function audit(mode,file){
  const root=fs.realpathSync(path.dirname(file));
  const source=name=>read(root,name);
- const json=name=>JSON.parse(source(name));
+ // Preserve wide integer IDs before Number rounding can merge adjacent saves.
+ const json=name=>JSON.parse(source(name),mode==='save'?(_key,value,context)=>{
+  if(typeof value!=='number'||Number.isSafeInteger(value)||Math.abs(value)<Number.MAX_SAFE_INTEGER)return value;
+  requireValid(/^-?\d+$/.test(context.source));
+  return BigInt(context.source);
+ }:undefined);
  const plan=json(path.basename(file)),issues=[];
  const issue=(item,code,count=1)=>issues.push({item,code,count});
  requireValid(plan.version===1&&['data','save'].includes(mode));

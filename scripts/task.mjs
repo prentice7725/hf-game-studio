@@ -450,8 +450,29 @@ function visualRule(input,kind,commands){
 }
 
 // 검사 기준 파일. 작업 범위 밖에 있어야 하고 verify에서 바뀌지 않았어야 한다. extra는 정적 검사의 설정 파일.
-export function criteriaFiles(input,kind,extra=[]){
- const parity=input.runtime_parity===undefined?[]:parityPaths(input.runtime_parity);
+export function criteriaFiles(input,kind,extra=[],repo){
+ let spec=input.runtime_parity;
+ const vectors=input.simulation?.vectors;
+ if(repo&&vectors){
+  const file=protectedFile(repo,vectors);
+  const nested=JSON.parse(fs.readFileSync(path.join(repo,file),'utf8'))?.runtime_parity;
+  if(nested!==undefined){
+   if(spec!==undefined)fail('DUPLICATE_RUNTIME_PARITY');
+   spec=nested;
+  }
+ }
+ const parity=spec===undefined?[]:parityPaths(spec);
+ if(repo&&parity.length){
+  const [reference,candidate]=parity;
+  const key=file=>{
+   const absolute=path.resolve(repo,file);
+   return process.platform==='win32'?absolute.toLowerCase():absolute;
+  };
+  const outputs=[...input.scope.paths,...(input.allow_out_of_scope??[])];
+  if(outputs.some(f=>key(f)===key(reference))||key(candidate)===key(reference)||
+     vectors&&[reference,candidate].some(f=>key(f)===key(vectors)))fail('RUNTIME_PARITY_SCOPE_CONFLICT');
+  for(const f of parity)if(fs.existsSync(path.join(repo,f)))protectedFile(repo,f);
+ }
  const files=[...parity.filter((f,i)=>i===0||!input.scope.paths.includes(f)),...(input.dotnet?.regression??[]),input.schema,input.simulation?.vectors,input.assets_manifest,...pipelineReferences(input.asset_pipeline),...extra];
  if(kind.verify==='screenshot')for(const shot of [input.screenshot].flat())files.push(shot?.baseline,shot?.steps);
  if(kind.verify==='dialogue')files.push(input.glossary??'design/glossary.md');
@@ -506,7 +527,7 @@ export function plan(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},base
  // 검사 기준 파일을 작업 범위에 넣으면 기준을 느슨하게 고쳐 통과시킬 수 있다. 새 인물·새 규격은 사용자와 상의해 따로 고친다.
  const st=staticPlan(input,kind,{repo});
  if(execution&&kind.pipeline&&!Object.values(execution.evidence).some(types=>types.includes('human')))fail('HUMAN_EVIDENCE_REQUIRED: 애셋 채택은 사용자 확인 필요');
- const criteria=criteriaFiles(input,kind,st.config);
+ const criteria=criteriaFiles(input,kind,st.config,repo);
  if(input.review_context!==undefined){
   validateReviewContext(repo,input.review_context,[...input.scope.paths,...(input.allow_out_of_scope??[])]);
   for(const name of input.review_context)if(!criteria.includes(name))criteria.push(name);
@@ -666,6 +687,15 @@ function readSnapshot(file){
 export function readState(taskId,env=process.env,repo){
  const file=stateFile(taskId,env,repo);
  return fs.existsSync(file)?readSnapshot(file):null;
+}
+// A CLI selection always names a project, even when the ID has no duplicates.
+export function projectTask(taskId,env,repo){
+ const state=readState(taskId,env,repo);
+ if(!state)fail('작업 기록 없음: '+taskId+' (게임 루트에서 실행하거나 --repo 지정)');
+ const key=ownerKey(repo);
+ if(!state.repo||state.task_id!==taskId||ownerKey(state.repo)!==key||state.project_key&&state.project_key!==key)
+  fail('TASK_PROJECT_MISMATCH: '+taskId);
+ return state;
 }
 export function writeState(state,env=process.env,{integration=false,create=false,previous=state}={}){
  const file=stateFile(state.task_id,env,state.repo);

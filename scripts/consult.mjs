@@ -43,7 +43,7 @@ import {assertFresh,registryFile} from './lib/source-registry.mjs';
 import {bindPng} from './lib/review-png.mjs';
 import {projectBundle,bundleSummary,bundleError} from './lib/review-bundle.mjs';
 import {checkSession} from './lib/session-access.mjs';
-import {readState,verificationIdentity,loadKinds,docDirectives,docContents,stateFile,homeDir} from './task.mjs';
+import {readState,verificationIdentity,loadKinds,docDirectives,docContents,projectTask,homeDir} from './task.mjs';
 import {approvedEvidence,evidenceSummary,stageVisual} from './lib/review-evidence.mjs';
 import {reusable,reviewAttempt,usage,limitReason} from './lib/review-cycle.mjs';
 import {checkSupplement,pairRequest} from './lib/review-pairs.mjs';
@@ -175,9 +175,8 @@ function guarded(repo,run,{git=gitOut}={}){
 // review --task: verify가 남긴 작업 기록에서 리뷰 입력을 읽는다. 수용 검사는 저장된 형태(문자열이나 인자 배열) 그대로 runChecks에 간다.
 export function reviewInputFromTask(taskId,{env=process.env,repo}={}){
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(taskId??''))fail(`task_id 형식이 아님: ${taskId}`);
- const file=stateFile(taskId,env,repo);
- if(!fs.existsSync(file))fail(`작업 기록 없음: ${file} (task.mjs start·verify를 먼저)`);
- const state=JSON.parse(fs.readFileSync(file,'utf8'));
+ const state=repo===undefined?readState(taskId,env):projectTask(taskId,env,repo);
+ if(!state)fail('작업 기록 없음: '+taskId+' (task.mjs start·verify를 먼저)');
  if(!state.verify?.ok)fail(`verify를 통과하지 않은 작업: ${taskId}. task.mjs verify가 통과한 뒤 리뷰할 것`);
  if(state.contract){
   if(state.plan.execution.review==='self')fail('SELF_REVIEW_REQUIRED: 현재 세션에서 관찰을 기록할 것');
@@ -237,9 +236,9 @@ function supplementContext(state,home,grant,parent){
 }
 
 // This command never constructs a provider request or approves a manifest.
-export function supplementBudget(cmd,task,parent,id,env=process.env){
+export function supplementBudget(cmd,task,parent,id,env=process.env,project){
  if(!['budget-request','budget-approve','budget-status'].includes(cmd)||!task||!parent)fail('SUPPLEMENT_PARENT_REQUIRED');
- const {taskState:state,repo}=reviewInputFromTask(task,{env});
+ const {taskState:state,repo}=reviewInputFromTask(task,{env,repo:project});
  if(!state||state.campaign||state.board||state.held||!state.verify?.ok||
     state.contract.plan_sha256!==planContract(state.plan))fail('STANDALONE_CARD_REQUIRED');
  const home=homeDir(env),grant=currentGrant(home,repo);
@@ -703,7 +702,7 @@ async function main(){
  if(cmd==='prepare'||cmd==='send'){
   const send=cmd==='send',dir=path.join(homeDir(),'prepared-reviews-v1');
   const keys=send?['certificate']:['task','reviewer','model','evidence','approve_evidence'];
-  if(a._.length||a.criteria.length||a.check.length||Object.keys(a).some(k=>!['_','criteria','check',...keys].includes(k)))fail('INVALID_PREPARED_REVIEW');
+  if(a._.length||a.criteria.length||a.check.length||Object.keys(a).some(k=>!['_','criteria','check','repo',...keys].includes(k)))fail('INVALID_PREPARED_REVIEW');
   if(send&&!/^[a-f0-9]{64}$/.test(a.certificate??''))fail('INVALID_REVIEW_CERTIFICATE');
   const file=id=>path.join(dir,id+'.json');
   // Only replay the local selectors. The live grant and a newly calculated
@@ -731,14 +730,14 @@ async function main(){
   return outcome.resume_args?0:2;
  }
  if(['budget-request','budget-approve','budget-status'].includes(cmd)){
-  if(a._.length||Object.keys(a).some(key=>!['_','criteria','check','task','supplement_of','approve_budget'].includes(key))||
+  if(a._.length||Object.keys(a).some(key=>!['_','criteria','check','repo','task','supplement_of','approve_budget'].includes(key))||
     a.criteria.length||a.check.length||Boolean(a.approve_budget)!==(cmd==='budget-approve'))fail('INVALID_SUPPLEMENT_BUDGET_ARGUMENTS');
-  console.log(JSON.stringify(supplementBudget(cmd,a.task,a.supplement_of,a.approve_budget),null,2));
+  console.log(JSON.stringify(supplementBudget(cmd,a.task,a.supplement_of,a.approve_budget,process.env,repo),null,2));
   return 0;
  }
  if(cmd==='bind-png'){
   if(!a.task||!a.index||!a.human||!a.technical)fail('bind-png --task ID --index PATH --human ACn --technical ACn [--confirm-integration DIGEST]');
-  const {taskState:state}=reviewInputFromTask(a.task);
+  const {taskState:state}=reviewInputFromTask(a.task,{repo});
   if(!state)fail('EXECUTION_REQUIRED');
   const home=homeDir(),grant=currentGrant(home,state.repo);
   checkSession(state,home,process.env,{working:true});
@@ -751,8 +750,8 @@ async function main(){
   if(cmd==='auto-review'&&!a.task)fail('TASK_REQUIRED');
   let input;
   if(a.task!==undefined){
-   if(a.base||a.repo||a.criteria.length||a.criteria_file||a.check.length)fail('--task는 저장소·기준 커밋·수용 기준·검사를 작업 기록에서 읽으므로 --repo·--base·--criteria·--check와 함께 쓰지 않음');
-   input=reviewInputFromTask(a.task);
+   if(a.base||a.criteria.length||a.criteria_file||a.check.length)fail('--task는 저장소·기준 커밋·수용 기준·검사를 작업 기록에서 읽으므로 --base·--criteria·--check와 함께 쓰지 않음');
+   input=reviewInputFromTask(a.task,{repo});
    if(!input.taskState&&!input.legacyState)fail('REVERIFY_REQUIRED');
    if(cmd==='auto-review'&&(!input.taskState||a.verification_id!==input.taskState.verify.id||
       !a.project_grant||a.project_grant!==currentGrant(homeDir(),input.repo)?.id))fail('PROJECT_REVIEW_BINDING_CHANGED');
