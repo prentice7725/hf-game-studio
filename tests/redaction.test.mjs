@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {measuredRedaction,redactText} from '../scripts/lib/redaction.mjs';
+import {measuredRedaction,redactText,redactPrompt,isSecretField} from '../scripts/lib/redaction.mjs';
 import {buildReviewBundle,bundleSummary,bundleError} from '../scripts/lib/review-bundle.mjs';
 
 test('assignments cannot consume adjacent lines or their separators',()=>{
@@ -117,4 +117,20 @@ test('S23 real Git context binds removed and added lines to their own version',t
  for(const value of ['old-value','new-value','old-body','new-body'])assert.ok(diff.stdout.includes(value));
  assert.equal(masked,diff.stdout.replace(/(?:old|new)-(?:value|body)/g,'[REDACTED:secret]'));
  assert.equal(redactText(masked),masked);
+});
+
+test('S34 credential names share boundaries in JSON, escaped source, YAML and patches',()=>{
+ for(const key of ['clientSecret','ClientSecret','dbPassword','_password','_clientSecret','myApiKey','DB_PASSWORD','dbAccessToken']){
+  assert.ok(isSecretField(key),key);
+  for(const raw of [JSON.stringify({[key]:'hidden'}),JSON.stringify({code:JSON.stringify({[key]:'hidden'})}),
+   key+' =\n  "hidden"','+'+key+' =\n+ "hidden"',key+': |\n  hidden','\\"'+key+'\\":\\"hidden\\"']){
+   const result=redactPrompt(raw);
+   assert.doesNotMatch(result,/hidden/,key);
+   assert.equal(result.split('\n').length,raw.split('\n').length);
+  }
+ }
+ for(const key of ['secretary','tokenCount','passwordHint','monkey','isSecretField','tokenizer']){
+  assert.equal(isSecretField(key),false);
+  assert.equal(redactText(key+' = "visible"'),key+' = "visible"');
+ }
 });

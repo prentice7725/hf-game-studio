@@ -480,6 +480,11 @@ test('S15 rerun must match the approved command identity even when all exit code
 
 test('S21 sensitive expressions are masked in source, patch and the actual review prompt',t=>{
  const samples=[
+ ['string clientSecret = "client-marker";','client-marker'],
+ ['string dbPassword = "db-marker";','db-marker'],
+ ['string _password = "field-marker";','field-marker'],
+ ['string serviceApiKey = "service-marker";','service-marker'],
+ ['string _accessToken = "access-marker";','access-marker'],
  ['api_key=abcdef0123456789 (expired)','abcdef0123456789'],
  ['password: SuperSecret99 (admin)','SuperSecret99'],
  ['password=hunter2x(abc)','hunter2x'],

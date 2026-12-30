@@ -84,14 +84,31 @@ export function matchesLfsPointer(id,digest,size){
  return blob(pointer,id.length)===id;
 }
 
-function inspectForms(repo,present,files,forms){
- const modes=new Map();
- for(const entry of git(repo,['ls-files','--stage','-z','--',...present]).toString().split('\0').filter(Boolean)){
-  const tab=entry.indexOf('\t');
-  if(!entry.slice(0,tab).endsWith(' 0'))throw Error('PUBLICATION_INDEX_CONFLICT');
-  modes.set(entry.slice(tab+1),entry.slice(0,6));
- }
+export function fileModes(repo,files){
+ const names=Object.keys(files),present=names.filter(name=>files[name]!==null);
+ if(!present.length)return Object.fromEntries(names.map(name=>[name,null]));
  const fileMode=git(repo,['config','--type=bool','--default=true','core.fileMode']).toString().trim()==='true';
+ const modes=new Map();
+ if(!fileMode){
+  const wanted=new Set(present);
+  const paths=present.join(' ').length<12000?present:[];
+  for(const entry of git(repo,['ls-files','--stage','-z','--',...paths]).toString().split('\0').filter(Boolean)){
+   const tab=entry.indexOf('\t'),name=entry.slice(tab+1);
+   if(!wanted.has(name))continue;
+   if(!entry.slice(0,tab).endsWith(' 0'))throw Error('PUBLICATION_INDEX_CONFLICT');
+   modes.set(name,entry.slice(0,6));
+  }
+ }
+ return Object.fromEntries(names.map(name=>{
+  if(files[name]===null)return [name,null];
+  const {stat}=source(repo,name);
+  const executable=fileMode?Boolean(stat.mode&0o100):modes.get(name)==='100755';
+  return [name,stat.isSymbolicLink()?'120000':executable?'100755':'100644'];
+ }));
+}
+
+function inspectForms(repo,present,files,forms){
+ const modes=fileModes(repo,Object.fromEntries(present.map(name=>[name,files[name]])));
  const length=git(repo,['rev-parse','--show-object-format']).toString().trim()==='sha256'?64:40;
  const regular=[];
  for(const name of present){
@@ -107,8 +124,7 @@ function inspectForms(repo,present,files,forms){
  for(const [i,name] of regular.entries()){
   const {bytes,stat}=original(repo,name,files[name]),id=ids[i];
   if(stat.isSymbolicLink()||id.length!==length||!/^[a-f0-9]+$/.test(id))throw Error('INVALID_GIT_FORMS');
-  const executable=fileMode?Boolean(stat.mode&0o100):modes.get(name)==='100755';
-  const mode=executable?'100755':'100644';
+  const mode=modes[name];
   if(lfs.has(name)&&bytes.length){
    forms[name]=matchesLfsPointer(id,files[name],bytes.length)?{mode,id,eol:false,lfs:true,size:bytes.length}:unknown('LFS_POINTER_MISMATCH');
   }else if(blob(bytes,length)===id)forms[name]={mode,id,eol:false};
@@ -138,13 +154,16 @@ export function gitForms(repo,files){
  return forms;
 }
 
+export function assertVerifiedForms(forms={}){
+ for(const [name,form] of Object.entries(forms)){
+  if(form?.unverified)throw Error('GIT_FORM_UNVERIFIED: '+name+' ('+form.reason+')');
+ }
+}
+
 export function assertStaged(repo,verify,commit){
  const files=verify.changed_hashes,names=Object.keys(files);
  const expected=verify.git_forms??gitForms(repo,files);
- for(const name of names){
-  const form=expected[name];
-  if(form?.unverified)throw Error('GIT_FORM_UNVERIFIED: '+name+' ('+form.reason+')');
- }
+ assertVerifiedForms(expected);
  const args=commit?['ls-tree','-z',commit]:['ls-files','--stage','-z'];
  const entries=new Map();
  for(const row of git(repo,[...args,'--',...names]).toString().split('\0').filter(Boolean)){

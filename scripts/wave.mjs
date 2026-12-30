@@ -19,6 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {processLock} from './lib/process-lock.mjs';
+import {assertVerifiedForms} from './lib/publication-proof.mjs';
 import {prepareLanding,withLanding} from './lib/landing.mjs';
 import {checkoutInfo,worktreeStatus} from './lib/git-state.mjs';
 import {checkSession,projectDir} from './lib/session-access.mjs';
@@ -366,6 +367,7 @@ function landLocked(files,{root:sourceRoot,shared,head:sourceHead},landingDir,{r
  if(head!==sourceHead)fail('LAND_BASE_CHANGED');
  // Compare the two trees once per starting revision, even for large asset batches.
  if(problems.length)fail('들이지 않음(본 트리는 그대로):\n'+problems.join('\n'));
+ for(const task of tasks)assertVerifiedForms(task.state.verify.git_forms);
  const transaction=prepareLanding(landingDir,root,head,tasks,git);
  const differences=new Map([[head,new Set()]]);
  for(const t of tasks){

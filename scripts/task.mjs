@@ -31,7 +31,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
-import {assertStaged,gitForms} from './lib/publication-proof.mjs';
+import {assertStaged,gitForms,fileModes} from './lib/publication-proof.mjs';
 import {worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
@@ -920,7 +920,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const targets=p.execution?.approvals;
  const pinned=targets&&contractHash(approvalInputs(repo,targets));
  const context=reuse?checkContext(repo,env):null;
- const prior=reuse?verificationIdentity(repo,{...state,verify:{base:base??state.head}},git):null;
+ const before=verificationInputs(repo,state,git,base??state.head);
  assertTools(repo,state?.tools_sha256);
  const static_results=checks(repo,p.static_commands,checkOptions(p,env,'static')),results=checks(repo,p.acceptance_commands,checkOptions(p,env,'acceptance'));
  assertTools(repo,state?.tools_sha256);
@@ -930,12 +930,12 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const errors=[];
  // 검사 기준 파일이 바뀌었으면 검사 통과는 의미가 없다.
  try{sharedCheck(repo,p.shared);}catch(e){errors.push(e.message);}
- const criteriaNow=hashFiles(repo,p.criteria_files);
+ const after=verificationInputs(repo,state,git,base??state.head);
+ if(before.digest!==after.digest)fail('VERIFICATION_INPUT_CHANGED: 검사 도중 작업 파일이나 기준이 변경됨. 변경을 확인한 뒤 verify를 다시 실행하세요.');
+ const {snapshot,changed,nowHash,criteria:criteriaNow,modes}=after;
  const criteriaChanged=p.criteria_files.filter(f=>criteriaNow[f]!==(state.criteria_before[f]??null));
  if(criteriaChanged.length)errors.push(`검사 기준 파일이 바뀜: ${criteriaChanged.join(', ')} (되돌리고, 기준을 고쳐야 하면 별도 작업으로)`);
  // 범위: 작업 전부터 바뀌어 있던 파일은 내용이 더 바뀌었을 때만 이 작업의 변경으로 본다.
- const snapshot=verificationSnapshot(repo,state,git,base??state.head);
- const {changed,nowHash}=changedFiles(repo,state,git,snapshot);
  const allowed=[...p.scope,...p.allow_out_of_scope];
  if(p.execution?.hybrid&&p.execution.review!=='cross_family'&&criticalPaths(changed,input))errors.push('HYBRID_RISK_CHANGED: 고위험 파일 변경, 새 계획과 교차 검토 필요');
  const outOfScope=changed.filter(f=>!inScope(f,allowed));
@@ -978,6 +978,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
  const previous=state.verify?.ok?state.verify:state.last_review_verification;
  state.verify={head:snapshot.head,...(assetProof?{asset_receipt:assetProof}:{}),at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ if(modes)state.verify.file_modes=modes;
  if(ok&&git===gitOut)state.verify.git_forms=gitForms(repo,state.verify.changed_hashes);
  state.verify.check_results=[...static_results,...results];
  state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
@@ -986,13 +987,13 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
   if(ok){
    delete state.last_review_verification;
    if(previous?.id===state.verify.id&&previous.review_reuse)state.verify.review_reuse=previous.review_reuse;
-   else if(reuse&&previous?.id&&prior===state.verify.id&&
+   else if(reuse&&previous?.id&&
      checkOnlyChange(state,previous,nowHash,files=>verificationDigest(state,snapshot.head,files,criteriaNow))){
     try{reuseReview(state,previous,homeDir(env),git,env);}
     catch(e){state.verify.reuse_held=/^[A-Z_]+$/.test(e.message)?e.message:'REVIEW_REUSE_UNAVAILABLE';}
    }
   }
-  if(ok&&reuse&&context&&prior===state.verify.id&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
+  if(ok&&reuse&&context&&context===checkContext(repo,env))state.verify.receipt=receipt(state,context);
  }
  const preflight=review&&state.contract&&ok?{
   ...(state.verify.review_reuse?{review_reuse:{from:state.verify.review_reuse.from,observations:state.verify.review_reuse.observations,png_count:state.verify.review_reuse.png_count??0}}:{}),
@@ -1039,10 +1040,19 @@ function verificationSnapshot(repo,state,git,reviewBase=state.verify?.base){
  }
  return snapshot;
 }
+function verificationInputs(repo,state,git,base){
+ const snapshot=verificationSnapshot(repo,state,git,base);
+ const {changed,nowHash}=changedFiles(repo,state,git,snapshot);
+ const criteria=hashFiles(repo,state.plan.criteria_files);
+ const modes=git===gitOut?fileModes(repo,nowHash):undefined;
+ const digest=contractHash({head:snapshot.head,branch:snapshot.branch,changed,nowHash,criteria,modes});
+ return {snapshot,changed,nowHash,criteria,modes,digest};
+}
+
 function verificationDigest(state,head,files,criteria){
  const targets=state.plan.execution?.approvals;
  const inputs=targets?approvalInputs(state.repo,targets):undefined;
- return contractHash({head,...(state.tools_sha256?{tools:state.tools_sha256}:{}),...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
+ return contractHash({head,...(state.verify.file_modes?{file_modes:state.verify.file_modes}:{}),...(state.tools_sha256?{tools:state.tools_sha256}:{}),...(state.verify.asset_receipt?{asset:state.verify.asset_receipt.digest}:{}),base:state.verify.base,plan:(state.contract??state.baseline_contract).plan_sha256,files,criteria,...(targets?{inputs}:{})});
 }
 // Only completion may recognize the immediate publication of a verified tree.
 // Calls, evidence registration and integration permissions keep strict HEAD binding.
@@ -1076,6 +1086,13 @@ function identity(repo,state,git,publication){
  if(state.verify?.asset_receipt&&!receiptCurrent(state.verify.asset_receipt,repo))return null;
  const current=verificationSnapshot(repo,state,git);
  const {changed,nowHash}=changedFiles(repo,state,git,current);
+ // Keep the original digest for prior receipts, checking any recorded modes in place.
+ if(state.verify.file_modes){
+  if(contractHash(fileModes(repo,nowHash))!==contractHash(state.verify.file_modes))return null;
+ }else if(state.verify.git_forms){
+  const modes=fileModes(repo,nowHash);
+  if(Object.entries(state.verify.git_forms).some(([name,form])=>form?.mode&&form.mode!==modes[name]))return null;
+ }
  if(state.review_receipts&&state.verify.id){
   const hashes=Object.fromEntries(changed.map(f=>[f,nowHash[f]??null]));
   if(contractHash(hashes)!==contractHash(state.verify.changed_hashes)||

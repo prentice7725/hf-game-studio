@@ -1,3 +1,4 @@
+import {contractHash} from '../scripts/lib/execution.mjs';
 import {sha,assertStaged} from '../scripts/lib/publication-proof.mjs';
 import {milestoneStatus} from '../scripts/milestone.mjs';
 import {sealReview} from '../scripts/lib/review-receipt.mjs';
@@ -630,4 +631,98 @@ test('publication keeps local verification when a filter cannot be verified, blo
  const row=publish();
  assert.equal(row.reason,'GIT_FORM_UNVERIFIED');
  assert.deepEqual(row.unverified,[{path:name,reason:'UNVERIFIED_GIT_CONVERSION'}]);
+});
+
+test('S35 a later passing check cannot certify bytes it rewrote after the first check',()=>{
+ for(const contract of [false,true]){
+  const a=setup('late'+contract),x=card('late'+contract,contract);
+  const target=path.join(a.repo,'src/new.txt');
+  const commands=[
+   ['node','-e',"process.exit(require('fs').readFileSync('src/new.txt','utf8')==='ok'?0:1)"],
+   ['node','-e',"if(require('fs').existsSync('src/new.txt'))require('fs').writeFileSync('src/new.txt','bad')"]
+  ];
+  x.acceptance_commands=commands;
+  x.acceptance_map={AC1:commands};
+  const {file}=start(x,a);
+  fs.writeFileSync(target,'ok');
+  const prior=fs.readFileSync(file);
+  assert.throws(()=>verify(x,a),/VERIFICATION_INPUT_CHANGED/);
+  assert.equal(fs.readFileSync(target,'utf8'),'bad');
+  assert.deepEqual(fs.readFileSync(file),prior);
+  assert.equal(readState(x.task_id,a.env,a.repo).verify?.ok,undefined);
+ }
+});
+
+test('S36 executable index changes invalidate approval and v0.8.0 records remain readable',()=>{
+ const a=setup('mode-binding'),x=card('mode-binding',true);
+ git(a.repo,'config','core.fileMode','false');
+ x.success_criteria.push('AC2: user confirms');
+ x.execution.evidence={AC2:['human']};
+ const {file}=start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ const id=verify(x,a).verification_id;
+ recordEvidence(x,{...a,record:selfReview});
+ recordEvidence(x,{...a,record:{type:'human',ac:'AC2',by:'user',decision:'confirmed',observation:'approved'}});
+ const saved=fs.readFileSync(file),state=JSON.parse(saved);
+ assert.equal(state.verify.file_modes['src/new.txt'],'100644');
+ assert.equal(finish(x,a).status,'DONE');
+ // Restore a synthetic pre-mode receipt and its corresponding evidence IDs.
+ delete state.verify.file_modes;
+ const v=state.verify;
+ const oldId=contractHash({head:v.head,tools:state.tools_sha256,base:v.base,plan:state.contract.plan_sha256,files:v.changed_hashes,criteria:state.criteria_before});
+ const legacy=JSON.stringify(state).replaceAll(id,oldId);
+ fs.writeFileSync(file,legacy);
+ assert.equal(finish(x,a).status,'DONE');
+ assert.equal(fs.readFileSync(file,'utf8'),legacy);
+ git(a.repo,'add','src/new.txt');
+ git(a.repo,'update-index','--chmod=+x','src/new.txt');
+ assert.equal(finish(x,a).done,false);
+ fs.writeFileSync(file,saved);
+ assert.equal(finish(x,a).done,false);
+ const next=verify(x,a);
+ assert.equal(next.ok,true);
+ assert.notEqual(next.verification_id,id);
+ assert.equal(finish(x,a).done,false);
+});
+
+test('S36 unverified Git conversion permits local finish but never a plain wave copy',()=>{
+ const a=setup('filter-wave'),x=card('filter-wave',true);
+ fs.writeFileSync(path.join(a.repo,'.gitattributes'),'src/new.txt filter=demo\n');
+ git(a.repo,'config','filter.demo.clean','sed s/hello/goodbye/');
+ git(a.repo,'add','.gitattributes');
+ git(a.repo,'commit','-qm','attributes');
+ const file=path.join(a.env.HFGS_HOME,'filter.json');
+ fs.writeFileSync(file,JSON.stringify(x));
+ open([file],a);
+ const b={...a,repo:worktreePath(a.repo,x.task_id,a.env)};
+ start(x,b);
+ fs.writeFileSync(path.join(b.repo,'src/new.txt'),'hello\n');
+ assert.equal(verify(x,b).ok,true);
+ assert.equal(readState(x.task_id,a.env,b.repo).verify.git_forms['src/new.txt'].unverified,true);
+ recordEvidence(x,{...b,record:selfReview});
+ assert.equal(finish(x,b).status,'DONE');
+ assert.throws(()=>land([file],a),/GIT_FORM_UNVERIFIED/);
+ assert.equal(fs.existsSync(path.join(a.repo,'src/new.txt')),false);
+});
+
+test('S36 identical bytes cannot replace a verified link with a regular file',t=>{
+ const a=setup('mode-link'),x=card('mode-link',true);
+ git(a.repo,'config','core.symlinks','true');
+ const name='src/link',file=path.join(a.repo,name);
+ x.scope.paths.push(name);
+ start(x,a);
+ fs.writeFileSync(path.join(a.repo,'src/new.txt'),'ok');
+ try{fs.symlinkSync('absent',file,'file');}
+ catch(e){if(process.platform==='win32'&&e.code==='EPERM')return t.skip('Windows symlink privilege unavailable');throw e;}
+ const original=verify(x,a);
+ assert.equal(original.ok,true);
+ recordEvidence(x,{...a,record:selfReview});
+ assert.equal(finish(x,a).done,true);
+ fs.unlinkSync(file);
+ fs.writeFileSync(file,'absent');
+ assert.equal(finish(x,a).done,false);
+ const next=verify(x,a);
+ assert.equal(next.ok,true);
+ assert.notEqual(next.verification_id,original.verification_id);
+ assert.equal(finish(x,a).done,false);
 });

@@ -30,7 +30,7 @@ node "$HFGS/scripts/task.mjs" resume "$taskFile" --repo "$REPO" --json
 단독 계약 작업의 검증본을 그대로 커밋했다면 `verify`를 반복하기 전에 `finish`를 실행한다. 성공하면 원래 검증 ID와 함께 `publication.verified_head`와 `publication.head`가 표시된다. 이 판정은 본 트리 선행 작업 확인에도 쓰인다.
 
 - 시작 전과 커밋 후 작업 트리가 깨끗하고, 검증 당시 HEAD를 유일한 부모로 둔 일반 커밋 한 개만 허용한다. 이전 기록에 검증 시점 HEAD가 없으면 시작 커밋으로만 대조한다.
-- 파일 범위와 내용, 검사 기준, 도구 및 승인 근거를 다시 확인한다. 추가 커밋, 일반 파일의 실행 권한 변경, 심볼릭 링크, 캠페인·작업표 통합에는 이 예외가 적용되지 않는다.
+- 파일 범위와 내용, 검사 기준, 도구 및 승인 근거를 다시 확인한다. Git 저장 형태를 기록한 검증본은 커밋의 모드와 객체까지 대조한다. 심볼릭 링크는 모드 120000과 링크 대상 문자열이 일치해야 한다. 추가 커밋, 검증 후 모드 변경, 캠페인·작업표 통합에는 이 예외가 적용되지 않는다.
 - 미결 승인과 검토 의무는 유지된다. 새 증거 등록·전송에는 이전 검증 ID를 사용할 수 없다. 새로 검증하면 변경된 HEAD에 따라 새 ID가 발급될 수 있다.
 
 ### 팀 실행과 위임이 남은 경우
@@ -84,7 +84,7 @@ STUDIO 작업에서 검사를 먼저 마쳤다면 `finish`의 `studio_command`�
 기존 작업 JSON에 `execution: {"version":1,"mode":"DIRECT","review":"self","evidence":{"AC2":["visual"]}}`을 추가하면 단독 실행을 선택한다. STANDARD도 지원한다. 작업별 팀 계획과 별도 writer 생성은 생략된다. 프로젝트의 선택 파일 `design/execution.json`에 `{"minimum_review":"independent"}`처럼 최소 검토 수준을 정할 수 있다. 명시적인 모델 허용 목록은 운영 환경의 `HFGS_DIRECTOR_ALLOWLIST`에 실제 모델 ID를 쉼표로 지정한다.
 
 - 수용 기준은 자동 검사 연결 또는 증거 유형이 있어야 한다. start 이후 계약이나 보호 기준 파일이 변경되면 원래 작업 기록을 유지하며 검사 전에 차이를 보고한다.
-- `task.mjs verify TASK.json --repo GAME`으로 자동 검사와 변경 범위를 검증한다.
+- `task.mjs verify TASK.json --repo GAME`으로 자동 검사와 변경 범위를 검증한다. 검사 전후의 HEAD, 브랜치, 변경 파일 내용·모드 또는 검사 기준이 달라지면 `VERIFICATION_INPUT_CHANGED`로 중단하고 기존 기록을 보존한다. 생성 파일은 검증 전에 준비하고 변경을 확인한 뒤 다시 검증한다. 새 검증 ID에는 파일 모드가 포함된다. 이전 기록은 원래 ID와 기록된 모드를 대조한다.
 - `task.mjs evidence TASK.json --repo GAME --record OBSERVATION.json`으로 현재 검증본에 관찰을 연결한다. visual은 ac, type, by(lead), build, scene, inputs, viewport, file, observation, decision(confirmed/rejected)을 적는다. playtest는 viewport 대신 expected와 actual도 적는다. human은 by(user), decision(confirmed/rejected), observation과 실제 응답을 기록한다. self_review는 by(lead), observation, boundaries, risks를 적는다.
 - `task.mjs finish TASK.json --repo GAME`이 DONE(0), FAILED(1), BLOCKED(2), PENDING(3)을 계산한다. 결과가 바뀌면 다시 verify하고 오래된 관찰을 갱신한다. independent/cross_family 검토는 명시적으로 승인된 별도 경로를 통해 `consult.mjs review --task TASK_ID --reviewer ...`로 진행한다.
 - v1 작업 계약이나 검사 기준을 바꿔야 하면 변경 사유를 남기고 새 task_id를 사용한다. 동일 계약의 --restart는 시작 시점의 커밋과 변경 파일, 검사 기준 상태가 복원된 경우에 허용된다.
