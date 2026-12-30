@@ -1,8 +1,11 @@
 import {isIP} from 'node:net';
 
 const placeholder=kind=>`[REDACTED:${kind}]`;
-const fieldName=/(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)/i;
-const SECRET_FIELD=new RegExp("^(?:[\\w.-]+[_-])?"+fieldName.source+"$","i");
+// Share word boundaries across JSON keys, assignments, continuations and diff lines.
+// The final component may start after a separator or at a camel/Pascal case boundary.
+const fieldName=/(?:password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|private[_-]?key)/i;
+const credential=String.raw`(?:[\w.-]*[_-]|[\w.-]+(?=(?-i:[A-Z])))?`+fieldName.source;
+const SECRET_FIELD=new RegExp('^'+credential+'$','i');
 export const isSecretField=key=>SECRET_FIELD.test(key);
 // 경로·식별자 필드는 가리면 뜻이 사라지므로, 여기에 비밀값이 섞이면 가리지 않고 실패시킨다.
 const CONTROL_FIELD=new Set(['task_id','repo_root','id','file','files','paths']);
@@ -63,7 +66,7 @@ function maskText(text,counts,placeholder){
  return text;
 }
 
-const credentialName=new RegExp("\\b(?:[\\w.-]{1,64}[_-])?"+fieldName.source+"\\b","i");
+const credentialName=new RegExp("\\b"+credential+"\\b","i");
 const literal=/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/;
 const reverseComparison=new RegExp(literal.source+"(?=\\s*[!=]==?\\s*"+credentialName.source+")","gi");
 // The ordinary assignment scanner stays line-local. Only an empty binding
@@ -106,7 +109,8 @@ function redactLines(text,counts,placeholder){
 
 function redactLine(text,counts,placeholder){
  // Quoted JSON/shell/diff assignments, including spaces inside quoted passwords.
- text=text.replace(/(\\"(?:[\w.-]{1,64}[_-])?(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization)\\"\s*:\s*\\")[\s\S]*?(\\")/gi,(m,p,end)=>{
+ text=text.replace(/(\\"([\w.-]+)\\"\s*:\s*\\")[\s\S]*?(\\")/gi,(m,p,key,end)=>{
+  if(!isSecretField(key))return m;
   counts.secret=(counts.secret??0)+1;return p+placeholder('secret')+end;
  });
  // Only keep unquoted, unambiguous reads. A credential can itself look
