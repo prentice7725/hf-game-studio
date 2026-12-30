@@ -103,7 +103,7 @@ export const LARGE_DOC_BYTES=40*1024;
 export {homeDir};
 // Keep the original path for the first owner. A second checkout gets its own
 // record; worktrees sharing a Git common directory belong to one project.
-function ownerKey(repo){
+export function ownerKey(repo){
  const root=path.resolve(repo);
  try{
   const git=path.join(root,'.git');
@@ -153,7 +153,8 @@ const str=v=>typeof v==='string'&&v.trim().length>0;
 // 검사 하나의 시간 제한(분). 작업 파일의 check_timeout_minutes로 리드가 작업마다 정한다(없으면 10분).
 // 긴 플레이테스트나 내보내기처럼 원래 오래 걸리는 검사는 늘리고, 금방 끝나야 할 검사는 줄여 멈춘 검사를 일찍 드러낸다.
 export const CHECK_TIMEOUT_MINUTES={min:1,max:120,default:CHECK_TIMEOUT_MS/60000};
-const checkOptions=p=>({timeoutMs:(p.check_timeout_minutes??CHECK_TIMEOUT_MINUTES.default)*60*1000});
+const checkOptions=(p,env,phase)=>({
+ ...(env?{activity:{home:homeDir(env),task_id:p.task_id,phase}}:{}),timeoutMs:(p.check_timeout_minutes??CHECK_TIMEOUT_MINUTES.default)*60*1000});
 
 import {sections} from './lib/markdown.mjs';
 export {sections};
@@ -682,9 +683,9 @@ function archive(state,env){
 }
 
 // Shared by real starts and isolated registration checks.
-export function baselineChecks({repo,input,p,checks=runChecks,git=gitOut,dirty=[],dirtyBefore={},criteriaBefore,warn=()=>{}}){
+export function baselineChecks({repo,input,p,env,checks=runChecks,git=gitOut,dirty=[],dirtyBefore={},criteriaBefore,warn=()=>{}}){
  const list=xs=>xs.slice(0,5).join(", ");
- const staticBase=checks(repo,p.static_commands,checkOptions(p));
+ const staticBase=checks(repo,p.static_commands,checkOptions(p,env,'static'));
  const tail=r=>r.output_tail.split('\n').slice(-5).join('\n    ');
  const staticBad=staticBase.filter(broken);
  if(staticBad.length)fail(`STATIC_BROKEN: 정적 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${staticBad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${tail(r)}`).join('\n')}`);
@@ -696,7 +697,7 @@ export function baselineChecks({repo,input,p,checks=runChecks,git=gitOut,dirty=[
   const touched=[...new Set([...after,...dirty])].filter(f=>(dirtyBefore[f]??undefined)!==(afterHash[f]??undefined));
   if(touched.length)fail(`STATIC_DIRTY: 정적 검사가 파일을 바꿈(${list(touched)}). 자동 수정(--fix 등)이 아니라 확인만 하는 명령을 적을 것`);
  }
- const baseline=checks(repo,p.acceptance_commands,checkOptions(p));
+ const baseline=checks(repo,p.acceptance_commands,checkOptions(p,env,'acceptance'));
  // 돌릴 수 없는 검사(exit 2 등)는 작업 결과와 상관없이 실패하므로 red가 아니다. 작업 전에 고칠 것.
  const bad=baseline.filter(broken);
  if(bad.length)fail(`ACCEPTANCE_BROKEN: 수용 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${bad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${r.output_tail.split('\n').slice(-3).join('\n    ')}`).join('\n')}`);
@@ -767,7 +768,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.contract&&restart&&(old.head!==initial.head||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
   fail('PLAN_CHANGED: v1 재시작은 기존 기준선과 파일 상태를 복원한 뒤 가능. 새 기준이 필요하면 사유를 기록하고 새 task_id로 시작');
  // 정적 검사는 수용 검사보다 먼저, 손대기 전 트리에서 모두 통과해야 한다. 원래 있던 위반을 눈감아 주는 기준선은 두지 않는다.
- const {staticBase,baseline,red,green}=baselineChecks({repo,input,p,checks,git,dirty,dirtyBefore,criteriaBefore,warn});
+ const {staticBase,baseline,red,green}=baselineChecks({repo,input,p,env,checks,git,dirty,dirtyBefore,criteriaBefore,warn});
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
  const binding=old?.campaign??campaign;
  const final=workerBase?worktreeStatus(repo,git):null;
@@ -847,7 +848,7 @@ export function check(input,{repo=process.cwd(),integrationPreview=false,root=ST
  sharedCheck(repo,p.shared);
  // 정적 검사가 실패해도 수용 검사는 돌려 결과를 함께 보여 준다.
  assertTools(repo,state?.tools_sha256);
- const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ const static_results=checks(repo,p.static_commands,checkOptions(p,env,'static')),results=checks(repo,p.acceptance_commands,checkOptions(p,env,'acceptance'));
  assertTools(repo,state?.tools_sha256);
  return {plan:p,static_results,results,usage:{checks_ms:checksDuration([...static_results,...results])},ok:static_results.every(passed)&&results.every(passed)};
 }
@@ -912,7 +913,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  const context=reuse?checkContext(repo,env):null;
  const prior=reuse?verificationIdentity(repo,{...state,verify:{base:base??state.head}},git):null;
  assertTools(repo,state?.tools_sha256);
- const static_results=checks(repo,p.static_commands,checkOptions(p)),results=checks(repo,p.acceptance_commands,checkOptions(p));
+ const static_results=checks(repo,p.static_commands,checkOptions(p,env,'static')),results=checks(repo,p.acceptance_commands,checkOptions(p,env,'acceptance'));
  assertTools(repo,state?.tools_sha256);
  if(targets&&contractHash(approvalInputs(repo,targets))!==pinned)fail('APPROVAL_INPUT_CHANGED_DURING_CHECKS');
  const static_failed=static_results.filter(r=>!passed(r)).map(r=>r.command);

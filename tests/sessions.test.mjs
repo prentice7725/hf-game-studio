@@ -1,3 +1,4 @@
+import {dashboard} from '../scripts/dashboard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -79,6 +80,12 @@ test('separate CLI processes join by role, coordinate without director and integ
  await run(2,'note','밸런스','가격표 대기');
  assert.equal((await run(3,'status')).notes[0].message,'가격표 대기');
  await run(2,'ask',save('ask',[{task_id:'art',id:'palette',text:'색상?'}]));
+ const snapshot=dashboard({repo,env:env(1)});
+ assert.deepEqual(snapshot.warnings,[]);
+ assert.equal(snapshot.decisions,1);
+ assert.deepEqual(snapshot.rows.find(r=>r.id==='gallery').waits,['art']);
+ assert.deepEqual(snapshot.rows.find(r=>r.id==='art').scope,['art.txt']);
+ assert.equal(dashboard({repo,env:env(3)}).rows.find(r=>r.id==='art').restricted,true);
  const answer=save('answer',[{id:'palette',text:'blue'}]);
  await assert.rejects(run(3,'answer',answer),/SESSION_NOT_ASSIGNED/);
  complete(3,y);
@@ -138,7 +145,7 @@ test('a racing join has one winner and overlapping paths cannot dispatch across 
 });
 
 test('handoff does not replenish an approved external call budget',async t=>{
- const {approve,run,env,home,save,tasks,config}=fixture(t);
+ const {approve,run,env,home,save,tasks,config,repo}=fixture(t);
  const campaign=JSON.parse(fs.readFileSync(config.run,'utf8'));
  campaign.budget.calls=1;
  campaign.phases[0].calls=1;
@@ -152,6 +159,9 @@ test('handoff does not replenish an approved external call budget',async t=>{
  await run(2,'leave');
  const board=await run(3,'join','아트');
  assert.equal(board.spent,1);
+ const panel=dashboard({repo,env:env(1)});
+ assert.equal(panel.spent,1);
+ assert.equal(panel.remaining,0);
  assert.equal(board.jobs.find(j=>j.task_id==='art').remaining,0);
  await run(3,'next');
  assert.throws(()=>reserveStudioCall(task,home,env(3)),/BUDGET_EXHAUSTED/);

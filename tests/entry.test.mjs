@@ -26,7 +26,7 @@ test('링크 경로로 실행해도 CLI가 돈다(사용법 오류를 낸다)',t
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const link=path.join(dir,'hf-game-studio');
  fs.symlinkSync(ROOT,link,process.platform==='win32'?'junction':'dir');
- for(const f of ['scripts/task.mjs','tools/check-structure.mjs']){
+ for(const f of ['scripts/task.mjs','tools/check-structure.mjs','tools/visual-regression.mjs']){
   const r=spawnSync(process.execPath,[path.join(link,f)],{encoding:'utf8'});
   assert.notEqual(r.status,0,`${f}: 링크로 실행하면 아무것도 안 하고 0으로 끝남`);
   assert.match(r.stderr,/사용법/,f);

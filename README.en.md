@@ -109,6 +109,8 @@ With [Parallel Studio](docs/lead/persistent.md) (Korean), approve scope, budget,
 | `/gs-ui-review` | Input flow and recovery |
 | `/gs-playtest` | Player choices and retry behavior |
 | `/gs-consistency` | Trace rules from design to runtime |
+| `/gs-save-audit` | Save migration, recovery and duplicate rewards |
+| `/gs-data-audit` | Data schemas, references and hardcoded values |
 | `/gs-asset-audit` | Asset specs, references and provenance |
 | `/gs-research` | Looks up, with sources, how similar games solved the problem |
 | `/gs-experiment` | Turns one question into an experiment card: hypothesis, what would prove it wrong, and measures, all written before building |

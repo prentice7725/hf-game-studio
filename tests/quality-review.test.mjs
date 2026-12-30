@@ -10,7 +10,7 @@ import {dispatch} from '../scripts/studio.mjs';
 import {resolveReport} from '../scripts/lib/studio-report.mjs';
 import {summarize} from '../tools/quality-review.mjs';
 
-const roles=['gs-visual-review','gs-ui-review','gs-playtest','gs-consistency','gs-asset-audit'];
+const roles=['gs-visual-review','gs-ui-review','gs-playtest','gs-consistency','gs-asset-audit','gs-save-audit','gs-data-audit'];
 const row=id=>({id,status:'pass',expected:'20',observed:'20',evidence:'test.log:4',next:'경계값 재현'});
 const input={task_id:'audit',kind:'code',objective:'Check capacity',scope:{paths:['bag.js']},success_criteria:['AC1: capacity'],context_docs:[],
  team:{pool:['codex'],deputies:0,specialists:roles.map(role=>({role}))}};
@@ -53,7 +53,7 @@ test('팀이 스킬별 지침과 스키마를 받고 미확인·실패를 통과
   return {result:{deliverable:'audit',criteria:['AC1'],risks:[],checks}};
  }});
  assert.deepEqual(report.pending,[]);
- assert.equal(report.reviews.length,5);
+ assert.equal(report.reviews.length,roles.length);
  assert.deepEqual(report.reviews[2],{id:'S3',role:'gs-playtest',status:'fail',failed:['choice'],unknown:['loop']});
  const decisions=report.reviews.map(r=>r.id+'=accept:검토 완료');
  assert.throws(()=>resolveReport(report,decisions),/재검사/);
@@ -63,6 +63,6 @@ test('팀이 스킬별 지침과 스키마를 받고 미확인·실패를 통과
 
 test('누락된 검토는 전문가 호출 실패로 분류하고 알 수 없는 영역은 거절한다',async()=>{
  const report=await dispatch(state,{...mock,invoke:async()=>({result:{deliverable:'ok',criteria:[],risks:[]}})});
- assert.equal(report.pending.length,5);
+ assert.equal(report.pending.length,roles.length);
  assert.throws(()=>summarize('gs-other',[]));
 });

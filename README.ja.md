@@ -109,6 +109,8 @@ node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジト
 | `/gs-ui-review` | 操作導線とエラー復帰 |
 | `/gs-playtest` | 選択と再挑戦の再現 |
 | `/gs-consistency` | 仕様・データ・実装・実行結果の照合 |
+| `/gs-save-audit` | セーブ移行・復元・報酬の重複確認 |
+| `/gs-data-audit` | スキーマ・参照・固定値の確認 |
 | `/gs-asset-audit` | 素材の規格・参照先・出所の監査 |
 | `/gs-research` | 似たゲームがその問題をどう解いたかを出典付きで調べる |
 | `/gs-experiment` | 一つの問いを実験カードにする: 仮説、間違いとみなす条件、測定を作る前に書く |

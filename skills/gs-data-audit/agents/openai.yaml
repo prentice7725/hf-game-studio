@@ -1,0 +1,4 @@
+interface:
+  display_name: "게임 데이터 감사"
+  short_description: "데이터 스키마와 ID, 테이블 간 참조 및 하드코딩 수치를 확인한다."
+  default_prompt: "$gs-data-audit 게임 테이블과 스키마, 코드에 남은 고정값을 점검해 줘."
