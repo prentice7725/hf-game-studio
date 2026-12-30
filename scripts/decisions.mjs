@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
+import {decisionRows} from './lib/decision-csv.mjs';
 import {resolveRef,localPath,normalize,sha} from './lib/source-registry.mjs';
 
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
@@ -31,11 +32,14 @@ function impact(repo,item){
 
 export function decisions({repo=process.cwd(),id}={}){
  const config=JSON.parse(load(repo,'design/decisions.json'));
- check(exact(config,['version','decisions'])&&config.version===1&&list(config.decisions),'INVALID_DECISION_REGISTRY');
+ check(exact(config,['version','decisions','csv'])&&config.version===1&&list(config.decisions),'INVALID_DECISION_REGISTRY');
+ const csv=config.csv===undefined?null:decisionRows(load(repo,config.csv));
  const seen=new Set(),replaced=new Map();
  for(const d of config.decisions){
-  check(exact(d,['id','title','state','source','supersedes','impacts'])&&exact(d.source,['ref','version','sha256'])&&
-   text(d.id)&&/^DEC-\d{4,}$/.test(d.id)&&!seen.has(d.id)&&text(d.title)&&
+  check(exact(d,['id','title','state','source','supersedes','impacts','csv_id','csv_sha256'])&&exact(d.source,['ref','version','sha256'])&&
+   text(d.id)&&/^DEC-\d{4,}$/.test(d.id)&&!seen.has(d.id)&&
+   (d.csv_id===undefined?text(d.title)&&d.csv_sha256===undefined:
+    csv?.has(d.csv_id)&&d.title===undefined&&digest(d.csv_sha256))&&
    ['adopted','retired','deferred'].includes(d.state)&&text(d.source?.ref)&&list(d.impacts)&&
    (d.source.sha256===undefined||digest(d.source.sha256))&&
    (d.source.version===undefined||text(d.source.version)),'INVALID_DECISION');
@@ -48,10 +52,12 @@ export function decisions({repo=process.cwd(),id}={}){
  check(id===undefined||seen.has(id),'UNKNOWN_DECISION');
  const rows=config.decisions.filter(d=>!id||d.id===id).map(d=>{
   const {title,state,source,supersedes}=d;
-  const base={id:d.id,title,state,supersedes};
+  const entry=csv?.get(d.csv_id);
+  const base={id:d.id,title:entry?.title??title,state,supersedes,
+   ...(entry?{csv_id:d.csv_id,csv_changed:entry.csv_sha256!==d.csv_sha256}:{})};
   if(replaced.has(d.id))return {...base,status:'SUPERSEDED',replaced_by:replaced.get(d.id)};
   const info=resolveRef(repo,{ref:source.ref});
-  const current=info.status==='verified'&&info.sha256===source.sha256&&info.version===source.version;
+  const current=!base.csv_changed&&info.status==='verified'&&info.sha256===source.sha256&&info.version===source.version;
   const design={ref:info.ref,section:info.section,version:info.version,sha256:info.sha256,
    status:current?'UPDATED':info.state==='CURRENT'?'REVIEW_REQUIRED':info.state};
   const impacts=d.impacts.map(item=>impact(repo,item));
@@ -65,15 +71,20 @@ export function decisions({repo=process.cwd(),id}={}){
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const {values,positionals:[cmd,...extra]}=parseArgs({allowPositionals:true,options:{
-   repo:{type:'string'},id:{type:'string'},json:{type:'boolean'}}});
-  check(!extra.length&&['status','check'].includes(cmd),'decisions.mjs status|check [--repo DIR] [--id DEC-0042] [--json]');
-  const report=decisions(values);
-  if(values.json)console.log(JSON.stringify(report,null,2));
-  else for(const d of report.decisions){
-   console.log(d.id,d.state,d.title,d.status,d.replaced_by??'');
-   if(d.design)console.log('  Design',d.design.section,d.design.status);
-   for(const item of d.impacts??[])console.log(' ',item.area,item.status,item.file);
+   csv:{type:'string'},repo:{type:'string'},id:{type:'string'},json:{type:'boolean'}}});
+  if(cmd==='import'&&!extra.length&&values.csv){
+   const rows=decisionRows(load(values.repo??process.cwd(),values.csv));
+   console.log(JSON.stringify({csv:values.csv,rows:[...rows.values()]},null,2));
+  }else{
+   check(!values.csv&&!extra.length&&['status','check'].includes(cmd),'decisions.mjs status|check [--repo DIR] [--id DEC-0042] [--json] | import --csv FILE');
+   const report=decisions(values);
+   if(values.json)console.log(JSON.stringify(report,null,2));
+   else for(const d of report.decisions){
+    console.log(d.id,d.state,d.title,d.status,d.replaced_by??'');
+    if(d.design)console.log('  Design',d.design.section,d.design.status);
+    for(const item of d.impacts??[])console.log(' ',item.area,item.status,item.file);
+   }
+   if(cmd==='check'&&!report.ok)process.exitCode=1;
   }
-  if(cmd==='check'&&!report.ok)process.exitCode=1;
  }catch(e){console.error(/^(SOT_|INVALID_|UNKNOWN_|decisions\.mjs)/.test(e.message)?e.message:'DECISION_READ_FAILED');process.exitCode=2;}
 }

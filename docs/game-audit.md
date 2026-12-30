@@ -9,7 +9,7 @@
 ```json
 {
   "version":1, "version_path":"/version", "target":2,
-  "preserve":["/roster","/gold"], "settlement":["/gold"],
+  "preserve":["/roster","/gold"], "settlement":["/gold"], "unchanged_on_settlement":["/roster"],
   "cases":[{
     "id":"M01-v1", "from":1,
     "original":"v1.json", "migrated":"v2.json",
@@ -26,7 +26,7 @@ node tools/hfgs/game-audit.mjs save save-plan.json
 
 1. original에서 migrated로 이행할 때 버전과 preserve 필드를 확인한다.
 2. 다시 읽은 reloaded와 손상 후 백업에서 복구한 recovered가 migrated의 전체 JSON과 같아야 한다.
-3. 보상을 한 번 적용한 settled에서 settlement 항목이 expected와 일치하고 하나 이상 실제로 변해야 한다. 같은 사건을 다시 적용한 replayed는 settled와 같아야 한다.
+3. 보상을 한 번 적용한 settled에서 settlement 항목이 expected와 일치하고 하나 이상 실제로 변해야 한다. 선택 항목 unchanged_on_settlement는 reloaded와 settled 사이에 그대로 남아야 하는 경로다. 명부 전체가 바뀔 수 있으면 보전할 하위 필드만 지정한다. 같은 사건을 다시 적용한 replayed는 settled와 같아야 한다.
 
 이 도구는 게임의 이행 코드를 실행하지 않는다. 압축 파일을 읽어 비교할 수 있지만 게임 엔진의 압축·복구 성공은 실행 로그로 확인한다. 원본 세이브 포맷이 바이너리라면 게임에서 테스트용 JSON을 내보낸다.
 

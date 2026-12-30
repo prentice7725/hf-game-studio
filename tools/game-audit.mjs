@@ -65,6 +65,8 @@ function dataAudit(plan,json,source,issue){
 function saveAudit(plan,json,issue){
  requireValid(pointer(plan.version_path)&&scalar(plan.target)&&list(plan.cases)&&list(plan.preserve)&&
   plan.preserve.every(pointer)&&list(plan.settlement)&&plan.settlement.every(pointer));
+ const unchanged=plan.unchanged_on_settlement??[];
+ requireValid(Array.isArray(unchanged)&&unchanged.every(pointer));
  const seen=new Set();
  for(const c of plan.cases){
   requireValid(text(c.id)&&!seen.has(c.id)&&scalar(c.from));
@@ -93,6 +95,7 @@ function saveAudit(plan,json,issue){
    if(!equal(once,c.expected[p]))issue(c.id,'SETTLEMENT_RESULT');
    if(!equal(value(reloaded,p),once))changed=true;
   }
+  for(const p of unchanged)if(!equal(value(reloaded,p),value(settled,p)))issue(c.id,'SETTLEMENT_CHANGED');
   if(!changed)issue(c.id,'SETTLEMENT_NOT_EXERCISED');
   if(!equal(settled,replayed))issue(c.id,'REPLAY_CHANGED');
  }
@@ -106,7 +109,7 @@ export function audit(mode,file){
  const issue=(item,code,count=1)=>issues.push({item,code,count});
  requireValid(plan.version===1&&['data','save'].includes(mode));
  requireValid(fields(plan,mode==='data'?['version','tables','references','forbidden']:
-  ['version','version_path','target','cases','preserve','settlement']));
+  ['version','version_path','target','cases','preserve','settlement','unchanged_on_settlement']));
  if(mode==='data')dataAudit(plan,json,source,issue);
  else saveAudit(plan,json,issue);
  return {mode,ok:issues.length===0,issues};

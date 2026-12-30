@@ -2,6 +2,7 @@
 // changes this queue, under the same approval lock as the serial runner.
 import fs from 'node:fs';
 import {withIntegrationTree} from './integration-tree.mjs';
+import {assertStaged} from './publication-proof.mjs';
 import {isUtf8} from 'node:buffer';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
@@ -67,7 +68,9 @@ function integrate(ctx,items){
    const previous=revision;
    if(paths.length){
     gitOut(scratch,['--literal-pathspecs','add','--',...paths]);
+    assertStaged(scratch,active.verify);
     gitOut(scratch,['commit','-m','Parallel Studio '+job.id]);
+    assertStaged(scratch,active.verify,'HEAD');
    }
    revision=records.length===items.length-1?clean(scratch,null):gitOut(scratch,['rev-parse','HEAD']).trim();
    const changed=gitOut(scratch,['diff','--name-only','--no-renames','-z',previous,revision]).split('\0').filter(Boolean);

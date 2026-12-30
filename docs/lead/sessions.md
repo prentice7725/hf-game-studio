@@ -300,6 +300,8 @@ node "$storage" store "$taskId" capture "$png"
 
 ## 등록 전 카드 검사
 
+등록 전에는 실행 권한이 있는 독립 카드에 `preflight --all`을 기본으로 사용한다. 의존 카드의 WAITING과 검사 실패 BLOCKED를 나눠 보고한다.
+
 ```text
 node "$HFGS/scripts/sessions.mjs" preflight PLAN.json --all
 node "$HFGS/scripts/board.mjs" preflight BOARD.json --all

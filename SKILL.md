@@ -40,7 +40,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 1. **작업 파일.** `kind`(아래 표), `task_id`, `objective`, `scope.paths`, `success_criteria`(AC1, AC2…)와 종류별 검사 입력을 적는다. 예시는 `$HFGS/examples/tasks/`. 화면 변경은 화면 검사 필수. 상시 검사(타입, 린트)는 `static_commands`에 적는다.
 2. **시작.** `node $HFGS/scripts/task.mjs start TASK.json --repo $REPO`로 변경 전 정적 검사 통과와 수용 검사 1개 이상 실패를 확인한다.
 3. **위임·통합.** [실행 계약 v1](docs/lead/task.md#실행-계약-v1)은 finish까지 진행한다. 승인 후 막히면 `task.mjs reconcile`로 재판정한다. STUDIO는 `studio.mjs run TASK_ID`로 팀을 가동하고 필요시 retry 후 통합 근거를 `studio.mjs resolve`로 남긴다. 글은 `consult.mjs write` 후 검수한다(Google 리드는 직접 작성). `assets.mjs generate` 후보는 사용자가 고른다. 점검은 `task.mjs check`, 보류는 `task.mjs hold TASK.json --reason "이유"`.
-4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. 통과·범위·기준 파일 불변을 점검한다. 직접 확인은 리드가 한다.
+4. **검증.** `node $HFGS/scripts/task.mjs verify TASK.json --repo $REPO`. Codex는 verify·evidence에 `--local-only`를 붙인다. 전결 검토는 `consult.mjs prepare --task ID`로 범위를 대조하고 권한 확인 후 `send --certificate ID`로 발송한다. 통과·범위·기준 파일 불변을 점검한다. 직접 확인은 리드가 한다.
 5. **리뷰.** 자체 검토는 계약에 맞춰 기록한다. 외부 검토는 `project_review`와 전결을 먼저 확인한다. 미실행이면 사전 확인과 전송 승인 후 `consult.mjs review --task ID`, 지적은 `consult.mjs dispose`. Claude의 긴 검증·리뷰는 백그라운드로 실행한다.
 6. **사람 확인·완료.** 그림·소리는 사용자 확인을 받는다. 계약 증거는 `task.mjs evidence`, 보고서 확인은 dispose에 기록한다. 실행 계약은 `task.mjs finish`가 DONE이어야 완료다.
 

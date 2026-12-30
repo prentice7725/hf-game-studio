@@ -78,13 +78,20 @@ test('synthetic M01 saves preserve roster, reload gzip, recover and pay only onc
  const {save}=fixture(t);
  const c={id:'M01',from:1,original:'old.json',migrated:'new.json',reloaded:'reload.json.gz',
   recovered:'backup.json',settled:'once.json',replayed:'twice.json',expected:{'/gold':144}};
- const file=save('audit.json',{version:1,version_path:'/version',target:2,preserve:['/roster','/gold'],settlement:['/gold'],cases:[c]});
+ const plan={version:1,version_path:'/version',target:2,preserve:['/roster','/gold'],settlement:['/gold'],cases:[c]};
+ const file=save('audit.json',plan);
  const data={version:2,roster:['silva','roman'],gold:100};
  const original=save(c.original,{...data,version:1});
  const bytes=fs.readFileSync(original);
  for(const key of ['migrated','reloaded','recovered'])save(c[key],data);
  for(const key of ['settled','replayed'])save(c[key],{...data,gold:144});
  assert.equal(cli('tools/game-audit.mjs','save',file).status,0);
+ for(const key of ['settled','replayed'])save(c[key],{...data,gold:144,roster:[]});
+ assert.equal(audit('save',file).ok,true); // old plans only checked the balance
+ save('audit.json',{...plan,unchanged_on_settlement:['/roster']});
+ assert.deepEqual(audit('save',file).issues.map(i=>i.code),['SETTLEMENT_CHANGED']);
+ for(const key of ['settled','replayed'])save(c[key],{...data,gold:144});
+ assert.equal(audit('save',file).ok,true);
  save(c.migrated,{...data,roster:['roman']});
  save(c.recovered,{...data,version:1});
  save(c.replayed,{...data,gold:188});
@@ -94,4 +101,29 @@ test('synthetic M01 saves preserve roster, reload gzip, recover and pay only onc
  assert.equal(bad.status,2);
  assert.doesNotMatch(bad.stdout+bad.stderr,/PRIVATE_CORRUPT/);
  assert.deepEqual(fs.readFileSync(original),bytes);
+});
+
+test('decision CSV preserves external IDs and multiline text, flags source changes without guessing adoption',async t=>{
+ const {repo,save}=fixture(t);
+ const head='점검번호,문서,과제,Google 제안 판정,결정 기준,원문\n';
+ const row='D1-1,Manual,Bot,거절,"4개, 유지\n""지휘""",PRIVATE_URL\n';
+ save('design/log.csv',head+row);
+ const args=['scripts/decisions.mjs','import','--repo',repo,'--csv','design/log.csv'];
+ const result=cli(...args);
+ assert.equal(result.status,0);
+ assert.doesNotMatch(result.stdout,/PRIVATE_URL|retired/);
+ const [entry]=JSON.parse(result.stdout).rows;
+ assert.equal(entry.title,'4개, 유지\n"지휘"');
+ save('rules.md','# Battle\n4개\n');
+ save('design/sources.json',{version:1,sources:[{id:'battle',provider:'markdown',file:'rules.md',section:'Battle'}]});
+ const {results:[info]}=await sources(['sync','battle'],{repo});
+ save('design/decisions.json',{version:1,csv:'design/log.csv',decisions:[{id:'DEC-0001',state:'deferred',
+  csv_id:entry.csv_id,csv_sha256:entry.csv_sha256,source:{ref:'battle',version:info.version,sha256:info.sha256},
+  impacts:[{area:'manual',file:'rules.md',sha256:info.version}]}]});
+ assert.equal(decisions({repo}).ok,true);
+ save('design/log.csv',head+row.replace('4개','8개'));
+ assert.equal(decisions({repo}).decisions[0].csv_changed,true);
+ assert.equal(decisions({repo}).ok,false);
+ save('design/log.csv',head+row+row);
+ assert.equal(cli(...args).status,2);
 });

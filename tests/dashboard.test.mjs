@@ -89,3 +89,17 @@ test('CLI isolates other projects and does not overwrite an existing output',t=>
  assert.equal(run().status,2);
  assert.equal(fs.readFileSync(out,'utf8'),html);
 });
+
+test('history and disk scans are opt-in, resolved studio rows stay separate',t=>{
+ const {repo,env,state,save}=fixture(t);
+ state.studio={status:'resolved'};save();
+ const panel=dashboard({repo,env});
+ assert.equal(panel.worktree_bytes,null);
+ assert.equal(panel.archive_count,1);
+ assert.equal(panel.rows.length,0);
+ assert.equal(panel.archived,undefined);
+ const all=dashboard({repo,env,history:true,disk:true});
+ assert.equal(all.archived[0].id,'combat');
+ assert.equal(all.worktree_bytes,0);
+ assert.match(render(all),/combat/);
+});
