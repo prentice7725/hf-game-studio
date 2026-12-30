@@ -1,6 +1,6 @@
 {
   "name": "hf-game-studio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "게임 기획·제작·검증 스튜디오. 총괄이 직접 구현하거나 실행 계약에 따라 위임하고 결과를 통합·검증합니다.",
   "type": "module",
   "license": "MIT",

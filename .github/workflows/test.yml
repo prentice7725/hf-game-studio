@@ -20,6 +20,7 @@ jobs:
       - name: Compile isolated desktop helper without launching a window
         shell: powershell
         run: ./tools/godot-desktop.ps1 -CompileOnly
+      - run: git lfs version
       - name: Windows process, browser, worktree and routing regressions
         run: node --test --test-concurrency=2 tests/checks.test.mjs tests/cli-lib.test.mjs tests/browser-isolation.test.mjs tests/recovery.test.mjs tests/godot-capture.test.mjs tests/stability.test.mjs tests/hybrid.test.mjs tests/concept.test.mjs
 
@@ -30,6 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: git lfs version
       - name: Full suite under a simulated Claude Code session
         env:
           CLAUDECODE: '1'
@@ -51,6 +53,7 @@ jobs:
           node-version: 24
 
       # start·verify 테스트가 실제 git 저장소를 만들어 커밋한다.
+      - run: git lfs version
       - name: 테스트
         run: npm test
 

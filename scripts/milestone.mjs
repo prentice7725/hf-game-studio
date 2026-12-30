@@ -58,7 +58,7 @@ function publication(git,head,state,pin,repo){
   for(const line of git('ls-tree','-z',commit,'--',...names).toString().split('\0')){
    if(!line)continue;
    const tab=line.indexOf('\t'),[mode,type,id]=line.slice(0,tab).split(' ');
-   blobs.set(line.slice(tab+1),type==='blob'&&['100644','100755'].includes(mode)?{mode,id}:null);
+   blobs.set(line.slice(tab+1),type==='blob'&&['100644','100755','120000'].includes(mode)?{mode,id}:null);
   }
   const differences=[],eol=[];
   const hashes=v.git_forms?null:blobHashes(repo,blobs);
@@ -70,7 +70,8 @@ function publication(git,head,state,pin,repo){
     const form=v.git_forms[name];
     if(form?.id!==entry.id||form.mode!==entry.mode)return false;
     if(form.eol)eol.push(name);
-   }else if(hashes.get(entry.id)!==expected)differences.push({name,...entry});
+   }else if(entry.mode==='120000')return false;
+   else if(hashes.get(entry.id)!==expected)differences.push({name,...entry});
    return true;
   });
   if(!matched)continue;
@@ -116,6 +117,9 @@ function inspect(m,{env,repo,key,git,head}){
   if(types.some(type=>!c.gates.some(g=>g.ac===ac&&g.type===type)))return blocked('MISSING_GATE');
  }
  const evidence={receipt:contractHash(state),verification_id:v.id,approvals};
+ const unverified=Object.entries(v.git_forms??{}).filter(([,form])=>form?.unverified)
+  .map(([path,form])=>({path,reason:form.reason}));
+ if(unverified.length)return {...evidence,...blocked('GIT_FORM_UNVERIFIED'),unverified};
  const pin=c.publication?.head;
  if(pin&&m.commit&&m.commit!==pin)return {...evidence,...blocked('COMMIT_MISMATCH')};
  const proof=publication(git,head,state,pin??m.commit,repo);
@@ -162,6 +166,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
    console.log('HEAD '+result.head+' · Roadmap drift '+result.drift);
    for(const m of result.milestones){
     console.log(['ACT',m.act,m.id,m.status,m.commit?.slice(0,8),m.reason].filter(Boolean).join(' '));
+    for(const item of m.unverified??[])console.log('  '+item.path+' '+item.reason);
     if(cmd==='report'&&m.receipt)console.log('  '+JSON.stringify({verification_id:m.verification_id,receipt:m.receipt,approvals:m.approvals}));
    }
   }
