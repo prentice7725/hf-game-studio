@@ -6,7 +6,7 @@
 
 [0.7.0 변경 내역](CHANGELOG.md) · [명령과 작업 흐름](docs/reference.md) · [실험 실행](docs/lead/experiments.md) · [외부 검토](docs/lead/consult.md)
 
-[로컬 검증과 발송 분리](docs/lead/consult.md#로컬-검증과-발송을-나누기) · [Godot C# 검사](docs/lead/godot.md) · [등록 전 카드 검사](docs/lead/sessions.md#등록-전-카드-검사) · [실게임과 봇 비교](docs/runtime-parity.md)
+[로컬 검증과 발송 분리](docs/lead/consult.md#로컬-검증과-발송을-나누기) · [Godot C# 검사](docs/lead/godot.md) · [등록 전 카드 검사](docs/lead/sessions.md#등록-전-카드-검사) · [실게임과 봇 비교](docs/runtime-parity.md) · [화면 변경 검수](docs/visual-regression.md) · [플레이 증거 등급](docs/play-evidence.md) · [마일스톤 대조](docs/milestones.md) · [멀티세션 대시보드](docs/dashboard.md) · [결정 이력](docs/decisions.md) · [저장·데이터 감사](docs/game-audit.md)
 
 **Claude Code**에서는 `/hf-game-studio` 또는 개별 설치한 `/gs-playtest`처럼 호출합니다. 현재 세션의 모델을 자동으로 확인하며, 감지가 안 되면 실제 모델을 `HFGS_HOST_MODEL`에 지정합니다. [호스트별 설정과 장시간 작업](docs/lead/hosts.md) · [Claude MCP 승인](docs/lead/assets.md#claude-code-mcp)
 
@@ -139,7 +139,7 @@ claude plugin marketplace add .
 claude plugin install hf-game-studio@hf-studio
 ```
 
-새 세션에서 총괄 스킬과 보조 스킬 19개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
+새 세션에서 총괄 스킬과 보조 스킬 21개를 확인합니다. Claude Code에서는 `/hf-game-studio:hf-game-studio`로 호출합니다. 로컬 마켓을 계속 쓰려면 배포 폴더를 보관하세요. 마켓 갱신은 호스트의 플러그인 관리 기능을 사용합니다.
 
 **독립 스킬**
 
@@ -258,6 +258,8 @@ PNG 매니페스트에 `"min_alpha_ratio": 0.15`를 지정하면 완전 투명 �
 | `/gs-ui-review` | 입력 동선과 오류 복구 |
 | `/gs-playtest` | 선택과 실패 후 복귀 재현 |
 | `/gs-consistency` | 규칙별 문서·데이터·구현·실행 대조 |
+| `/gs-save-audit` | 저장 버전 이행·복구·중복 정산 감사 |
+| `/gs-data-audit` | 데이터 스키마·참조·고정값 감사 |
 | `/gs-asset-audit` | 파일 규격·사용처·출처 감사 |
 | `/gs-research` | 비슷한 게임이 그 문제를 어떻게 풀었는지 출처와 함께 조사 |
 | `/gs-experiment` | 질문 하나를 실험 카드로 만들고, 가설·틀렸다고 볼 조건·측정을 구현 전에 적음 |

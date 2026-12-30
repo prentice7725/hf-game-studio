@@ -21,6 +21,12 @@ description: 게임 빌드의 첫 플레이, 선택과 결과, 실패 후 복귀
 
 재사용 요청이 있으면 실행한 빌드 식별자를 최상위 build에, 등록할 checks 항목에 실제 증거 파일 경로 evidence와 그 파일의 소문자 SHA-256인 sha256을 적는다. 시드, 시작 상태, 입력 순서와 관찰값을 로그에 남긴다. 실행하지 않은 항목은 pass나 fail로 만들지 않는다. 사용자 평가와 자동 재생을 구분한다. 설치 경로의 docs/lead/concept.md에 따라 리드가 요약을 검토해 `node $HFGS/scripts/lessons.mjs record report.json meta.json --check choice`로 등록한다. 읽기 전용 전문가는 등록하지 않는다.
 
+## 플레이 증거 등급
+
+완료 보고에는 E1 단위 검사, E2 시뮬레이션·서비스 통합, E3 장면·사전 구성 상태, E4 실제 입력 자동 완주, E5 사용자 직접 완주·실물 장치의 상태와 최고 통과 등급을 적는다. 실행하지 않은 등급은 PENDING으로 둔다. 화면 승인으로 직접 플레이를 대신할 수 없다.
+
+총괄은 설치 경로의 docs/play-evidence.md에 따라 같은 빌드·구간의 실행 JSON과 SHA-256을 play_evidence에 연결하고 게임 저장소에서 `node tools/hfgs/play-evidence.mjs report.json`을 실행한다. 기존 checks가 있으면 `node tools/hfgs/quality-review.mjs gs-playtest report.json`으로 함께 확인한다. 읽기 전용 팀 응답은 기존 checks 형식을 유지한다.
+
 ## 보고
 
 원본을 수정하지 않는다. 단독 검토는 대화에 결과를 남긴다. 진행을 막는 문제부터 각 항목의 기대값, 관찰, 증거 위치와 재검사 방법을 적는다. 자료가 없으면 필요한 캡처나 로그를 구체적으로 지정한다.

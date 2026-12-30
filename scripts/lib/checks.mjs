@@ -3,6 +3,7 @@
 // 명령은 셸 없이 돈다. Windows의 셸(cmd.exe)은 큰따옴표 안의 \"를 모르고 %이름%을 확장해서, 글자 값을 기대하는
 // --expect "/p=\"A&B\"" 같은 인자가 쪼개지거나 바뀌었다(마일스톤 3 리뷰). 셸 문법(파이프, 리다이렉트, 글롭 등)이
 // 따옴표 밖에 있는 명령만 예전처럼 셸로 돌린다.
+import {trackCheck} from './check-activity.mjs';
 import {managedCheck} from './check-resources.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -93,11 +94,11 @@ export function mergeEnv(env,given,{windows=process.platform==='win32'}={}){
 // 검사 하나의 기본 시간 제한. 작업 파일의 check_timeout_minutes로 작업마다 바꾼다(task.mjs).
 export const CHECK_TIMEOUT_MS=10*60*1000;
 export const visualPaths=out=>Array.from(out.matchAll(/^(?:스크린샷|화면|프레임): (.+\.png)[ \t\r]*$/gm),m=>m[1].trim());
-export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT_MS,env=process.env,now=Date.now}={}){
+export function runChecks(repo,commands,{spawn=spawnSync,timeoutMs=CHECK_TIMEOUT_MS,env=process.env,now=Date.now,activity}={}){
  const opts={cwd:repo,encoding:'utf8',timeout:timeoutMs,maxBuffer:64*1024*1024,windowsHide:true};
- return commands.map(entry=>{
+ return commands.map((entry,index)=>{
   const command=displayCheck(entry),argvForm=Array.isArray(entry);
-  return managedCheck(repo,command,env,timeoutMs,run);
+  return managedCheck(repo,command,env,timeoutMs,active=>trackCheck(repo,activity,index+1,commands.length,timeoutMs,()=>run(active)));
   function run(env){
    const split=argvForm?{env:{},argv:entry}:splitCommand(entry);
    let r,shell=false,exe=null;

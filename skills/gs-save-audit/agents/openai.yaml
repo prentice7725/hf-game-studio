@@ -1,0 +1,4 @@
+interface:
+  display_name: "게임 저장 감사"
+  short_description: "저장 파일의 버전 이행, 압축, 손상 복구와 중복 정산을 확인한다."
+  default_prompt: "$gs-save-audit 구버전 저장 호환성과 복구, 재정산 안전성을 확인해 줘."

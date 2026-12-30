@@ -1,3 +1,4 @@
+import {dashboard} from '../scripts/dashboard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,6 +70,13 @@ test('M15 Claude and Codex share one wave without persistence, cross-seat writes
   await call(env,'report',x.task_id);
  };
  await work(1,b,coder);
+ const panel=dashboard({repo,env:lead});
+ assert.deepEqual(panel.warnings,[]);
+ assert.deepEqual(panel.candidates,['M15-code']);
+ assert.equal(panel.rows[0].action,'board.mjs resume M15-story');
+ assert.deepEqual(panel.rows[1].scope,inputs[1].scope.paths);
+ assert.equal(dashboard({repo,env:writer}).rows[1].restricted,true);
+ assert.doesNotMatch(JSON.stringify(panel),/shared helper needs review/);
  assert.throws(()=>land([cards[1]],{repo,env:coder}),/ACTIVE_WAVE_BOARD/);
  await assert.rejects(call(coder,'integrate','M15-code'),/BOARD_DIRECTOR_REQUIRED/);
  await assert.rejects(call(lead,'integrate','M15-story'),/BOARD_REPORT_REQUIRED/);

@@ -1,3 +1,4 @@
+import {dashboard} from '../scripts/dashboard.mjs';
 import {sealReview} from '../scripts/lib/review-receipt.mjs';
 // 웨이브 테스트. 작업을 웨이브로 나누는 규칙(after, 검사 기준, 범위 겹침, 레인)과,
 // 실제 git 저장소에서 워크트리를 열고(open) 작업을 본 트리로 들이고(land) 지우는(close) 흐름을 본다.
@@ -136,6 +137,10 @@ test('land: verify와 리뷰가 끝난 작업을 커밋 없이 본 트리로 옮
  assert.equal(readState('W-a',env).verify.changed_hashes['src/a.txt'].length,64);
  // 리뷰가 없으면 들이지 않고, 하나라도 걸리면 아무것도 옮기지 않는다.
  review('W-a');
+ const panel=dashboard({repo:dir,env});
+ assert.equal(panel.pending_reviews,1);
+ assert.deepEqual(panel.candidates,['W-a']);
+ assert.ok(panel.worktree_bytes>0);
  assert.throws(()=>land([a.file,b.file],{repo:dir,env}),/들이지 않음[\s\S]*W-b: LAND_REVIEW: 마지막 verify\(.*\) 뒤에 한 리뷰가 없음/);
  assert.equal(git('status','--porcelain').trim(),'');
  review('W-b');

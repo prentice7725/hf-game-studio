@@ -1,3 +1,4 @@
+import {milestoneStatus} from '../scripts/milestone.mjs';
 import {sealReview} from '../scripts/lib/review-receipt.mjs';
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -195,6 +196,8 @@ test('S7 concurrent hold wins over a stale verification and stale snapshots cann
 });
 test('S7 a verified main task awaiting human approval is not a finished wave dependency',()=>{
  const a=setup('gates'),x=card('pending',true);
+ const roadmap=path.join(a.env.HFGS_HOME,'milestones.json');
+ fs.writeFileSync(roadmap,JSON.stringify({milestones:[{id:'M1',act:1,status:'READY',task_id:x.task_id}]}));
  x.success_criteria.push('AC2: user approves');
  x.execution.evidence={AC2:['human']};
  start(x,a);
@@ -207,6 +210,7 @@ test('S7 a verified main task awaiting human approval is not a finished wave dep
  const file=path.join(a.env.HFGS_HOME,'child.json');
  fs.writeFileSync(file,JSON.stringify(next));
  assert.equal(finish(x,a).status,'PENDING');
+ assert.equal(milestoneStatus({...a,file:roadmap}).milestones[0].reason,'FINISH_REQUIRED');
  assert.throws(()=>open([file],a),/WAVE_DEP_PENDING/);
  recordEvidence(x,{...a,record:{ac:'AC2',type:'human',by:'user',decision:'confirmed',observation:'looks right'}});
  const done=finish(x,{...a,archiveDone:true});
@@ -215,6 +219,10 @@ test('S7 a verified main task awaiting human approval is not a finished wave dep
  const archived=JSON.parse(fs.readFileSync(path.join(history,fs.readdirSync(history)[0])));
  assert.deepEqual(archived.observations,readState(x.task_id,a.env,a.repo).observations);
  assert.equal(archived.completion.verification_id,done.verification_id);
+ const [row]=milestoneStatus({...a,file:roadmap}).milestones;
+ assert.equal(row.status,'DONE',row.reason);
+ assert.equal(row.verification_id,done.verification_id);
+ assert.equal(row.approvals[0].ac,'AC2');
  open([file],a);close([file],{...a,discard:true});
 });
 test('S8 second copy failure restores exact bytes and allows retry without resetting other changes',()=>{

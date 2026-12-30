@@ -15,7 +15,9 @@ description: 게임 저장소의 설계 문서, 코드, 작업 기록, 실험 �
 2. `design/experiments/*.json`: 카드마다 `question`, `rung`, `verdict.result`만 본다. 기각된 가설은 다시 후보로 내지 않는다.
 3. 코드: GDD의 규칙·공식 이름을 `grep`으로 찾아 있는지와 어디 있는지만 본다(`prototype/src/rules/`, `scripts/rules/`, `data/`). 구현을 다 읽지 않는다.
 4. 작업 기록: `~/.hf-game-studio/tasks/`(또는 `HFGS_HOME`)에서 이 저장소의 보류(`held`)와 verify 실패로 남은 작업. 이 폴더에는 다른 게임의 작업 기록도 섞여 있으니 기록의 `repo`가 이 저장소인 것만 본다.
-5. 마일스톤 문서의 "마찰"·"열린 질문"이 있으면 제목만.
+5. design/milestones.json이 있으면 설치 경로의 `scripts/milestone.mjs report --repo <게임 저장소>`로 완료 영수증과 Git 이력을 대조한다. 계획과 다른 항목은 `reconcile`의 갱신안을 참고해 대화에만 제시한다. docs/milestones.md를 참고한다.
+6. design/decisions.json이 있으면 설치 경로의 `scripts/decisions.mjs status --repo <게임 저장소>`로 영향 범위를 확인한다. 대체된 결정의 후속 ID를 따라가고 폐기·보류한 기능을 신규 구현으로 제안하지 않는다.
+7. 마일스톤 문서의 "마찰"·"열린 질문"이 있으면 제목만.
 
 ## 보고
 

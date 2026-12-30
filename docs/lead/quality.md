@@ -10,6 +10,8 @@
 | 패드로 취소한 뒤 다시 선택할 수 있는가? | [gs-ui-review](../../skills/gs-ui-review/SKILL.md) | 화면 크기, 입력 순서와 초점 변화 |
 | 선택과 실패가 다음 행동에 영향을 주는가? | [gs-playtest](../../skills/gs-playtest/SKILL.md) | 빌드, 시드, 분기별 관찰 기록 |
 | 재고 상한이 저장과 표시에도 적용되는가? | [gs-consistency](../../skills/gs-consistency/SKILL.md) | 설계 위치, 데이터 키, 구현과 경계 테스트 |
+| 구버전 저장을 복구한 뒤 보상이 중복되는가? | [gs-save-audit](../../skills/gs-save-audit/SKILL.md) | 버전별 합성 저장과 이행·복구·재정산 결과 |
+| 데이터 ID와 코드의 수치가 정본과 일치하는가? | [gs-data-audit](../../skills/gs-data-audit/SKILL.md) | 스키마, 테이블, 참조 경로와 수치 사용처 |
 | 실제 빌드에 올바른 리소스가 들어가는가? | [gs-asset-audit](../../skills/gs-asset-audit/SKILL.md) | 매니페스트, 파일, 씬 참조와 출처 |
 
 ## 팀 배정

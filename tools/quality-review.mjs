@@ -1,8 +1,12 @@
 // 팀 응답과 단독 검토 기록에 같은 기준을 적용한다. 증거의 내용은 총괄이 확인한다.
 import fs from 'node:fs';
+import path from 'node:path';
+import {playEvidence} from './play-evidence.mjs';
 import {pathToFileURL} from 'node:url';
 
 const domains={
+ "gs-save-audit": ["migration","recovery","settlement"],
+ "gs-data-audit": ["schema","references","constants"],
  "gs-visual-review": [
   "focus",
   "style",
@@ -63,7 +67,13 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv
  try{
   const [role,file]=process.argv.slice(2);
   if(!file)throw Error('quality-review.mjs gs-ROLE REPORT.json');
-  const result=summarize(role,JSON.parse(fs.readFileSync(file,'utf8')).checks);
+  const report=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+  const result=summarize(role,report.checks);
+  if(role==='gs-playtest'&&('play_evidence' in report||'required_levels' in report)){
+   result.play=playEvidence(report,path.dirname(file));
+   if(Object.values(result.play.levels).some(level=>level.status==='FAIL'))result.status='fail';
+   else if(!result.play.ok&&result.status==='pass')result.status='unknown';
+  }
   console.log(JSON.stringify(result,null,2));
   if(result.status!=='pass')process.exitCode=1;
  }catch(e){console.error(e.message);process.exitCode=2;}
