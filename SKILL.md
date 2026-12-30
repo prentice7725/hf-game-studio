@@ -73,6 +73,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 | shader | 리드 | technical-artist | Godot 또는 target=web | 화면 검사 |
 | vfx | 리드 | technical-artist | Godot 또는 target=web | 화면 검사 |
 | motion | 리드 | motion-designer | Godot 또는 target=web | 화면 검사 |
+| godot-dotnet | 리드 | gameplay-programmer | C# 빌드·TRX·선택적 헤드리스 실행 | |
 | godot-code | 리드 (Godot 4.7, 루트) | gameplay-programmer | `godot-check.mjs all`(문법+gdUnit4+헤드리스 부팅, `GODOT_BIN` 필요). 정적: 구조 검사 | |
 | godot-scene | 리드 (Godot 4.7) | ui-programmer | `godot-check.mjs all`; 화면 동작은 `acceptance_commands`의 `godot-playtest.mjs`, 모양은 `shot` 프레임을 사람이 봄. 정적: 구조 검사 | `godot-playtest.mjs`나 `godot-check.mjs shot` 수용 검사(또는 `no_visual_check`) |
 
@@ -101,7 +102,7 @@ Codex는 기본으로, Claude는 선택 시 [HYBRID 절차](docs/lead/task.md#�
 | 목업·토큰·화면 비교·입력 | [docs/lead/visual.md](docs/lead/visual.md) |
 | 엔진 선택·웹 본편·성능 변경 전 필독 | [docs/lead/web.md](docs/lead/web.md) |
 | `web-prototype` 작업을 한다 | [docs/lead/prototype.md](docs/lead/prototype.md) |
-| `godot-code`·`godot-scene` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |
+| `godot-code`·`godot-scene` 또는 `godot-dotnet` 작업을 한다, 에디터를 조작하거나 플레이테스트를 돌린다 | [docs/lead/godot.md](docs/lead/godot.md) |
 | Claude 호출·모델·장시간 작업, 리뷰 계열 | [docs/lead/hosts.md](docs/lead/hosts.md) |
 | verify가 구조 변경을 알렸다, `change_profile`을 정한다 | [docs/lead/change-profile.md](docs/lead/change-profile.md) |
 | 무엇을 만들지 정해지지 않아 실험으로 정한다 | [docs/lead/experiments.md](docs/lead/experiments.md) |

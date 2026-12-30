@@ -218,3 +218,18 @@ node "$consult" budget-status "${target[@]}"
 
 - **작업 트리 비교의 한계:** 추적 파일은 git status와 diff로만 비교한다. assume-unchanged나 clean 필터로 git이 숨기는 변경은 잡지 못한다. 실수를 잡는 장치이지 의도적 우회를 막는 장치가 아니다.
 - **MCP:** Codex는 사용자 설정의 MCP 서버(asset_pipeline 등)를 모두 끄고 부른다. Claude는 읽기 도구(Read, Glob, Grep)만 주고 MCP·셸·편집을 막아 부른다. agy는 발송 전 `agy mcp list`를 실행한다. 시간 초과, 조회 실패, 알 수 없는 출력은 `AGY_MCP_UNVERIFIED` 또는 작업 카드 검토의 `AGY_DELEGATION_UNVERIFIED`로 중단한다. CLI 버전과 터미널에서의 목록 출력을 확인한다. 실행 단위로 서버를 끌 수 없어 작업 카드가 없는 일반 호출에서는 활성 서버를 경고하고 작업 카드 검토에서는 전결 유무와 관계없이 차단한다. 쓰기 도구가 있는 서버는 `agy mcp disable`로 꺼 두는 편이 안전하다.
+
+## 로컬 검증과 발송을 나누기
+
+게임 저장소 루트에서 실행한다. 다음 예시의 TASK.json, proof.json, TASK_ID, CERT_ID는 실제 값으로 바꾼다. 앞 두 명령은 필요한 시점에 따로 실행한다.
+
+```text
+node "$HFGS/scripts/task.mjs" verify TASK.json --local-only --json
+node "$HFGS/scripts/task.mjs" evidence TASK.json --record proof.json --local-only
+node "$HFGS/scripts/consult.mjs" prepare --task TASK_ID
+```
+
+- `--local-only`는 해당 명령의 Studio 자동 리뷰를 건너뛴다. 전결 설정, 검증 ID와 후속 교차 검토 의무는 그대로다. 검사 스크립트 자체의 네트워크 동작까지 제한하지는 않는다. 옵션을 생략하면 기존 자동 검토 정책을 따른다.
+- 활성 프로젝트 전결과 실행 계약이 있을 때 `prepare`는 파일·수신처·남은 예산·화면 목록을 검사하고 발송 없이 `approval_certificate`와 재개 인자를 반환한다. 필요하면 `--reviewer`, `--model`, `--evidence`, `--approve-evidence`를 준비 단계에서 지정한다. 일반 수동 검토와 보완 검토는 기존 preflight 및 전송 동의 절차를 따른다.
+- 호스트 심사에 준비한 증명서와 정확한 전송 범위를 제시한다. 필요한 동의가 확인된 뒤 같은 프로젝트·작업트리와 Studio 홈에서 `node "$HFGS/scripts/consult.mjs" send --certificate CERT_ID`를 실행한다. 별도 파일·모델 인자는 받지 않는다. 증명서 자체에 전송 권한은 없다. 호스트가 보류하면 다른 독립 카드의 로컬 검사를 계속한다.
+- 재개용 선택 정보는 Studio 홈의 `prepared-reviews-v1`에 저장한다. 기존 발송 장부에서 사용한 증명서와 권한 철회, 검증본·자료·예산 변경을 재확인한다. 조건이 달라지면 기존 승인 범위를 확인하고 다시 준비한다. 필수 검토가 없을 때는 finish가 완료되지 않는다.

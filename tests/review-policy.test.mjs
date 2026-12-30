@@ -532,10 +532,14 @@ test('M18.3 approval binds verification, grant, model and exact prior receipts',
  assert.throws(read,/INVALID_CARD_HISTORY/);
 });
 
-test('M19.6 Codex prepares a local certificate before launch and binds a single auto-review',t=>{
+function reviewCli(t,human=false){
  const {home,repo,input,env,p,enable}=fixture(t);
  const grant=enable();
  const file=path.join(home,'task.json'),bin=path.join(home,'mock.cjs'),marker=path.join(home,'dispatch.log');
+ if(human){
+  input.success_criteria.push('AC2: user confirms');
+  input.execution.evidence={AC2:['human']};
+ }
  fs.writeFileSync(file,JSON.stringify(input));
  fs.writeFileSync(bin,`const args=process.argv;
  if(args.includes('--help'))console.log('--model --output-format --json-schema --session-id --safe-mode --tools --allowedTools --disallowedTools --permission-mode');
@@ -548,6 +552,39 @@ test('M19.6 Codex prepares a local certificate before launch and binds a single 
  Object.assign(env,{CODEX_THREAD_ID:'019abcde-1234-7000-8000-000000000012',HFGS_CLAUDE_BIN:bin,HFGS_HOST_MODEL:'gpt-6.1-sol'});
  const run=(script,...args)=>execFileSync(process.execPath,[path.join(STUDIO_ROOT,'scripts',script+'.mjs'),...args],
   {cwd:repo,env,encoding:'utf8',stdio:'pipe'});
+ return {home,repo,env,input,file,marker,p,grant,run};
+}
+
+test('S24 local-only releases no private inputs, prepare pins evidence and send consumes one call',t=>{
+ const {home,repo,file,marker,p,run}=reviewCli(t,true);
+ run('task','start',file,'--json');
+ fs.writeFileSync(path.join(repo,'out.txt'),'PRIVATE_SOURCE_CONTENT');
+ const v=JSON.parse(run('task','verify',file,'--local-only','--json'));
+ assert.equal(v.project_review.status,'LOCAL_ONLY');
+ const proof=path.join(home,'human.json');
+ fs.writeFileSync(proof,JSON.stringify({ac:'AC2',by:'user',type:'human',decision:'confirmed',observation:'private approval'}));
+ const note=JSON.parse(run('task','evidence',file,'--local-only','--record',proof));
+ assert.equal(note.verification_id,v.verification_id);
+ assert.equal(note.project_review.status,'LOCAL_ONLY');
+ assert.throws(()=>run('task','finish',file),e=>!JSON.parse(e.stdout).done);
+ const ready=JSON.parse(run('consult','prepare','--task','one'));
+ assert.equal(ready.approval_certificate.verification_id,v.verification_id);
+ assert.equal(manage(p,'history').calls.length,0);
+ assert.equal(fs.existsSync(marker),false);
+ fs.writeFileSync(path.join(repo,'out.txt'),'changed');
+ assert.throws(()=>run('consult',...ready.resume_args),/VERIFICATION_CHANGED/);
+ assert.equal(manage(p,'history').calls.length,0);
+ fs.writeFileSync(path.join(repo,'out.txt'),'PRIVATE_SOURCE_CONTENT');
+ const result=JSON.parse(run('consult',...ready.resume_args));
+ assert.equal(result.status,'REVIEWED');
+ assert.equal(manage(p,'history').calls.length,1);
+ assert.equal(JSON.parse(run('task','finish',file)).done,true);
+ assert.throws(()=>run('consult',...ready.resume_args));
+ assert.equal(manage(p,'history').calls.length,1);
+});
+
+test('M19.6 Codex prepares a local certificate before launch and binds a single auto-review',t=>{
+ const {home,repo,file,marker,p,grant,run}=reviewCli(t);
  run('task','start',file,'--json');
  fs.writeFileSync(path.join(repo,'out.txt'),'PRIVATE_SOURCE_CONTENT');
  const ready=JSON.parse(run('task','verify',file,'--json')).project_review;

@@ -192,6 +192,15 @@
       "verify": "screenshot",
       "visual_check": "screenshot"
     },
+    "godot-dotnet": {
+      "owner": "lead",
+      "role": "gameplay-programmer",
+      "verify": "dotnet",
+      "static": ["structure"],
+      "rules": [
+        "Keep runtime rules testable outside the scene. Restore dependencies before starting and use TRX results for each requested configuration."
+      ]
+    },
     "godot-code": {
       "$comment": "Godot 본편의 GDScript·C# 작업(규칙, 데이터 읽기, 시스템). 검사는 tools/hfgs/godot-check.mjs(문법 + gdUnit4 + 헤드리스 부팅)이고 GODOT_BIN이 필요하다.",
       "owner": "lead",

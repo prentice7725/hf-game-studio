@@ -17,7 +17,7 @@ import {review,reviewInputFromTask} from '../scripts/consult.mjs';
 const shown=p=>p.acceptance_commands.map(displayCheck);
 
 const example=name=>JSON.parse(fs.readFileSync(path.join(STUDIO_ROOT,'examples','tasks',name)));
-const VERIFIES=['schema','dialogue','assets','screenshot','godot'];
+const VERIFIES=['schema','dialogue','assets','screenshot','godot','dotnet'];
 
 // 설계 문서만 있는 폴더(plan용). git은 없다.
 function repoWithDocs(){

@@ -23,6 +23,8 @@ import {projectBundle,bundleSummary,bundleError,validateReviewContext} from './l
 import {checkOnlyChange,reuseReview} from './lib/review-reuse.mjs';
 import {currentGrant} from './lib/review-policy.mjs';
 import {maintain} from './lib/storage-hook.mjs';
+import {parityPaths} from '../tools/runtime-parity.mjs';
+import {dotnetCommands} from '../tools/godot-dotnet.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -274,11 +276,15 @@ const expectArgs=input=>Object.entries(input.expect??{}).flatMap(([p,v])=>{
 
 export function autoAcceptance(input,kind,{repo=process.cwd()}={}){
  const out=[];
+ if(kind.verify==='dotnet')out.push(...dotnetCommands(input.dotnet));
+ else if(input.dotnet!==undefined)fail('DOTNET_KIND_REQUIRED');
  if(kind.production)out.push(['npm','--prefix','game','test']);
+ const parity=input.runtime_parity===undefined?[]:parityPaths(input.runtime_parity);
+ if(parity.length&&!input.simulation)out.push(['node',TOOLS_DIR+'/runtime-parity.mjs',...parity]);
  if(input.simulation!==undefined){
   const {vectors,models}=input.simulation??{};
   if(!str(vectors)||!Array.isArray(models)||!models.length||!models.every(str))fail('simulation.vectors와 models 배열 필요');
-  out.push(['node',`${TOOLS_DIR}/simulation-runner.mjs`,vectors,...models]);
+  out.push(['node',`${TOOLS_DIR}/simulation-runner.mjs`,...(parity.length?['--parity',...parity]:[]),vectors,...models]);
  }
  if(kind.verify==='schema'&&input.schema){
   const files=jsonFiles(input);
@@ -443,7 +449,8 @@ function visualRule(input,kind,commands){
 
 // 검사 기준 파일. 작업 범위 밖에 있어야 하고 verify에서 바뀌지 않았어야 한다. extra는 정적 검사의 설정 파일.
 export function criteriaFiles(input,kind,extra=[]){
- const files=[input.schema,input.simulation?.vectors,input.assets_manifest,...pipelineReferences(input.asset_pipeline),...extra];
+ const parity=input.runtime_parity===undefined?[]:parityPaths(input.runtime_parity);
+ const files=[...parity.filter((f,i)=>i===0||!input.scope.paths.includes(f)),...(input.dotnet?.regression??[]),input.schema,input.simulation?.vectors,input.assets_manifest,...pipelineReferences(input.asset_pipeline),...extra];
  if(kind.verify==='screenshot')for(const shot of [input.screenshot].flat())files.push(shot?.baseline,shot?.steps);
  if(kind.verify==='dialogue')files.push(input.glossary??'design/glossary.md');
  return [...new Set(files.filter(Boolean))];
@@ -674,7 +681,36 @@ function archive(state,env){
  try{fs.writeFileSync(file,JSON.stringify(state,null,2)+'\n',{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
 }
 
-// Check the exact ID against local policy before comparing canonical identities.
+// Shared by real starts and isolated registration checks.
+export function baselineChecks({repo,input,p,checks=runChecks,git=gitOut,dirty=[],dirtyBefore={},criteriaBefore,warn=()=>{}}){
+ const list=xs=>xs.slice(0,5).join(", ");
+ const staticBase=checks(repo,p.static_commands,checkOptions(p));
+ const tail=r=>r.output_tail.split('\n').slice(-5).join('\n    ');
+ const staticBad=staticBase.filter(broken);
+ if(staticBad.length)fail(`STATIC_BROKEN: 정적 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${staticBad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${tail(r)}`).join('\n')}`);
+ const staticRed=staticBase.filter(r=>!passed(r));
+ if(staticRed.length)fail(`STATIC_BASELINE_FAILING: 정적 검사가 손대기 전에 실패함. 원래 있던 위반을 먼저 고치는 작업을 따로 하거나, 검사 대상을 통과하는 폴더로 좁힐 것\n${staticRed.map(r=>`  ${r.command}\n    ${tail(r)}`).join('\n')}`);
+ // --fix 같은 자동 수정 명령은 검사가 아니다. 돌리기 전후의 작업 트리가 달라졌으면 거절한다.
+ if(p.static_commands.length){
+  const after=dirtyPaths(repo,{git}),afterHash=hashFiles(repo,after);
+  const touched=[...new Set([...after,...dirty])].filter(f=>(dirtyBefore[f]??undefined)!==(afterHash[f]??undefined));
+  if(touched.length)fail(`STATIC_DIRTY: 정적 검사가 파일을 바꿈(${list(touched)}). 자동 수정(--fix 등)이 아니라 확인만 하는 명령을 적을 것`);
+ }
+ const baseline=checks(repo,p.acceptance_commands,checkOptions(p));
+ // 돌릴 수 없는 검사(exit 2 등)는 작업 결과와 상관없이 실패하므로 red가 아니다. 작업 전에 고칠 것.
+ const bad=baseline.filter(broken);
+ if(bad.length)fail(`ACCEPTANCE_BROKEN: 수용 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${bad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${r.output_tail.split('\n').slice(-3).join('\n    ')}`).join('\n')}`);
+ const red=baseline.filter(r=>!passed(r)).map(r=>r.command);
+ if(p.acceptance_commands.length&&!red.length){
+  if(!str(input.baseline_green))throw Object.assign(Error('ACCEPTANCE_ALREADY_GREEN: 수용 검사가 손대기 전에 모두 통과함. 바뀔 내용을 확인하는 검사(expect, 테스트, Godot은 새 테스트 파일을 적은 godot_tests)를 넣거나, 처음부터 통과하는 게 맞으면(리팩터 등) baseline_green에 이유를 적을 것'),{baseline});
+  warn(`수용 검사가 처음부터 통과함(baseline_green: ${input.baseline_green}). verify는 검사 기준 파일 불변과 범위만 본다`);
+ }
+ if(criteriaBefore&&contractHash(criteriaBefore)!==contractHash(hashFiles(repo,p.criteria_files)))fail('PLAN_CHANGED: 기준선 검사 중 검사 기준 파일 변경');
+ const green=baseline.filter(passed).map(r=>r.command);
+ if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
+ return {staticBase,baseline,red,green};
+}
+
 function contractDirector(model,host,env){
  assertLocalDirector(model,host,env);
  return assertDirector(model,host);
@@ -731,30 +767,7 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.contract&&restart&&(old.head!==initial.head||contractHash(old.dirty_before)!==contractHash(dirtyBefore)||contractHash(old.criteria_before)!==contractHash(criteriaBefore)))
   fail('PLAN_CHANGED: v1 재시작은 기존 기준선과 파일 상태를 복원한 뒤 가능. 새 기준이 필요하면 사유를 기록하고 새 task_id로 시작');
  // 정적 검사는 수용 검사보다 먼저, 손대기 전 트리에서 모두 통과해야 한다. 원래 있던 위반을 눈감아 주는 기준선은 두지 않는다.
- const staticBase=checks(repo,p.static_commands,checkOptions(p));
- const tail=r=>r.output_tail.split('\n').slice(-5).join('\n    ');
- const staticBad=staticBase.filter(broken);
- if(staticBad.length)fail(`STATIC_BROKEN: 정적 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${staticBad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${tail(r)}`).join('\n')}`);
- const staticRed=staticBase.filter(r=>!passed(r));
- if(staticRed.length)fail(`STATIC_BASELINE_FAILING: 정적 검사가 손대기 전에 실패함. 원래 있던 위반을 먼저 고치는 작업을 따로 하거나, 검사 대상을 통과하는 폴더로 좁힐 것\n${staticRed.map(r=>`  ${r.command}\n    ${tail(r)}`).join('\n')}`);
- // --fix 같은 자동 수정 명령은 검사가 아니다. 돌리기 전후의 작업 트리가 달라졌으면 거절한다.
- if(p.static_commands.length){
-  const after=dirtyPaths(repo,{git}),afterHash=hashFiles(repo,after);
-  const touched=[...new Set([...after,...dirty])].filter(f=>(dirtyBefore[f]??undefined)!==(afterHash[f]??undefined));
-  if(touched.length)fail(`STATIC_DIRTY: 정적 검사가 파일을 바꿈(${list(touched)}). 자동 수정(--fix 등)이 아니라 확인만 하는 명령을 적을 것`);
- }
- const baseline=checks(repo,p.acceptance_commands,checkOptions(p));
- // 돌릴 수 없는 검사(exit 2 등)는 작업 결과와 상관없이 실패하므로 red가 아니다. 작업 전에 고칠 것.
- const bad=baseline.filter(broken);
- if(bad.length)fail(`ACCEPTANCE_BROKEN: 수용 검사를 돌릴 수 없음(exit 0·1이 아님). 인자·경로·도구를 고칠 것\n${bad.map(r=>`  [exit ${r.exit_code}] ${r.command}\n    ${r.output_tail.split('\n').slice(-3).join('\n    ')}`).join('\n')}`);
- const red=baseline.filter(r=>!passed(r)).map(r=>r.command);
- if(p.acceptance_commands.length&&!red.length){
-  if(!str(input.baseline_green))fail('ACCEPTANCE_ALREADY_GREEN: 수용 검사가 손대기 전에 모두 통과함. 바뀔 내용을 확인하는 검사(expect, 테스트, Godot은 새 테스트 파일을 적은 godot_tests)를 넣거나, 처음부터 통과하는 게 맞으면(리팩터 등) baseline_green에 이유를 적을 것');
-  warn(`수용 검사가 처음부터 통과함(baseline_green: ${input.baseline_green}). verify는 검사 기준 파일 불변과 범위만 본다`);
- }
- if(criteriaBefore&&contractHash(criteriaBefore)!==contractHash(hashFiles(repo,p.criteria_files)))fail('PLAN_CHANGED: 기준선 검사 중 검사 기준 파일 변경');
- const green=baseline.filter(passed).map(r=>r.command);
- if(red.length&&green.length)warn(`처음부터 통과하는 검사 ${green.length}개는 작업 결과를 가르지 못함: ${green.join(' ; ')}`);
+ const {staticBase,baseline,red,green}=baselineChecks({repo,input,p,checks,git,dirty,dirtyBefore,criteriaBefore,warn});
  // host: 누가 리드였는지. 리뷰가 작성자 계열을 여기서 읽는다.
  const binding=old?.campaign??campaign;
  const final=workerBase?worktreeStatus(repo,git):null;
@@ -1216,6 +1229,7 @@ function parseArgs(args){
   const a=args[i];
   if(a==='--repo'){o.repo=args[++i];if(o.repo===undefined)fail('--repo에 값이 필요함');}
   else if(a==='--ac'||a==='--id'||a==='--base'||a==='--reason'||a==='--host'||a==='--record'){o[a.slice(2)]=args[++i];if(o[a.slice(2)]===undefined)fail(`${a}에 값이 필요함`);}
+  else if(a==='--local-only')o.localOnly=true;
   else if(a==='--restart')o.restart=true;
   else if(a==='--json')o.json=true;
   else if(a.startsWith('--'))fail(`알 수 없는 인자: ${a}`);
@@ -1240,7 +1254,17 @@ function autoReview(repo,id,env=process.env){
   return JSON.parse(child.stdout);
  }catch(e){return {status:'HELD',reason:e.message};}
 }
-function withReview(data,repo,id){
+function withReview(data,repo,id,localOnly){
+ if(localOnly){
+  const state=readState(id,process.env,repo);
+  const needsReview=state?.contract&&state.plan.execution.review!=='self';
+  let delegated=false;
+  // Failure to read a policy cannot turn a successful local check into a failed review.
+  if(needsReview)try{delegated=!!currentGrant(homeDir(process.env),repo);}catch{}
+  data.project_review={status:'LOCAL_ONLY',...(needsReview?{preflight_args:['preflight','--task',id],
+   ...(delegated?{prepare_args:['prepare','--task',id]}:{})}:{})};
+  return data;
+ }
  const auto=autoReview(repo,id);
  if(auto){
   data.project_review=auto;
@@ -1253,6 +1277,7 @@ function withReview(data,repo,id){
 function main(){
  const [cmd,file]=process.argv.slice(2),a=parseArgs(process.argv.slice(4));
  if(!['plan','start','check','verify','hold','resume','evidence','finish','reconcile','approval-request','approval-approve','approval-history','approval-revoke'].includes(cmd)||!file)fail('사용법: task.mjs <plan|start|check|verify|hold|resume|evidence|finish|reconcile|approval-request|approval-approve|approval-history|approval-revoke> <TASK.json> [--repo DIR] [--host H] [--restart] [--base REV] [--reason TEXT] [--json]');
+ if(a.localOnly&&!['verify','evidence'].includes(cmd))fail('LOCAL_ONLY_REQUIRES_VERIFY_OR_EVIDENCE');
  const repo=path.resolve(a.repo??process.cwd()),input=JSON.parse(fs.readFileSync(file,'utf8')),warn=m=>console.error('경고: '+m);
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='plan'||cmd==='start'))warn(hostWarning(resolved));
@@ -1302,7 +1327,7 @@ function main(){
  if(cmd==='evidence'){
   if(!a.record)fail('evidence에는 --record JSON 파일 필요');
   const item=recordEvidence(input,{repo,record:JSON.parse(fs.readFileSync(a.record,'utf8'))});
-  console.log(JSON.stringify(withReview(item,repo,input.task_id),null,2));
+  console.log(JSON.stringify(withReview(item,repo,input.task_id,a.localOnly),null,2));
   return 0;
  }
  if(cmd.startsWith('approval-')){
@@ -1315,7 +1340,7 @@ function main(){
   return {DONE:0,FAILED:1,BLOCKED:2,PENDING:3}[result.status];
  }
  const r=verify(input,{repo,warn,base:a.base,host});
- if(r.ok&&r.review_command)withReview(r,repo,input.task_id);
+ if(r.ok&&r.review_command)withReview(r,repo,input.task_id,a.localOnly);
  if(a.json){console.log(JSON.stringify(r,null,2));return r.ok?0:1;}
  printResults(r.static_results,'정적 검사');printResults(r.results,'수용 검사');
  console.log('수용 기준:');for(const x of r.ac)console.log(`  ${x.status==='pass'?'PASS  ':x.status==='fail'?'FAIL  ':'직접 확인'} ${x.criterion}`);

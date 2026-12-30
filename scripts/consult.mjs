@@ -700,6 +700,36 @@ async function main(){
  const resolved=resolveHost({flag:a.host}),host=resolved.host;
  if(hostWarning(resolved)&&(cmd==='review'||cmd==='write'))console.error('경고: '+hostWarning(resolved));
  const timeoutMs=cmd==='review'||cmd==='write'?timeoutMsFrom(a.timeout_minutes):undefined;
+ if(cmd==='prepare'||cmd==='send'){
+  const send=cmd==='send',dir=path.join(homeDir(),'prepared-reviews-v1');
+  const keys=send?['certificate']:['task','reviewer','model','evidence','approve_evidence'];
+  if(a._.length||a.criteria.length||a.check.length||Object.keys(a).some(k=>!['_','criteria','check',...keys].includes(k)))fail('INVALID_PREPARED_REVIEW');
+  if(send&&!/^[a-f0-9]{64}$/.test(a.certificate??''))fail('INVALID_REVIEW_CERTIFICATE');
+  const file=id=>path.join(dir,id+'.json');
+  // Only replay the local selectors. The live grant and a newly calculated
+  // certificate must still match before an adapter can be invoked.
+  const spec=send?JSON.parse(fs.readFileSync(file(a.certificate),'utf8')):
+   {task:a.task,reviewer:a.reviewer,model:a.model,evidence:a.evidence&&path.resolve(a.evidence),approval:a.approve_evidence};
+  const input=reviewInputFromTask(spec.task,{repo});
+  if(!input.taskState||!currentGrant(homeDir(),input.repo))fail('PROJECT_REVIEW_REQUIRED: use preflight and explicit review without a grant');
+  const outcome=review({...input,host,reviewer:spec.reviewer,model:spec.model,evidenceFile:spec.evidence,
+   evidenceApproval:spec.approval,preflight:!send,certificateId:send?a.certificate:undefined});
+  if(send){
+   console.log(JSON.stringify({status:'REVIEWED',file:outcome.file,verdict:outcome.report.verdict}));
+   return 0;
+  }
+  if(outcome.ready&&outcome.approval_certificate){
+   const id=outcome.approval_certificate.id;
+   fs.mkdirSync(dir,{recursive:true,mode:0o700});
+   try{fs.writeFileSync(file(id),JSON.stringify(spec),{flag:'wx',mode:0o600});}
+   catch(e){
+    if(e.code!=='EEXIST'||fs.readFileSync(file(id),'utf8')!==JSON.stringify(spec))throw Error('PREPARED_REVIEW_CONFLICT');
+   }
+   outcome.resume_args=['send','--certificate',id];
+  }
+  console.log(JSON.stringify(outcome));
+  return outcome.resume_args?0:2;
+ }
  if(['budget-request','budget-approve','budget-status'].includes(cmd)){
   if(a._.length||Object.keys(a).some(key=>!['_','criteria','check','task','supplement_of','approve_budget'].includes(key))||
     a.criteria.length||a.check.length||Boolean(a.approve_budget)!==(cmd==='budget-approve'))fail('INVALID_SUPPLEMENT_BUDGET_ARGUMENTS');

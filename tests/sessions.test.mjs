@@ -413,6 +413,8 @@ test('M12 holds changed checks and scope while independent work proceeds, then r
  const id=await grant();
  save('art',{...tasks.art,scope:{paths:['frames-old/escape.txt']}});
  save('gallery',{...tasks.gallery,acceptance_commands:[...tasks.gallery.acceptance_commands,['node','--version']]});
+ const preview=await run(2,'preflight',spec);
+ assert.deepEqual(preview.cards.map(c=>c.reason),['ROLE_OR_PATH',undefined,'CONTRACT']);
  const board=await run(2,'register',spec);
  assert.deepEqual({...board.delegation.held},{art:'ROLE_OR_PATH',gallery:'CONTRACT'});
  await run(3,'join','아트');
@@ -561,4 +563,13 @@ test('S8 an incomplete persistent campaign excludes other campaigns and ordinary
  assert.equal(begin('art').status,'CONTINUE');
  assert.throws(()=>begin('rules'),/ACTIVE_CAMPAIGN/);
  assert.throws(()=>open([path.join(home,'rules.json')],opts),/ACTIVE_CAMPAIGN/);
+});
+
+test('S26 isolated session preflight leaves task IDs and approvals available',async t=>{
+ const {spec,run,approve,repo}=fixture(t);
+ const result=await run(1,'preflight',spec,'--all');
+ assert.deepEqual(result.cards.map(x=>x.status),['PASS','PASS','WAITING'],JSON.stringify(result));
+ assert.equal((await run(1,'status')).status,'NO_STUDIO');
+ assert.equal(fs.existsSync(path.join(repo,'art.txt')),false);
+ await approve();
 });

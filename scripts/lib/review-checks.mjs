@@ -14,6 +14,11 @@ function label(entry,type){
   if(sub==='--test')return 'Node.js test';
   if(sub==='--check')return 'JavaScript syntax check';
   const file=sub?.replaceAll('\\','/');
+  if(file==='tools/hfgs/runtime-parity.mjs'||file==='tools/hfgs/simulation-runner.mjs'&&what==='--parity')return 'Runtime parity';
+  if(file==='tools/hfgs/godot-dotnet.mjs'){
+   if(what==='headless')return 'Godot C# headless';
+   if(['build','test'].includes(what)&&['Debug','Release'].includes(args[4]))return '.NET '+what+' '+args[4];
+  }
   if(file==='tools/hfgs/godot-check.mjs'&&what==='all')return 'Godot regression test';
   if(file==='tools/hfgs/screenshot.mjs')return 'Screenshot check';
   if(file==='tools/hfgs/check-assets.mjs')return 'Asset check';

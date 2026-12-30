@@ -11,7 +11,7 @@ const pause=new Int32Array(new SharedArrayBuffer(4));
 export function resources(command,declared){
  const screenshot=declared==='screenshot'||/\bscreenshot\.mjs\b/.test(command);
  const playwright=declared==='playwright'||/\bplaywright(?:\.cmd)?\s+test\b|\b(?:npm|yarn|pnpm|bun)\b.*\s(?:test:e2e|e2e|test:browser|test:playwright)\b/.test(command);
- const build=declared==='build'||/\b(?:npm|yarn|pnpm|bun|vite|tsc|dotnet|cargo|cmake|gradle)\b.*\bbuild\b|(?:^|\s)tsc(?:\s|$)/.test(command);
+ const build=declared==='build'||/godot-dotnet\.mjs/.test(command)||/\b(?:npm|yarn|pnpm|bun|vite|tsc|dotnet|cargo|cmake|gradle)\b.*\bbuild\b|(?:^|\s)tsc(?:\s|$)/.test(command);
  const shot=/\b(?:npm|yarn|pnpm|bun)\b.*\s(?:run\s+)?shot(?:\s|$)/.test(command);
  return {browser:screenshot||playwright||shot||declared==='browser',playwright,build,
   serve:shot||declared==='screenshot'||screenshot&&/--serve\b/.test(command)};
