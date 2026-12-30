@@ -57,13 +57,16 @@ function deletedMetadata(repo,base,name){
 }
 
 function reviewText(raw,stats,field){
- const {text,count,ratio}=measuredRedaction(raw);
- stats[field]={count,ratio};
+ const {text,...metrics}=measuredRedaction(raw);
+ stats[field]=metrics;
  return text;
 }
 
 // A deleted file has only a patch. Never dilute a masked file with other files.
-const heavilyMasked=item=>(item.redaction?.content??item.redaction?.patch)?.ratio>=0.30;
+function heavilyMasked(item){
+ const stats=item.redaction?.content??item.redaction?.patch;
+ return stats?.masked_characters>=200&&stats.ratio>=0.30;
+}
 
 export function buildReviewBundle({repo,base,git,changed,untracked,required,reviewContext=[],contextHashes={},criteria,checks,sources=[],verificationId,delegated,limit=200000}){
  if(!Number.isSafeInteger(limit)||limit<1||limit>500000)throw Error('INVALID_DIFF_LIMIT');

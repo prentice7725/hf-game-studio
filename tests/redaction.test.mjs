@@ -1,4 +1,4 @@
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {isUtf8} from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,11 +64,57 @@ test('high redaction in one file blocks full coverage even in a large bundle',t=
   fs.writeFileSync(path.join(repo,'key.js'),body);
   return buildReviewBundle({repo,base:'HEAD',git:()=>'',changed:[],untracked:[],required:['key.js','other.js'],criteria:[],checks:[]});
  };
- const b=bundle('token=abc\n');
+ const short=bundle('token=abc\n');
+ assert.equal(short.manifest.coverage,'FULL');
+ assert.equal(short.manifest.included.find(x=>x.file==='key.js').redaction.content.ratio,0.3);
+ assert.equal(bundle('token='+'x'.repeat(199)).manifest.coverage,'FULL');
+ assert.equal(bundle('token='+'x'.repeat(200)).manifest.coverage,'PARTIAL');
+ const b=bundle('token='+'x'.repeat(210)+'\n'+'a'.repeat(483));
  assert.equal(b.manifest.coverage,'PARTIAL');
  assert.equal(b.manifest.redaction_count,1);
  assert.equal(b.manifest.included.find(x=>x.file==='key.js').redaction.content.ratio,0.3);
  assert.equal(bundleSummary(b).bundle_ready,false);
  assert.match(bundleError(bundleSummary(b)),/excessive-redaction/);
- assert.equal(bundle('token=abc\n\n').manifest.coverage,'FULL');
+ assert.equal(bundle('token='+'x'.repeat(210)+'\n'+'a'.repeat(484)).manifest.coverage,'FULL');
+});
+
+test('S23 mask exactly one continued literal and preserve code',()=>{
+ for(const sep of ['\n','\r\n','\r']){
+  for(const prefix of ['','+','-',' ']){
+   for(const start of ['const API_KEY =','apiKey: string =','"token":','password :=','api_key = (','token(']){
+    const input=[start,'  "hidden\\"text", visible()',')','"untouched"'].map(x=>prefix+x).join(sep);
+    assert.equal(redactText(input),input.replace('hidden\\"text','[REDACTED:secret]'));
+   }
+   for(const next of ['  board.current','  getValue("public")','','  // comment']){
+    const input=['const token =',next,'  "visible"'].map(x=>prefix+x).join(sep);
+    assert.equal(redactText(input),input);
+   }
+  }
+ }
+ const diff='@@ -1,2 +1,2 @@\n const token =\n-  "previous"\n+  "current"';
+ assert.equal(redactText(diff),diff.replace(/previous|current/g,'[REDACTED:secret]'));
+ assert.equal(redactText('token ==\n "public"'),'token ==\n "public"');
+});
+
+test('S23 YAML blocks end on dedent and preserve blank lines and diff prefixes',()=>{
+ for(const prefix of ['','+','-',' ']){
+  for(const indicator of ['|','>-']){
+   const input=['  password: '+indicator,'    hidden','', '     hidden','  display: public','    visible'].map(x=>prefix+x).join('\r\n');
+   assert.equal(redactText(input),input.replaceAll('hidden','[REDACTED:secret]'));
+  }
+ }
+});
+
+test('S23 real Git context binds removed and added lines to their own version',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hfgs-patch-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const write=(name,lines)=>fs.writeFileSync(path.join(dir,name),lines.join('\n')+'\n');
+ write('before',['const token =','  "old-value";','password: |','  old-body','visible: true']);
+ write('after',['const token =','  "new-value";','password: |','  new-body','visible: true']);
+ const diff=spawnSync('git',['diff','--no-index','--no-color','--','before','after'],{cwd:dir,encoding:'utf8'});
+ assert.equal(diff.status,1);
+ const masked=redactText(diff.stdout);
+ for(const value of ['old-value','new-value','old-body','new-body'])assert.ok(diff.stdout.includes(value));
+ assert.equal(masked,diff.stdout.replace(/(?:old|new)-(?:value|body)/g,'[REDACTED:secret]'));
+ assert.equal(redactText(masked),masked);
 });
