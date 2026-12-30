@@ -107,18 +107,28 @@ test('실제 워커와 모의 CLI로 start → 배정 → 보고서 저장을 �
  const e={...env,HFGS_HOME:home};
  const input={...task,team:{pool:['claude'],deputies:1},acceptance_commands:[['node','-e','process.exit(1)']]};
  start(input,{repo,env:e,host:'codex'});
- assert.equal((await main(['plan','staff'],e)).model,env.HFGS_HOST_MODEL);
- const {file}=await main(['run','staff'],e);
+ assert.equal((await main(['plan','staff','--repo',repo],e)).model,env.HFGS_HOST_MODEL);
+ const other=fs.mkdtempSync(path.join(home,'other-'));
+ execFileSync('git',['init','-q',other]);
+ for(const cmd of ['plan','run'])await assert.rejects(main([cmd,'staff','--repo',other],e),/작업 기록 없음/);
+ for(const [tool,args] of [['studio',['plan','staff']],['consult',['preflight','--task','staff']]]){
+  assert.throws(()=>execFileSync(process.execPath,[path.resolve('scripts/'+tool+'.mjs'),...args],
+   {env:{...process.env,...e},cwd:other,stdio:'pipe'}),err=>/작업 기록 없음/.test(err.stderr.toString()));
+ }
+ const linked=path.join(home,'linked');
+ git('worktree','add','-q','--detach',linked);
+ assert.equal((await main(['plan','staff','--repo',linked],e)).repo,repo);
+ const {file}=await main(['run','staff','--repo',repo],e);
  const report=JSON.parse(fs.readFileSync(file,'utf8'));
  assert.equal(report.status,'integration_required',JSON.stringify(report));
  assert.equal(report.specialists[0].result.deliverable,'gameplay-programmer');
  assert.equal(report.deputies[0].result.deliverable,'integration-deputy');
  const check=()=>verify(input,{repo,env:e,checks:()=>[]});
  assert.throws(check,/STUDIO_UNRESOLVED/);
- await assert.rejects(main(['run','staff'],e),/이미 실행/);
- await assert.rejects(main(['resolve','staff','S1=accept:반영'],e),/모든 제출/);
- await main(['resolve','staff','S1=accept:상한 반영','D1=revise:오류 조건 추가'],e);
- assert.equal((await main(['status','staff'],e)).status,'resolved');
+ await assert.rejects(main(['run','staff','--repo',repo],e),/이미 실행/);
+ await assert.rejects(main(['resolve','staff','--repo',repo,'S1=accept:반영'],e),/모든 제출/);
+ await main(['resolve','staff','--repo',repo,'S1=accept:상한 반영','D1=revise:오류 조건 추가'],e);
+ assert.equal((await main(['status','staff','--repo',repo],e)).status,'resolved');
  assert.throws(()=>verify(input,{repo,env:{...e,HFGS_HOST_MODEL:'gpt-6.1-sol'}}),/DIRECTOR_CHANGED/);
  assert.doesNotThrow(check);
  fs.appendFileSync(file,' ');

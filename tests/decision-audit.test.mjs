@@ -127,3 +127,23 @@ test('decision CSV preserves external IDs and multiline text, flags source chang
  save('design/log.csv',head+row+row);
  assert.equal(cli(...args).status,2);
 });
+
+test('S40 adjacent 64-bit IDs remain distinct through gzip and settlement',t=>{
+ const {save}=fixture(t);
+ const c={id:'wide',from:1,original:'old.json',migrated:'new.json',reloaded:'reload.json.gz',
+  recovered:'backup.json',settled:'once.json',replayed:'twice.json',expected:{'/gold':144}};
+ const file=save('audit.json',{version:1,version_path:'/version',target:2,preserve:['/roster'],settlement:['/gold'],unchanged_on_settlement:['/roster'],cases:[c]});
+ function snapshot(k,id){
+  const settled=['settled','replayed'].includes(k);
+  save(c[k],JSON.stringify({version:k==='original'?1:2,gold:settled?144:100,roster:['ID']}).replace('"ID"',id));
+ }
+ for(const id of [9007199254740992n,-9223372036854775808n]){
+  for(const k of ['original','migrated','reloaded','recovered','settled','replayed'])snapshot(k,String(id));
+  assert.equal(audit('save',file).ok,true);
+  snapshot('settled',String(id+1n));
+  assert.deepEqual(audit('save',file).issues.map(x=>x.code),['SETTLEMENT_CHANGED','REPLAY_CHANGED']);
+  snapshot('replayed',String(id+1n));
+  assert.deepEqual(audit('save',file).issues.map(x=>x.code),['SETTLEMENT_CHANGED']);
+  assert.equal(cli('tools/game-audit.mjs','save',file).status,1);
+ }
+});

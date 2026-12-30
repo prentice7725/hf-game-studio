@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {Worker} from 'node:worker_threads';
 import {randomUUID,randomInt} from 'node:crypto';
 import {crc32,deflateSync} from 'node:zlib';
-import {readState,stateFile,writeState,homeDir} from './task.mjs';
+import {projectTask,stateFile,writeState,homeDir} from './task.mjs';
 import {reserveStudioCall} from './lib/execution.mjs';
 import {snapshot} from './consult.mjs';
 import {ADAPTERS,geminiAdapter} from './lib/adapters/index.mjs';
@@ -279,10 +279,13 @@ export async function main([cmd,taskId,...extra],env=process.env){
   return smoke(taskId,env,{mode:flag?.slice(2)??'text'});
  }
  if(cmd==='doctor'&&!taskId)return redactValue(doctor(undefined,env));
+ const index=extra.indexOf('--repo');
+ if(index!==-1&&(!extra[index+1]?.trim()||extra[index+1].startsWith('--')||extra.lastIndexOf('--repo')!==index))throw Error('INVALID_REPO');
+ const repo=path.resolve(index===-1?process.cwd():extra.splice(index,2)[1]);
  if(!['doctor','plan','run','retry','resolve','status'].includes(cmd)||
   (extra.length&&!['retry','resolve'].includes(cmd))||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(taskId??''))
   throw Error('studio.mjs doctor [TASK_ID] | smoke ADAPTER | plan|run|retry|resolve|status TASK_ID');
- const state=readState(taskId,env);
+ const state=projectTask(taskId,env,repo);
  if(!state?.plan?.team||state.task_id!==taskId)throw Error('팀 계획 없음: task.mjs start 필요');
  if(cmd==='doctor')return redactValue(doctor(state.plan.team,env));
  if(cmd==='plan')return {host:state.host,model:state.host_model,repo:state.repo,team:state.plan.team,gemini_adapter:geminiAdapter(state.plan.team.gemini_backend,env)};
@@ -297,14 +300,14 @@ export async function main([cmd,taskId,...extra],env=process.env){
  if(cmd==='run'&&state.studio?.file)throw Error('이미 실행한 팀: status 또는 retry 사용');
  if(state.studio?.resolution)throw Error('이미 처리한 팀');
  const previous=cmd==='retry'?loadReport(state):null;
- const dir=path.join(path.dirname(stateFile(taskId,env)),'teams');
+ const dir=path.join(path.dirname(stateFile(taskId,env,repo)),'teams');
  fs.mkdirSync(dir,{recursive:true});
  const file=path.join(dir,taskId+'-'+randomUUID()+'.json');
  const prior=state.studio;
  const lock=path.join(dir,taskId+'-'+digest(state.started_at).slice(0,16)+'.lock');
  const unlock=processLock(lock);
  try{
-  const current=readState(taskId,env);
+  const current=projectTask(taskId,env,repo);
   if(JSON.stringify(current)!==JSON.stringify(state))throw Error('STUDIO_TASK_CHANGED');
   state.studio={status:'running'};
   writeState(state,env);
@@ -316,7 +319,7 @@ export async function main([cmd,taskId,...extra],env=process.env){
    link={status:report.status,pending:report.pending,file,digest:digest(data),usage:report.usage,reviews:report.reviews};
    return link;
   }finally{
-   const latest=readState(taskId,env);
+   const latest=projectTask(taskId,env,repo);
    if(latest?.started_at!==state.started_at||latest.studio?.status!=='running')throw Error('STUDIO_TASK_CHANGED');
    latest.studio=link;
    writeState(latest,env);
