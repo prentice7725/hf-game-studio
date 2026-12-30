@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import {assertStaged,gitForms} from '../scripts/lib/publication-proof.mjs';
 import {milestoneStatus} from '../scripts/milestone.mjs';
 import {contractHash} from '../scripts/lib/execution.mjs';
 import {ownerKey} from '../scripts/task.mjs';
@@ -36,7 +37,7 @@ function fixture(t){
   return {commit,receipt,record};
  }
  const cli=(...args)=>execFileSync(process.execPath,['scripts/milestone.mjs',...args,'--repo',repo],{env,encoding:'utf8'});
- return {add,plan,scan,cli,file,git};
+ return {add,plan,scan,cli,file,git,home,repo};
 }
 
 test('Condotta M6.5a–d reconcile four receipts and resolve dependencies before filtering by act',t=>{
@@ -70,4 +71,65 @@ test('foreign projects, mismatched commits, tampered receipts and unverified dep
  assert.throws(scan,/INVALID_DEPENDENCY/);
  plan([row,row]);
  assert.throws(scan,/INVALID_MILESTONE/);
+});
+
+test('Condotta archived mixed EOL requires original, exact scope, original bytes and safe text',t=>{
+ const {plan,scan,cli,git,repo,home}=fixture(t);
+ git('config','core.autocrlf','false');
+ const base=git('rev-parse','HEAD'),id=contractHash('v1');
+ const out=path.join(home,'link.json'),dir=path.join(home,'task-history','old');
+ fs.mkdirSync(dir,{recursive:true});
+ const archived=path.join(home,'archive');fs.mkdirSync(archived);
+ const originals={'lf.cs':'a\n','crlf.cs':'a\r\n','mix.cs':'x\r\ny\n'};
+ const files={};
+ for(const [name,raw] of Object.entries(originals)){
+  fs.writeFileSync(path.join(repo,name),raw.replaceAll('\r\n','\n'));
+  fs.writeFileSync(path.join(archived,name),raw);
+  files[name]=createHash('sha256').update(raw).digest('hex');
+ }
+ git('add','.');git('commit','-qm','publish');
+ const state={task_id:'old',project_key:ownerKey(repo),repo:archived,
+  verify:{base,id,ok:true,changed_hashes:files},
+  completion:{task_id:'old',status:'DONE',done:true,verify_ok:true,verification_id:id,gates:[],missing:[]}};
+ const save=()=>{
+  const receipt=contractHash(state);
+  fs.writeFileSync(path.join(dir,receipt+'.json'),JSON.stringify(state));
+  plan([{id:'M6.5a',act:1,status:'PLANNED',task_id:'old',receipt}]);
+ };
+ save();
+ assert.deepEqual(scan().milestones[0].link.eol.sort(),['crlf.cs','mix.cs']);
+ cli('report','--proof',out);
+ assert.equal(JSON.parse(fs.readFileSync(out)).milestones[0].link.method,'archived_eol');
+ for(const raw of ['x\r\ny','z\r\ny\n','x\0\r\ny\n']){
+  fs.writeFileSync(path.join(archived,'mix.cs'),raw);
+  files['mix.cs']=createHash('sha256').update(raw).digest('hex');save();
+  assert.equal(scan().milestones[0].status,'BLOCKED');
+ }
+ fs.writeFileSync(path.join(archived,'mix.cs'),originals['mix.cs']);
+ assert.equal(scan().milestones[0].status,'BLOCKED');
+ fs.unlinkSync(path.join(archived,'mix.cs'));
+ assert.equal(scan().milestones[0].status,'BLOCKED');
+});
+
+test('new receipt binds clean blob and mode, rejects staged edits, cannot normalize binary data',t=>{
+ const {repo,git}=fixture(t);
+ fs.writeFileSync(path.join(repo,'.gitattributes'),'*.cs text eol=lf\n*.bin -text\n');
+ git('add','.gitattributes');git('commit','-qm','attrs');
+ const data={'code.cs':'abc\r\ndef\n','file.bin':'abc\r\ndef\n'};
+ const files={};
+ for(const [name,raw] of Object.entries(data)){
+  fs.writeFileSync(path.join(repo,name),raw);
+  files[name]=createHash('sha256').update(raw).digest('hex');
+ }
+ const v={changed_hashes:files,git_forms:gitForms(repo,files)};
+ assert.equal(v.git_forms['code.cs'].eol,true);
+ assert.equal(v.git_forms['file.bin'].eol,false);
+ git('add','.');assertStaged(repo,v);
+ git('commit','-qm','release');assertStaged(repo,v,'HEAD');
+ git('update-index','--chmod=+x','code.cs');
+ assert.throws(()=>assertStaged(repo,v),/PUBLICATION_OBJECT_CHANGED/);
+ git('update-index','--chmod=-x','code.cs');
+ fs.writeFileSync(path.join(repo,'file.bin'),'abc\ndef\n');
+ git('add','file.bin');
+ assert.throws(()=>assertStaged(repo,v),/PUBLICATION_OBJECT_CHANGED/);
 });

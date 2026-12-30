@@ -28,6 +28,12 @@
 - 영역 이름은 자유롭게 지정한다. 파일은 게임 루트 아래의 UTF-8 텍스트만 받는다. contains와 excludes는 대소문자를 구분하는 문자열 목록이다. 검사 명령을 실행하거나 코드의 의미를 판정하지 않는다.
 - 파일 누락, 필수 문구 누락, 폐기 문구 잔존은 OUTDATED다. 판정 기준을 고정하지 않았거나 파일 해시가 달라지면 REVIEW_REQUIRED다.
 
+## 기존 결정 CSV 연결
+
+`node scripts/decisions.mjs import --repo ../game --csv docs/planning-decisions.csv`로 JSON 목록을 출력한다. 점검번호, 문서, 과제, Google 제안 판정, 결정 기준 열을 사용한다. 원문 URL과 제안 ID는 출력하지 않는다. 중복 점검번호는 거절한다.
+
+decisions.json 최상위에 `"csv":"docs/planning-decisions.csv"`를 지정한다. 각 연결 항목은 title 대신 출력된 csv_id와 csv_sha256을 쓴다. 제목은 CSV의 결정 기준을 따라가며 다섯 열 중 하나가 바뀌면 csv_changed와 재검토 상태가 표시된다. 기존 결정 ID와 상태, 정본 ref 및 영향 경로는 담당자가 지정한다. 제안 거절을 기능 폐기로 자동 해석하지 않는다.
+
 ## 대조
 
 스튜디오 폴더에서 실행한다.

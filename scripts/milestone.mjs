@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {homeDir,ownerKey,readState} from './task.mjs';
+import {legacyEol,blobHashes} from './lib/publication-proof.mjs';
 import {contractHash} from './lib/execution.mjs';
 
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -41,7 +42,8 @@ function roadmap(bytes){
  return milestones;
 }
 
-function publication(git,head,v,pin){
+function publication(git,head,state,pin,repo){
+ const v=state.verify;
  const names=Object.keys(v.changed_hashes??{});
  if(!oid(v.base)||!names.length||names.some(n=>!n||n.includes('\0')||
    (v.changed_hashes[n]!==null&&!digest(v.changed_hashes[n]))))return;
@@ -56,14 +58,28 @@ function publication(git,head,v,pin){
   for(const line of git('ls-tree','-z',commit,'--',...names).toString().split('\0')){
    if(!line)continue;
    const tab=line.indexOf('\t'),[mode,type,id]=line.slice(0,tab).split(' ');
-   blobs.set(line.slice(tab+1),type==='blob'&&['100644','100755'].includes(mode)?id:null);
+   blobs.set(line.slice(tab+1),type==='blob'&&['100644','100755'].includes(mode)?{mode,id}:null);
   }
-  if(names.every(n=>{
-   const expected=v.changed_hashes[n];
-   if(expected===null)return !blobs.has(n);
-   const id=blobs.get(n);
-   return oid(id)&&sha(git('cat-file','blob',id))===expected;
-  }))return commit;
+  const differences=[],eol=[];
+  const hashes=v.git_forms?null:blobHashes(repo,blobs);
+  const matched=names.every(name=>{
+   const expected=v.changed_hashes[name],entry=blobs.get(name);
+   if(expected===null)return !blobs.has(name)&&(!v.git_forms||v.git_forms[name]===null);
+   if(!entry||!oid(entry.id))return false;
+   if(v.git_forms){
+    const form=v.git_forms[name];
+    if(form?.id!==entry.id||form.mode!==entry.mode)return false;
+    if(form.eol)eol.push(name);
+   }else if(hashes.get(entry.id)!==expected)differences.push({name,...entry});
+   return true;
+  });
+  if(!matched)continue;
+  if(differences.length){
+   try{if(!legacyEol(repo,state,commit,differences,git))continue;}catch{continue;}
+   eol.push(...differences.map(item=>item.name));
+  }
+  return {commit,link:{base:v.base,method:v.git_forms?'git_forms':eol.length?'archived_eol':'exact',
+   eol,objects:Object.fromEntries(blobs)}};
  }
 }
 
@@ -102,8 +118,8 @@ function inspect(m,{env,repo,key,git,head}){
  const evidence={receipt:contractHash(state),verification_id:v.id,approvals};
  const pin=c.publication?.head;
  if(pin&&m.commit&&m.commit!==pin)return {...evidence,...blocked('COMMIT_MISMATCH')};
- const commit=publication(git,head,v,pin??m.commit);
- return commit?{...evidence,status:'DONE',commit}:{...evidence,...blocked('COMMIT_NOT_VERIFIED')};
+ const proof=publication(git,head,state,pin??m.commit,repo);
+ return proof?{...evidence,status:'DONE',...proof}:{...evidence,...blocked('COMMIT_NOT_VERIFIED')};
 }
 
 export function milestoneStatus({repo=process.cwd(),env=process.env,file='design/milestones.json',act}={}){
@@ -135,11 +151,12 @@ export function milestoneStatus({repo=process.cwd(),env=process.env,file='design
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const {positionals,values}=parseArgs({allowPositionals:true,options:{
-   repo:{type:'string'},file:{type:'string'},act:{type:'string'},json:{type:'boolean'}}});
+   repo:{type:'string'},file:{type:'string'},proof:{type:'string'},act:{type:'string'},json:{type:'boolean'}}});
   const [cmd]=positionals;
   if(positionals.length!==1||!['status','report','reconcile'].includes(cmd))
-   throw Error('milestone.mjs status|report|reconcile [--repo DIR] [--file FILE] [--act N] [--json]');
+   throw Error('milestone.mjs status|report|reconcile [--repo DIR] [--file FILE] [--act N] [--json] [--proof NEW.json]');
   const result=milestoneStatus(values);
+  if(values.proof)fs.writeFileSync(values.proof,JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});
   if(values.json||cmd==='reconcile')console.log(JSON.stringify(result,null,2));
   else{
    console.log('HEAD '+result.head+' · Roadmap drift '+result.drift);

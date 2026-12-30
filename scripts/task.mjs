@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
+import {gitForms} from './lib/publication-proof.mjs';
 import {worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
@@ -969,6 +970,7 @@ export function verify(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},en
  // changed_hashes: wave.mjs land가 verify 뒤에 워크트리가 더 바뀌지 않았는지 볼 때 쓴다.
  const previous=state.verify?.ok?state.verify:state.last_review_verification;
  state.verify={head:snapshot.head,...(assetProof?{asset_receipt:assetProof}:{}),at:at.toISOString(),ok,static_failed,failed,errors,changed,changed_hashes:Object.fromEntries(changed.map(f=>[f,nowHash[f]??null])),ac,evidence,structure,usage,base:base??state.head,review_command:review};
+ if(ok&&git===gitOut)state.verify.git_forms=gitForms(repo,state.verify.changed_hashes);
  state.verify.check_results=[...static_results,...results];
  state.verify.id=verificationDigest(state,snapshot.head,nowHash,criteriaNow);
  if(state.contract){

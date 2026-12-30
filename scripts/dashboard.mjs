@@ -79,14 +79,14 @@ function action(r){
  return 'task.mjs verify TASK.json';
 }
 
-export function dashboard({repo=process.cwd(),env=process.env,now=Date.now()}={}){
+export function dashboard({repo=process.cwd(),env=process.env,now=Date.now(),history=false,disk:measure=false}={}){
  const home=homeDir(env);
  const {root,key,dir}=locate(repo,home,gitOut,contractHash);
  mainRoot(root,gitOut);
  const file=path.join(dir,'state.json'),session=fs.existsSync(file)?read(file):null;
  const board=readBoard(dir);
  if(session&&board)throw Error('CONFLICTING_BOARDS');
- const rows=[],warnings=[],seen=new Set();
+ const rows=[],archived=[],warnings=[],seen=new Set();
  let viewer,members=[],milestone,sessionLimit;
  const tree=id=>worktreePath(root,id,env);
  const treeRoot=path.dirname(tree('probe'));
@@ -110,12 +110,17 @@ export function dashboard({repo=process.cwd(),env=process.env,now=Date.now()}={}
   const work=mode==='studio'?root:tree(id);
   if(work!==root&&fs.existsSync(work)){
    if(!fs.lstatSync(work).isDirectory()||path.relative(path.resolve(work),fs.realpathSync.native(work))!=='')throw Error('UNSAFE_WORKTREE');
-   row.bytes=disk(work);
+   if(measure)row.bytes=disk(work);
   }
   row.checks=[...mainChecks,...(work===root?[]:activeChecks(home,work,now))].filter(c=>c.task_id===id);
   row.scope=meta.scope??[];
   if(row.bytes===null)warnings.push('DISK_UNAVAILABLE '+id);
   const state=readState(id,env,root);
+  if(!state&&mode==='wave'&&!row.checks.length&&fs.statSync(work).mtimeMs<now-86400000){
+   archived.push(row);
+   rows.pop();
+   return;
+  }
   const missing=job?.work??[];
   let requirements=[...missing,...(job?.manual??[])];
   if(state){
@@ -137,6 +142,12 @@ export function dashboard({repo=process.cwd(),env=process.env,now=Date.now()}={}
    }
    if(!row.team.length&&state.plan.execution?.mode==='STUDIO'&&state.plan.team)
     row.team=jobs(state.plan.team).map(({id,role})=>({id,role,status:'planned'}));
+   if(!session&&!board&&!row.checks.length&&row.studio!=='running'&&
+      (done(row)||row.studio==='resolved'||Date.parse(row.last)<now-86400000)){
+    archived.push(row);
+    rows.pop();
+    return;
+   }
    if(!done(row)){
     if(mode==='wave'){
      row.role=state.plan.wave_role??state.plan.owner??'worker';
@@ -234,9 +245,9 @@ export function dashboard({repo=process.cwd(),env=process.env,now=Date.now()}={}
  const spent=budgets.reduce((n,b)=>n+b.spent,0);
  const limit=budgets.length===rows.length&&rows.length&&budgets.every(b=>b.limit!==null)
   ?sessionLimit??budgets.reduce((n,b)=>n+b.limit,0):null;
- return {review_budget,project:path.basename(root),at:new Date(now).toISOString(),milestone,viewer,members,rows,warnings,candidates,
+ return {archive_count:archived.length,...(history?{archived}:{}),review_budget,project:path.basename(root),at:new Date(now).toISOString(),milestone,viewer,members,rows,warnings,candidates,
   completed:completed.size,pending_reviews:rows.filter(r=>r.review).length,decisions:rows.reduce((n,r)=>n+r.decisions.length,0),
-  worktree_bytes:rows.reduce((n,r)=>n+(r.bytes??0),0),spent,limit,remaining:limit===null?null:Math.max(0,limit-spent)};
+  worktree_bytes:measure?rows.reduce((n,r)=>n+(r.bytes??0),0):null,spent,limit,remaining:limit===null?null:Math.max(0,limit-spent)};
 }
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const size=n=>n==null?'—':n>=1048576?(n/1048576).toFixed(1)+' MiB':n+' B';
@@ -288,13 +299,14 @@ export function render(d){
  <div><table><thead><tr><th>역할 / 카드</th><th>기록 상태</th><th>대기 사유 / 다음 명령</th><th>파일 / 용량</th><th>실행 검사 / 최근 기록 UTC</th><th>호출 / 한도</th></tr></thead>
  <tbody>${d.rows.map(card).join('')}</tbody></table></div>
  ${count?'':'<p>표시할 작업이 없습니다.</p>'}
+  ${d.archive_count?'<details><summary>완료·장기 미활동 '+d.archive_count+'건'+(d.archived?'':' · --history로 조회')+'</summary>'+(d.archived?'<div><table><tbody>'+d.archived.map(card).join('')+'</tbody></table></div>':'')+'</details>':''}
  <footer>생성 시점의 기록입니다. 파일 범위는 작업 계획 기준이며 통합 전 실제 검증과 승인이 필요합니다. 명령은 해당 역할과 작업 폴더에서 실행하세요. TASK.json은 실제 작업 파일로 바꾸세요.</footer>
  </main></body></html>`;
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
-  const {values}=parseArgs({options:{repo:{type:'string'},out:{type:'string'},json:{type:'boolean'}}});
+  const {values}=parseArgs({options:{history:{type:'boolean'},disk:{type:'boolean'},repo:{type:'string'},out:{type:'string'},json:{type:'boolean'}}});
   const data=dashboard(values);
   const body=values.json?JSON.stringify(data,null,2):render(data);
   if(values.out)fs.writeFileSync(values.out,body+'\n',{flag:'wx',mode:0o600});

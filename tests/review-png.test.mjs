@@ -153,3 +153,21 @@ test('S21 oversized bundles explain HFGS_DIFF_MAX in the preflight error',t=>{
  assert.equal(info.excluded_counts['bundle-size-limit'],1);
  assert.match(bundleError(info),/HFGS_DIFF_MAX/);
 });
+test('verified bundle keeps the default cap and allows up to 700000 characters only on explicit opt-in',t=>{
+ const {put,bundle}=fixture(t);
+ const check=(size,env,coverage)=>{
+  put('Game.cs','x; '.repeat(Math.floor(size/3))+' '.repeat(size%3));
+  const {manifest}=bundle(undefined,env);
+  assert.equal(manifest.coverage,coverage);
+  if(coverage==='FULL')assert.equal(manifest.characters,size);
+  else assert.equal(manifest.excluded[0].reason,'bundle-size-limit');
+ };
+ check(200000,{},'FULL');
+ check(200001,{},'PARTIAL');
+ check(500001,{HFGS_DIFF_MAX:'500000'},'PARTIAL');
+ check(700000,{HFGS_DIFF_MAX:'700000'},'FULL');
+ check(700001,{HFGS_DIFF_MAX:'700000'},'PARTIAL');
+ for(const value of ['700001','700000.1','0','-1','NaN']){
+  assert.throws(()=>bundle(undefined,{HFGS_DIFF_MAX:value}),/INVALID_DIFF_LIMIT/);
+ }
+});

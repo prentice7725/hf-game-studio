@@ -69,7 +69,7 @@ function heavilyMasked(item){
 }
 
 export function buildReviewBundle({repo,base,git,changed,untracked,required,reviewContext=[],contextHashes={},criteria,checks,sources=[],verificationId,delegated,limit=200000}){
- if(!Number.isSafeInteger(limit)||limit<1||limit>500000)throw Error('INVALID_DIFF_LIMIT');
+ if(!Number.isSafeInteger(limit)||limit<1||limit>700000)throw Error('INVALID_DIFF_LIMIT');
  const root=fs.realpathSync(repo),included=[],excluded=[],files=[],excerpts=[];
  let used=0;
  const changedSet=new Set([...changed,...untracked,...required]),context=new Set(reviewContext);
@@ -188,7 +188,7 @@ export function bundleSummary(bundle){
   reasons[reason]=(reasons[reason]??0)+1;
   actions.add(reason==='png-adoption-unbound'?'consult.mjs bind-png':
    reason==='png-original-not-permitted'?'use gameplay screenshots only':
-   reason.includes('size-limit')?'reduce bundle size or adjust HFGS_DIFF_MAX (default 200000, max 500000)':
+   reason.includes('size-limit')?'reduce bundle size or adjust HFGS_DIFF_MAX (default 200000, max 700000)':
    reason.includes('png')?'check adoption, run ID, PNG and technical AC':
    reason==='missing-file'?'restore verified file':'check scope and protected inputs');
  }

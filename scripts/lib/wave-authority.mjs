@@ -7,6 +7,7 @@ import {locate,guardIndependent} from './session-access.mjs';
 import {contractHash,fileHash,planContract} from './execution.mjs';
 import {worktreeStatus,checkLinkedTree} from './git-state.mjs';
 import {assertDirector,assertLocalDirector,hostModel,resolveHost} from './host.mjs';
+import {assertStaged} from './publication-proof.mjs';
 import {objects,verifyPublication} from './parallel.mjs';
 import {homeDir,plan,finish,readState,writeState,hashFiles,dirtyPaths} from '../task.mjs';
 import {finished,mainRoot,gitOut,land,worktreePath} from '../wave.mjs';
@@ -100,7 +101,9 @@ function prepare(ctx,file,input,base,active){
   if(!result.ok)throw Error('WAVE_INTEGRATION_FAILED');
   if(!same(hashFiles(tree,dirtyPaths(tree)),files))throw Error('INTEGRATION_FILES_CHANGED');
   gitOut(tree,['--literal-pathspecs','add','--',...names]);
+  assertStaged(tree,active.verify);
   gitOut(tree,['commit','-m','Wave '+input.task_id]);
+  assertStaged(tree,active.verify,'HEAD');
   const {head:revision,dirty,branch}=live(tree);
   const changed=gitOut(tree,['diff','--no-renames','--name-only','-z',base,revision]).split('\0').filter(Boolean);
   if(dirty||branch||!same(changed.sort(),names.sort())||!same(hashFiles(tree,names),files)||

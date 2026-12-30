@@ -137,7 +137,7 @@ test('land: verify와 리뷰가 끝난 작업을 커밋 없이 본 트리로 옮
  assert.equal(readState('W-a',env).verify.changed_hashes['src/a.txt'].length,64);
  // 리뷰가 없으면 들이지 않고, 하나라도 걸리면 아무것도 옮기지 않는다.
  review('W-a');
- const panel=dashboard({repo:dir,env});
+ const panel=dashboard({repo:dir,env,disk:true});
  assert.equal(panel.pending_reviews,1);
  assert.deepEqual(panel.candidates,['W-a']);
  assert.ok(panel.worktree_bytes>0);
