@@ -143,7 +143,7 @@ export function compare(file,pin,current,out){
  return report;
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+if(process.argv[1]&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href){
  try{
   const [op,...args]=process.argv.slice(2);
   if(op==='snapshot'&&args.length===2)console.log(snapshot(...args));
@@ -151,6 +151,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    const {counts,affected_scenes}=compare(...args);
    console.log(JSON.stringify({counts,affected_scenes}));
    if(affected_scenes.length)process.exitCode=1;
-  }else throw Error('snapshot INPUT BASELINE | compare BASELINE SHA256 CURRENT NEW_DIR');
+  }else throw Error('사용법: snapshot INPUT BASELINE | compare BASELINE SHA256 CURRENT NEW_DIR');
  }catch(e){console.error(e.message);process.exitCode=2;}
 }
