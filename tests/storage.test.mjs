@@ -368,3 +368,18 @@ test('S11 empty storage overrides never select the current project',async()=>{
   assert.equal(captureDir('screenshots',env),path.join(base,'screenshots'));
  }
 });
+
+test('S43 worktree preview checks the matching project archive only and keeps both task records intact',async t=>{
+ const {task,write,run,state,tree}=job(t);
+ const other=job(t);
+ const key=task.campaign.session;
+ write('tasks/completed.json',other.task);
+ const scoped=write('tasks/projects/completed/'+key+'.json',{...task,project_key:key});
+ const bytes=[state,scoped].map(f=>fs.readFileSync(f));
+ const preview=await run('clean','--dry-run');
+ assert.ok(preview.estimated_bytes>0,JSON.stringify(preview.held));
+ assert.ok(fs.existsSync(tree));
+ assert.deepEqual([state,scoped].map(f=>fs.readFileSync(f)),bytes);
+ write('tasks/projects/completed/'+key+'.json',{...task,project_key:other.task.campaign.session});
+ assert.equal((await run('clean','--dry-run')).estimated_bytes,0);
+});

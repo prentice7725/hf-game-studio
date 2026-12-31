@@ -25,7 +25,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {spawn as spawnChild,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {nearest} from './lib/asset-receipt.mjs';
+import {assetBase,nearest} from './lib/asset-receipt.mjs';
 import {writeSheet} from './lib/asset-sheet.mjs';
 import {unsupportedModel} from './lib/host.mjs';
 import {plan,loadKinds,homeDir,pipelineReferences} from './task.mjs';
@@ -414,8 +414,8 @@ function safeId(id){
  if(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id))fail('task_id 오류');
  return id;
 }
-export const noteFile=(id,env=process.env)=>path.resolve(homeDir(env),'assets',safeId(id)+'.json');
-export const candidateDir=(id,env=process.env)=>path.resolve(homeDir(env),'assets',safeId(id));
+export const noteFile=(id,env=process.env,repo)=>path.join(assetBase(homeDir(env),'assets',safeId(id),repo),id+'.json');
+export const candidateDir=(id,env=process.env,repo)=>path.join(path.dirname(noteFile(id,env,repo)),id);
 const sha=data=>createHash('sha256').update(data).digest('hex');
 // JSON object order is not part of a task, a spec, or an MCP result.
 export const hash=value=>sha(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
@@ -447,8 +447,10 @@ function destination(repo,file){
  const entry=stat(dest);
  return {dest,target_sha256:entry?sha(regular(dest)):null};
 }
-export function readNote(id,env=process.env){
- const file=noteFile(id,env);
+export function readNote(id,env=process.env,repo){
+ return readNoteAt(noteFile(id,env,repo));
+}
+function readNoteAt(file){
  if(!stat(file))fail('작업 노트가 없음: '+file);
  try{return JSON.parse(regular(file).toString('utf8'));}
  catch(e){conflict('노트 읽기 실패: '+e.message);}
@@ -498,7 +500,7 @@ async function locked(task,repo,env,mode,fn){
  repo=fs.realpathSync(repo);
  plan(task,{repo,baselineWarning:false,warn:()=>{}});
  const ctx=context(task,repo);
- const file=noteFile(task.task_id,env),dir=candidateDir(task.task_id,env);
+ const file=noteFile(task.task_id,env,repo),dir=path.join(path.dirname(file),task.task_id);
  const base=path.dirname(file);
  let ancestor=base;
  while(!stat(ancestor)){
@@ -511,7 +513,7 @@ async function locked(task,repo,env,mode,fn){
  const unlock=acquireAssetLock(file+'.lock');
  try{
   const existing=stat(file);
-  const note=existing||mode!=='generate'?readNote(task.task_id,env):
+  const note=existing||mode!=='generate'?readNoteAt(file):
    {...ctx.identity,target_sha256:ctx.target_sha256,candidates:[]};
   if(!note||!Array.isArray(note.candidates)||
      hash(Object.fromEntries(Object.keys(ctx.identity).map(key=>[key,note[key]])))!==hash(ctx.identity)||
@@ -531,7 +533,7 @@ async function locked(task,repo,env,mode,fn){
   if(stat(dir)&&!stat(dir).isDirectory())conflict('후보 경로 오류');
   let previous=existing?hash(note):null;
   const save=()=>{
-   if(previous===null?stat(file):!stat(file)||hash(readNote(task.task_id,env))!==previous)
+   if(previous===null?stat(file):!stat(file)||hash(readNoteAt(file))!==previous)
     conflict('실행 중 노트가 변경됨');
    persist(file,note);
    previous=hash(note);

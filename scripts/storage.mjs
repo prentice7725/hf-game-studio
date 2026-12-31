@@ -8,7 +8,7 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {pathToFileURL} from 'node:url';
-import {homeDir,hashFiles} from './task.mjs';
+import {ownerKey,homeDir,hashFiles} from './task.mjs';
 import {gitOut,worktreePath} from './wave.mjs';
 import {checkLinkedTree} from './lib/git-state.mjs';
 import {contractHash} from './lib/execution.mjs';
@@ -188,7 +188,10 @@ function checkReferences(ctx,name){
 function worktree(ctx,row,cutoff){
  const id=path.basename(row.name),{home,root}=ctx;
  const dir=safe(home,row.name);
- const {t,key,ended}=archived(ctx,id);
+ const projectKey=ownerKey(root);
+ const scoped=safe(home,'tasks/projects/'+id+'/'+projectKey+'.json');
+ const {t,key,ended}=archived(ctx,id,fs.existsSync(scoped)?projectKey:undefined);
+ requireSafe(key===projectKey,'PROJECT_MISMATCH');
  requireSafe(!row.unsafe&&dir===t.repo&&path.relative(dir,real(dir))===''&&!inside(dir,real(process.cwd())),'UNSAFE_TREE');
  requireSafe(!t.verify.evidence?.length&&!t.observations?.some(r=>r.file)&&!Object.keys(t.dirty_before??{}).length,'EVIDENCE_OR_BASELINE');
  requireSafe(Math.max(row.latest,ended)<=cutoff-7*day,'RETENTION');

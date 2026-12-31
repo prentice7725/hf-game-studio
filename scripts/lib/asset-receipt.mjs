@@ -1,3 +1,4 @@
+import {ownerKey} from './git-state.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -31,8 +32,28 @@ function selection({n,run_id,intent_id,artifact_id,role,output,sha256,result_v1,
 function fingerprint({task_id,repo,task_sha256,project_id,output_class,file,spec_sha256,picked,candidates}){
  return hash({task_id,repo,task_sha256,project_id,output_class,file,spec_sha256,picked,candidate:selection(candidates[picked.n-1])});
 }
+// Preserve the first project's historical location. A later project gets
+// a separate namespace only when the existing record identifies its owner.
+export function assetBase(home,area,id,repo){
+ const root=path.resolve(home,area);
+ if(!repo)return root;
+ const key=ownerKey(repo),scoped=path.join(root,'.projects',key);
+ const record=base=>area==='runs'?path.join(base,id,'run.json'):path.join(base,id+'.json');
+ const stat=file=>fs.lstatSync(file,{throwIfNoEntry:false});
+ const local=record(scoped);
+ if(stat(local)||stat(path.join(scoped,id))||stat(local+'.lock'))return scoped;
+ const first=record(root);
+ if(!stat(first))return root;
+ let note;
+ try{note=JSON.parse(read(first));}
+ catch{throw Error('CONFLICT: 노트 읽기 실패 또는 체크포인트 오류');}
+ const owner=area==='runs'?note?.plan?.repo:note?.repo;
+ if(!owner||!path.isAbsolute(owner))throw Error('CONFLICT: 기록의 저장소 확인 필요');
+ return owner===repo||ownerKey(owner)===key?root:scoped;
+}
+
 export function pickProof(task,repo,home){
- const file=path.resolve(home,'assets',task.task_id+'.json');
+ const file=path.join(assetBase(home,'assets',task.task_id,fs.realpathSync(repo)),task.task_id+'.json');
  if(!fs.existsSync(file))throw Error('ASSET_PICK_REQUIRED');
  const bytes=read(file),note=JSON.parse(bytes),p=note.picked;
  const names=task.asset_files??task.scope.paths.filter(n=>/\.(png|wav)$/i.test(n));

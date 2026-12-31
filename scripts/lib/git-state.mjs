@@ -1,6 +1,20 @@
+import {execFileSync} from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+// Keep historical task keys byte-for-byte stable across linked worktrees.
+export function ownerKey(repo){
+ const root=path.resolve(repo);
+ let identity=root;
+ try{
+  const git=path.join(root,'.git');
+  if(fs.statSync(git).isDirectory())identity=fs.realpathSync.native(git);
+  else identity=fs.realpathSync.native(execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-common-dir'],
+   {encoding:'utf8',stdio:'pipe',windowsHide:true}).trimEnd());
+ }catch{/* Non-Git projects use the absolute directory. */}
+ return crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+}
 
 // Called only for a path allocated by the scheduler. Check both directions
 // before suggesting an exact process-local exception, even when Git refuses it.

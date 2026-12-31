@@ -163,10 +163,11 @@ export function closedData(doc){
  return {kind:doc.measures.some(m=>m.type==='human')?'human-experiment':doc.rung,outcome:verdict.result,
   source:contractHash(['experiment',doc.id]),proof:contractHash([card,verdict.result,verdict.measures])};
 }
-// Only the two design statements may cross the project boundary. Require a
-// curated profile override for paths, credentials or unsuitable card text.
+// Check both design statements and any curated retest before sharing.
 function statement(value){
- if(typeof value!=='string'||redactText(value)!==value||/(?:[A-Za-z]:[\\/]|https?:\/\/|(?:^|\s)(?:\/|\.\.?\/)|[\\\r\n])/.test(value))
+ // Match paths after punctuation as well as whitespace. Keep dates and ratios.
+ const pathLike=/(?:[A-Za-z]:[\\/]|https?:\/\/|[\\\r\n]|(?:^|[^\p{L}\p{N}_])(?:~|\.\.?)?\/(?=\S)|[\p{L}\p{N}_.-]+\/(?:[\p{L}\p{N}_.-]+\/)*[\p{L}\p{N}_-]+\.[\p{L}\p{N}]+|[\p{L}_-][\p{L}\p{N}_.-]*\/[\p{L}\p{N}_.-]+\/[\p{L}\p{N}_.-]+)/u;
+ if(typeof value!=='string'||value.length>300||redactText(value)!==value||pathLike.test(value))
   throw Error('EXPERIMENT_LESSON_PROFILE_REQUIRED');
  return value.trim().replaceAll('<=','≤').replaceAll('>=','≥').replaceAll('<','＜').replaceAll('>','＞');
 }
@@ -177,6 +178,7 @@ export function experimentSummary(doc,profile){
  const target=profile.targets?.[doc.id]??{};
  if(!exact(target,['genre','mechanic','hypothesis','retest','review','falsified_if']))throw Error('INVALID_LEARNING_PROFILE');
  const effective={...profile,targets:{...profile.targets,[doc.id]:{...target,
+  ...(target.retest!==undefined||profile.retest!==undefined?{retest:statement(target.retest??profile.retest)}:{}),
   hypothesis:statement(target.hypothesis??profile.hypothesis??doc.hypothesis),
   falsified_if:statement(target.falsified_if??profile.falsified_if??doc.falsified_if)
  }}};

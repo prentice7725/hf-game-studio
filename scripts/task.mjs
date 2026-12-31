@@ -32,7 +32,7 @@ import {sharedPlan,sharedCheck,assemble} from './lib/shared-files.mjs';
 import {processLock} from './lib/process-lock.mjs';
 import {checkSession,guardIndependent} from './lib/session-access.mjs';
 import {assertStaged,gitForms,fileModes} from './lib/publication-proof.mjs';
-import {worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
+import {ownerKey,worktreeStatus,localExcludesDigest} from './lib/git-state.mjs';
 import {pickProof,receiptCurrent} from './lib/asset-receipt.mjs';
 import {layout as storageLayout} from './lib/storage-layout.mjs';
 import {spawnSync} from 'node:child_process';
@@ -104,15 +104,7 @@ export const LARGE_DOC_BYTES=40*1024;
 export {homeDir};
 // Keep the original path for the first owner. A second checkout gets its own
 // record; worktrees sharing a Git common directory belong to one project.
-export function ownerKey(repo){
- const root=path.resolve(repo);
- try{
-  const git=path.join(root,'.git');
-  if(fs.statSync(git).isDirectory())return contractHash(fs.realpathSync.native(git));
-  const common=gitOut(root,['rev-parse','--path-format=absolute','--git-common-dir']).trimEnd();
-  return contractHash(fs.realpathSync.native(common));
- }catch{return contractHash(root);}
-}
+export {ownerKey};
 export function stateFile(taskId,env=process.env,repo){
  if(!TASK_ID.test(taskId??''))fail('잘못된 task_id');
  const dir=path.join(homeDir(env),'tasks'),first=path.join(dir,taskId+'.json');
@@ -783,6 +775,8 @@ export function start(input,{repo=process.cwd(),root=STUDIO_ROOT,warn=()=>{},res
  if(old?.verify?.ok&&!restart)fail(`이미 끝난 작업(verify 통과): ${stateFile(p.task_id,env,repo)}. 다시 열려면 --restart`);
  const initial=verificationSnapshot(repo,{},git);
  if(p.review_context){
+  if(p.execution?.review!=='self'&&p.review_context.some(f=>/\.png$/i.test(f))&&currentGrant(homeDir(env),repo))
+   fail('REVIEW_CONTEXT_PNG_UNSUPPORTED: 전결 검토의 review_context에서 PNG를 제외하고 필요한 화면은 별도 승인된 검토 증거로 지정하세요.');
   const tracked=new Set(git(repo,['ls-files','-z','--',...p.review_context.map(f=>':(literal)'+f)]).split('\0'));
   if(p.review_context.some(f=>!tracked.has(f)||initial.paths.includes(f)))fail('REVIEW_CONTEXT_NOT_CLEAN');
  }

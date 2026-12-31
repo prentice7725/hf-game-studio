@@ -1,6 +1,6 @@
 // 애셋 스크립트 테스트. asset-pipeline MCP 서버를 흉내 내는 stdio JSON-RPC 서버를 띄워 brief → route → generate → inspect 흐름,
 // 후보 저장과 규격 검사, 사용자 승인 뒤 pick까지 본다. 실제 asset-pipeline은 부르지 않는다.
-import {assetBatch} from '../scripts/lib/asset-runs.mjs';
+import {assetBatch,listAssetRuns} from '../scripts/lib/asset-runs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -353,8 +353,9 @@ test('PENDING은 task.mjs가 리드에게 기다리라고 하는 상태와 같�
 });
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-function harness(t,{audio=false,pixel=false}={}){
+function harness(t,{audio=false,pixel=false,sharedHome}={}){
  const {dir,env}=repo(t);
+ if(sharedHome)env.HFGS_HOME=sharedHome;
  const task=example(audio?'sword-swing-sfx.json':'merc-portrait-pipeline.json');
  if(pixel)Object.assign(task.asset_pipeline,{output_class:'PIXEL_STATIC',workflow_id:'krea2_pixel64'});
  if(pixel){
@@ -363,7 +364,7 @@ function harness(t,{audio=false,pixel=false}={}){
   fs.writeFileSync(p,JSON.stringify(m));
  }
  const spec=target(task,{repo:dir}).spec,dest=path.join(dir,spec.file);
- const file=noteFile(task.task_id,env);
+ const file=noteFile(task.task_id,env,dir);
  const id='a'.repeat(32),workflow_id=pixel?'krea2_pixel64':'regular',project_id=task.asset_pipeline.project_id;
  const output=path.join(env.HFGS_HOME,audio?'out.wav':'out.png');
  const bytes=audio?wav(1.5):pixel?png(64,64):png(256,256);
@@ -868,8 +869,8 @@ test('adoption: a saved legacy preview transitions to the new contract without a
  assert.equal(h.calls.filter(n=>n==='asset_generate').length,1);
 });
 
-function batchFixture(t){
- const h=harness(t),id='party';
+function batchFixture(t,sharedHome){
+ const h=harness(t,{sharedHome}),id='party';
  const file=path.join(h.dir,'unit.json');
  fs.writeFileSync(file,JSON.stringify(h.task));
  const execute=(command,extra={})=>assetBatch(command,id,{...h.options,files:[file],...extra});
@@ -1113,4 +1114,32 @@ test('S3 picked image and audio receipts bind task, candidate, run, target and l
   fs.appendFileSync(h.dest,'changed');
   assert.throws(get,/ASSET_PICK/);
  }
+});
+
+test('S43 two games sharing a home can resume the same batch and task ID without sharing picks',async t=>{
+ const first=batchFixture(t);
+ await first.execute('batch');
+ const original=fs.readFileSync(first.file),checkpoint=fs.readFileSync(first.checkpoint);
+ const second=batchFixture(t,first.env.HFGS_HOME);
+ await second.execute('batch');
+ assert.notEqual(first.file,second.file);
+ assert.notEqual(first.read().candidates[0].candidate,second.read().candidates[0].candidate);
+ await second.execute('resume');
+ const runs=listAssetRuns(second.options);
+ assert.equal(runs.length,1);
+ assert.notEqual(runs[0].file,first.checkpoint);
+ second.check();
+ await second.choose();
+ const receipt=pickProof(second.task,second.dir,first.env.HFGS_HOME);
+ assert.equal(receipt.file,second.file);
+ assert.equal(receiptCurrent(receipt,second.dir),true);
+ assert.equal(receiptCurrent(receipt,first.dir),false);
+ assert.throws(()=>pickProof(first.task,first.dir,first.env.HFGS_HOME),/ASSET_PICK/);
+ assert.deepEqual(fs.readFileSync(first.file),original);
+ assert.deepEqual(fs.readFileSync(first.checkpoint),checkpoint);
+ await first.execute('resume');
+ first.check();
+ await first.choose();
+ assert.equal(pickProof(first.task,first.dir,first.env.HFGS_HOME).file,first.file);
+ assert.equal(receiptCurrent(receipt,second.dir),true);
 });

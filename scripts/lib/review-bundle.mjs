@@ -88,6 +88,7 @@ export function buildReviewBundle({repo,base,git,changed,untracked,required,revi
   const readOnly=context.has(name);
   if(readOnly&&changedSet.has(name)){omit('context-changed');continue;}
   if(delegated&&delegated.requireAdoption!==false&&/\.png$/i.test(name)){
+   if(readOnly){omit('png-read-only-context');continue;}
    const asset=delegated.png?.assets?.get(name);
    if(!asset){omit(delegated.png?.reason??'png-adoption-unbound');continue;}
    if(delegated.frames.has(asset.sha256)){omit('png-original-not-permitted');continue;}
@@ -186,7 +187,8 @@ export function bundleSummary(bundle){
  for(const {reason,required} of bundle.manifest.excluded){
   if(!required)continue;
   reasons[reason]=(reasons[reason]??0)+1;
-  actions.add(reason==='png-adoption-unbound'?'consult.mjs bind-png':
+  actions.add(reason==='png-read-only-context'?'remove PNG from review_context in a new plan and use separately approved gameplay evidence':
+   reason==='png-adoption-unbound'?'consult.mjs bind-png':
    reason==='png-original-not-permitted'?'use gameplay screenshots only':
    reason.includes('size-limit')?'reduce bundle size or adjust HFGS_DIFF_MAX (default 200000, max 700000)':
    reason.includes('png')?'check adoption, run ID, PNG and technical AC':
