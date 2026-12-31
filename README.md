@@ -4,7 +4,7 @@
 
 **AI 코딩 도구로 게임을 만들 때 쓰는 스킬입니다.** 자격을 갖춘 호출 모델이 총괄 디렉터를 맡습니다. 직접 구현하거나 HYBRID 배정에 따라 호스트 서브에이전트에 위임합니다. STUDIO를 선택하면 승인된 예산으로 전문가 팀을 가동합니다. 총괄이 결과를 통합하고 검증까지 책임집니다. [팀 운영과 설정](docs/lead/studio.md)을 참고하세요.
 
-[0.8.0 변경 내역](CHANGELOG.md) · [명령과 작업 흐름](docs/reference.md) · [실험 실행](docs/lead/experiments.md) · [외부 검토](docs/lead/consult.md)
+[0.8.1 변경 내역](CHANGELOG.md) · [명령과 작업 흐름](docs/reference.md) · [실험 실행](docs/lead/experiments.md) · [외부 검토](docs/lead/consult.md)
 
 [로컬 검증과 발송 분리](docs/lead/consult.md#로컬-검증과-발송을-나누기) · [Godot C# 검사](docs/lead/godot.md) · [등록 전 카드 검사](docs/lead/sessions.md#등록-전-카드-검사) · [실게임과 봇 비교](docs/runtime-parity.md) · [화면 변경 검수](docs/visual-regression.md) · [플레이 증거 등급](docs/play-evidence.md) · [마일스톤 대조](docs/milestones.md) · [멀티세션 대시보드](docs/dashboard.md) · [결정 이력](docs/decisions.md) · [저장·데이터 감사](docs/game-audit.md)
 
@@ -125,7 +125,7 @@ AI에게 게임을 맡기면 두 가지가 자주 무너집니다.
 
 ### 배포본으로 설치하거나 업데이트하기
 
-Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.8.0`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
+Node.js 24 이상과 Git이 필요합니다. 저장소 루트에서 `npm run distribute -- ../hf-studio-0.8.1`을 실행하거나 GitHub Actions의 hf-game-studio 아티팩트 안에 있는 tar.gz를 풉니다. 새 폴더에 빌드하며 Git이 추적하는 실행 자료를 사용합니다. 아래 명령은 **배포 폴더**에서 실행합니다. 한 호스트에는 한 가지 방식만 사용하세요.
 
 **Codex와 Claude Code의 로컬 플러그인**
 
