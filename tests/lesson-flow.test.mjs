@@ -101,6 +101,12 @@ test('closed experiments: lint remains read only, numeric measurements survive a
  assert.throws(()=>submit(legacy,experimentSummary({...card,hypothesis:'새로운 가설이다.'},o.profile)),/SOURCE_CONFLICT/);
  const unsafe={...card,hypothesis:'C:/hidden/project/test.csv 분석'};
  assert.throws(()=>experimentSummary(unsafe,o.profile),/PROFILE_REQUIRED/);
+ for(const sample of ['경로=/Users/alice/private/card.json','자료 design/internal/plan.md','파일=./private.txt','참조(../notes)','저장소 docs/plan.md']){
+  for(const field of ['hypothesis','falsified_if','retest'])
+   assert.throws(()=>experimentSummary(card,{...o.profile,[field]:sample}),/PROFILE_REQUIRED/);
+ }
+ for(const hypothesis of ['2026/12/31에 검토한다.','거리 / 시간을 비교한다.','완주 비율은 1/2 이상이다.'])
+  assert.equal(experimentSummary({...card,hypothesis},o.profile).row.hypothesis,hypothesis);
  const clean=experimentSummary(unsafe,{...o.profile,targets:{[card.id]:{hypothesis:'판매량이 달라진다.'}}});
  assert.equal(clean.row.hypothesis,'판매량이 달라진다.');
  assert.doesNotMatch(JSON.stringify(clean),/hidden/);

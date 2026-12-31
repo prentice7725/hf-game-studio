@@ -52,13 +52,24 @@ export function parseTrx(xml){
   valid(stack.length<128);
  }
  valid(!xml.slice(last).trim()&&root&&!stack.length&&counters&&summary);
- const number=k=>{valid(/^\d+$/.test(counters[k]));return Number(counters[k]);};
+ const number=k=>{valid(/^\d+$/.test(counters[k])&&Number.isSafeInteger(Number(counters[k])));return Number(counters[k]);};
  const total=number('total'),executed=number('executed'),passed=number('passed'),failed=number('failed');
+ const counts=new Map();
+ for(const outcome of results){
+  valid(typeof outcome==='string'&&outcome.length>0);
+  const key=outcome[0].toLowerCase()+outcome.slice(1);
+  counts.set(key,(counts.get(key)??0)+1);
+ }
+ const skipped=counts.get('notExecuted')??0;
+ valid(total===results.length&&executed===total-skipped);
+ for(const key of ['passed','failed','notExecuted','passedButRunAborted','error','timeout','aborted','inconclusive',
+  'notRunnable','disconnected','warning','completed','inProgress','pending']){
+  if(Object.hasOwn(counters,key))valid(number(key)===(counts.get(key)??0));
+ }
  check(executed>0,'DOTNET_NO_TESTS');
- valid(total===results.length&&executed<=total&&results.filter(x=>x==='Passed').length===passed&&results.filter(x=>x==='Failed').length===failed);
  const ok=['Completed','Passed'].includes(summary.outcome)&&passed===executed&&!failed&&
-  results.every(x=>x==='Passed'||x==='NotExecuted')&&['error','timeout','aborted','inconclusive','notRunnable','disconnected'].every(k=>!Object.hasOwn(counters,k)||number(k)===0);
- return {total,executed,passed,failed,skipped:total-executed,ok};
+  results.every(x=>x==='Passed'||x==='NotExecuted');
+ return {total,executed,passed,failed,skipped,ok};
 }
 
 export function runDotnet([action,target,configuration,minimum,...extra],spawn=spawnSync){

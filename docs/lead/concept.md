@@ -212,7 +212,7 @@ approve는 검토한 기록을 그대로 저장한다. 분류가 비어 있으�
 
 ### 공유와 끄기
 
-프로젝트 전용 그래프는 계획과 실행, 수집과 승인에 같은 절대 경로를 `HFGS_LESSON_LIBRARY`로 설정한다. collect, pending, resolve, close는 `--library DIR`도 받는다. 지정한 경로로 계획을 생성했다면 실행 시 경로 해시가 일치해야 기록된다. 검토 대기열은 라이브러리의 lesson-review-v1, 공개된 기록은 lessons-v1에 분리한다. 실험에서는 카드의 가설(`hypothesis`)과 반증 조건(`falsified_if`)을 수치 요약과 함께 저장하고 다음 GDD와 재검사 조건에 반영한다. 두 문장 모두 다른 프로젝트와 공유할 수 있는지 확인한다. 공유하기 어려운 문장은 학습 프로필이나 `targets`의 실험 ID 아래에서 해당 필드를 대체한다. 경로나 비밀값이 감지되어 `EXPERIMENT_LESSON_PROFILE_REQUIRED`가 발생하면 공유 가능한 한 줄로 바꿔 지정한다. 기존 교훈과 승인 대기 기록은 재수집해도 덮어쓰지 않는다. 대기 항목은 resolve로 처리하며 record로 중복 등록할 수 없다. 사람의 자유 입력과 원본 로그는 복사하지 않는다.
+프로젝트 전용 그래프는 계획과 실행, 수집과 승인에 같은 절대 경로를 `HFGS_LESSON_LIBRARY`로 설정한다. collect, pending, resolve, close는 `--library DIR`도 받는다. 지정한 경로로 계획을 생성했다면 실행 시 경로 해시가 일치해야 기록된다. 검토 대기열은 라이브러리의 lesson-review-v1, 공개된 기록은 lessons-v1에 분리한다. 실험에서는 카드의 가설(`hypothesis`)과 반증 조건(`falsified_if`)을 수치 요약과 함께 저장하고 다음 GDD와 재검사 조건에 반영한다. 두 문장과 직접 작성한 재검사 조건(`retest`)이 다른 프로젝트와 공유 가능한지 확인한다. 문장 중간의 절대 경로와 상대 파일 경로도 검사한다. 날짜와 수치 비율은 그대로 쓸 수 있다. 공유하기 어려운 문장은 학습 프로필이나 `targets`의 실험 ID 아래에서 해당 필드를 대체한다. 경로나 비밀값이 감지되어 `EXPERIMENT_LESSON_PROFILE_REQUIRED`가 발생하면 공유 가능한 한 줄로 바꿔 지정한다. 기존 교훈과 승인 대기 기록은 재수집해도 덮어쓰지 않는다. 대기 항목은 resolve로 처리하며 record로 중복 등록할 수 없다. 사람의 자유 입력과 원본 로그는 복사하지 않는다.
 
 `concept.mjs --no-learning`은 새 카드의 자동 저장을 끈다. 기존 기록을 읽지 않으려면 `--no-lessons`도 지정한다. 이전 카드에 learning이 없으면 기존 동작을 유지한다.
 

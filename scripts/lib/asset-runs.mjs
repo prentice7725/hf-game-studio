@@ -1,9 +1,10 @@
+import {assetBase} from './asset-receipt.mjs';
 // A run is a durable index. Task notes remain the authority for submission,
 // review and pick. No action here ever approves a candidate.
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
-import {plan,homeDir,pipelineReferences} from '../task.mjs';
+import {ownerKey,plan,homeDir,pipelineReferences} from '../task.mjs';
 import {acquireAssetLock,context,hash,regular,persist,generate,status,comparisonSheet,
  noteFile,candidateDir,previewable,technicalPass,loadImage,readBatchNote} from '../assets.mjs';
 import {renderSheet,escapeMd,link} from './asset-sheet.mjs';
@@ -54,28 +55,32 @@ export function listAssetRuns({repo=process.cwd(),env=process.env,warn=()=>{}}={
  const root=path.resolve(homeDir(env),'runs'),rows=[];
  if(!exists(root))return rows;
  requireState(fs.realpathSync(root)===root,'runs 연결 경로 거부');
- for(const folder of fs.readdirSync(root,{withFileTypes:true})){
-  if(!folder.isDirectory())continue;
-  const id=folder.name,file=path.join(root,id,'run.json');
-  if(!exists(file))continue;
-  try{
-   const run=read(file);
-   if(run.plan?.repo!==repo)continue;
-   verifyIndex(run,id,repo);
-   const counts={};
-   for(const task of run.tasks){
-    const status=task.error?'ERROR':task.status;
-    counts[status]=(counts[status]??0)+1;
-   }
-   rows.push({id,updated_at:run.updated_at,total:run.tasks.length,counts,file});
-  }catch(error){warn(id+' · '+error.message);}
+ for(const base of [root,path.join(root,'.projects',ownerKey(repo))]){
+  if(!exists(base))continue;
+  requireState(fs.realpathSync(base)===base,'runs 연결 경로 거부');
+  for(const folder of fs.readdirSync(base,{withFileTypes:true})){
+   if(!folder.isDirectory())continue;
+   const id=folder.name,file=path.join(base,id,'run.json');
+   if(!exists(file))continue;
+   try{
+    const run=read(file);
+    if(run.plan?.repo!==repo)continue;
+    verifyIndex(run,id,repo);
+    const counts={};
+    for(const task of run.tasks){
+     const status=task.error?'ERROR':task.status;
+     counts[status]=(counts[status]??0)+1;
+    }
+    rows.push({id,updated_at:run.updated_at,total:run.tasks.length,counts,file});
+   }catch(error){warn(id+' · '+error.message);}
+  }
  }
  return rows.sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
 }
 
 function openIndex(id,env,repo,create){
  requireState(typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id),'잘못된 배치 ID');
- const base=path.resolve(homeDir(env),'runs'),dir=path.join(base,id),file=path.join(dir,'run.json');
+ const base=assetBase(homeDir(env),'runs',id,repo),dir=path.join(base,id),file=path.join(dir,'run.json');
  const rel=path.relative(repo,base);
  requireState(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep),'runs는 게임 저장소 밖에 두세요');
  if(create)fs.mkdirSync(base,{recursive:true,mode:0o700});
@@ -172,7 +177,7 @@ async function progressFiles(dir,run,env){
    if(c.error)lines.push('  - '+escapeMd(c.error));
    if(!c.previewable)continue;
    const audio=run.plan.tasks[i].identity.output_class==='SFX';
-   const file=path.join(candidateDir(entry.task_id,env),c.intent_id+(audio?'.wav':'.png'));
+   const file=path.join(candidateDir(entry.task_id,env,run.plan.repo),c.intent_id+(audio?'.wav':'.png'));
    lines.push('  - [원본]('+link(dir,file)+') · SHA-256 `'+c.sha256+'`');
    if(!audio)images.push({badge:(i+1)+'-#'+c.n+' '+(!c.qa_pass?'QA!':!c.eligible?'VIEW':'OK'),
     failed:!c.qa_pass,preview:!c.eligible,load:()=>loadImage(file,c.sha256,title)});
@@ -202,7 +207,7 @@ export async function assetBatch(command,id,{repo=process.cwd(),env=process.env,
   requireState(Number.isFinite(ms)&&ms>=0&&ms<=2147483647,'시간 범위 오류');
  const initial=create?buildPlan(files,repo,options):null;
  if(initial)for(const {identity} of initial.tasks){
-  const file=noteFile(identity.task_id,env);
+  const file=noteFile(identity.task_id,env,repo);
   if(!exists(file))continue;
   const existing=read(file);
   const hint=existing.batch?'progress '+existing.batch.id:'status '+identity.task_id+' 작업 카드';
@@ -227,7 +232,7 @@ export async function assetBatch(command,id,{repo=process.cwd(),env=process.env,
    const entry=run.tasks[index],record=config.tasks[index];
    const validate=ctx=>validateNote(ctx,entry,binding,config,record);
    const checkpoint=note=>{update(entry,note);save();};
-   const notePath=noteFile(task.task_id,env);
+   const notePath=noteFile(task.task_id,env,repo);
    const local=async()=>{
     if(!exists(notePath)){
      requireState(!entry.candidates.length,'제출 노트 유실. 재제출 금지: '+entry.task_id);

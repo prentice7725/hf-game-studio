@@ -1,3 +1,4 @@
+import {buildReviewBundle,bundleSummary} from '../scripts/lib/review-bundle.mjs';
 import {cardBudget,approveCardBudget} from '../scripts/lib/supplement-budget.mjs';
 import {checkOnlyChange} from '../scripts/lib/review-reuse.mjs';
 import {planContract,callDirectory,reserveStudioCall} from '../scripts/lib/execution.mjs';
@@ -761,4 +762,27 @@ test('S14 discarded, malformed and unsaved responses consume calls without compl
  assert.equal(run(()=>({result:ok})).report.verdict,'pass');
  assert.deepEqual(status(),['failed','failed','failed','completed']);
  assert.equal(finish(input,opts).status,'DONE');
+});
+
+test('S41 delegated context PNG is held before start and old bundles give an actionable reason',t=>{
+ const {repo,env,input,enable,git}=fixture(t);
+ const name='context.PNG';
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ fs.writeFileSync(path.join(repo,name),png);
+ git('add',name);git('-c','user.name=Test','-c','user.email=t@example.invalid','commit','-qm','context');
+ input.review_context=[name];
+ enable();
+ assert.throws(()=>start(input,{repo,env,host:'codex'}),/REVIEW_CONTEXT_PNG_UNSUPPORTED/);
+ assert.equal(readState(input.task_id,env,repo),null);
+ const args={repo,git:assert.fail,changed:[],untracked:[],required:[],reviewContext:[name],
+  contextHashes:{[name]:sha(png)},criteria:[],checks:[]};
+ const local=buildReviewBundle({...args,delegated:{requireAdoption:false,hashes:{}}});
+ assert.equal(bundleSummary(local).binary_metadata,1);
+ assert.equal(bundleSummary(local).read_only_files,1);
+ assert.doesNotMatch(JSON.stringify(local),/iVBOR/);
+ const bundle=buildReviewBundle({...args,delegated:{requireAdoption:true}});
+ const summary=bundleSummary(bundle);
+ assert.equal(summary.bundle_ready,false);
+ assert.equal(summary.excluded_counts['png-read-only-context'],1);
+ assert.doesNotMatch(summary.next_actions.join(' '),/bind-png/);
 });

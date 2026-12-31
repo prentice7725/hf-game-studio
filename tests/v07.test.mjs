@@ -131,3 +131,24 @@ test('S38 nested parity pins the game trace and protects it from writable aliase
  const generated=make({scope:{paths:['simulation.json','model.mjs']}}).criteria_files;
  assert.ok(generated.includes('game.json')&&!generated.includes('simulation.json'));
 });
+
+test('S42 TRX checks optional counters per file before merging Debug and Release results',()=>{
+ const extra=(xml,attrs)=>xml.replace('<Counters ','<Counters '+attrs+' ');
+ const skipped=extra(trx().replace('</Results>','<UnitTestResult outcome="NotExecuted"/></Results>').replace('total="1"','total="2"'),'notExecuted="1"');
+ assert.equal(parseTrx(skipped).skipped,1);
+ for(const attr of ['notExecuted','passedButRunAborted','warning','error','inProgress','pending'])
+  assert.throws(()=>parseTrx(extra(trx(),attr+'="1"')),/INVALID_TRX/);
+ assert.equal(parseTrx(trx('Failed')).ok,false);
+ for(const config of ['Debug','Release']){
+  const run=second=>runDotnet(['test','Game.Tests',config,'2'],(_,args)=>{
+   if(args[0]==='--list-sdks')return {status:0,stdout:'8.0.401 [dotnet]'};
+   const dir=args[args.indexOf('--results-directory')+1];
+   fs.writeFileSync(path.join(dir,'a.trx'),skipped);
+   fs.writeFileSync(path.join(dir,'b.trx'),second);
+   return {status:0};
+  });
+  const r=run(trx());
+  assert.deepEqual([r.ok,r.executed,r.skipped,r.total],[true,2,1,3]);
+  assert.throws(()=>run(extra(trx(),'notExecuted="1" passedButRunAborted="1"')),/INVALID_TRX/);
+ }
+});
