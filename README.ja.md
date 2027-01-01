@@ -1,148 +1,80 @@
 # hf-game-studio
 
-[プラグインと単体スキルの導入](README.md#배포본으로-설치하거나-업데이트하기) · `npm run distribute -- ../hf-studio-0.8.1` でビルドできます。
+[한국어](README.md) · [English](README.en.md) · [変更履歴](CHANGELOG.md)
 
-[한국어](README.md) · [English](README.en.md)
+hf-game-studio は、ゲームのアイデアを企画書と作業計画にまとめ、実装した機能が計画どおりに動くかを確かめるための AI コーディング支援スキルです。開発中のゲームなら、画面やルールを一つだけ選んで始められます。
 
-**AI コーディングツールでゲームを作るためのスキルです。** 資格を満たすホストモデルが実装と検証を担当します。HYBRID では必要に応じてサブエージェントに委任し、STUDIO では承認済みの予算で専門家チームを起動します。
+たとえば、Codex でこんなふうに頼んでみてください。
 
-| 仕事 | 担当 |
-|---|---|
-| 企画、コード、数値、検収 | リード(使っているツールのモデル) |
-| シナリオ、セリフ | Gemini (Argon。Google 系リードなら自分で執筆) |
-| 画像、効果音 | [asset-pipeline](https://github.com/prentice7725/asset-pipeline)(ComfyUI など) |
-| コードレビュー | 別の会社のモデル(既定は Codex。Codex リードなら Claude) |
+> $hf-game-studio 落とし物を調べて持ち主に返すゲームを作りたい。初日に一つの品物を調べて返すところまでを企画して。作業ごとに完了条件を決めて、実装に入る前に計画を見せてほしい。
 
-ほかの AI はファイルを書き換えられず、結果を返すだけです。画像と音は、人が見て聞いてから採用します。
-
-## 単一モデル実行契約 v1（選択適用）
-
-作業ファイルに `"execution": {"version":1,"mode":"STANDARD","review":"self"}` を追加すると、現在のセッションが実装・検査・自己レビューを直接担当します。DIRECT と STANDARD の既定の追加モデル呼び出しは0回です。実行契約で独立レビューも要求できます。`task.mjs finish` は検証済みの内容に結び付いた自動検査・観察・ユーザー確認・レビューの証拠から完了を判定します。
-
-EXPERIMENT は実験カードを保護し、仮説の判定を別に記録します。STUDIO は明示的な役割と追加呼び出し回数の上限を要求します。試験的な並列編集は独立した Git ワークツリーでインターフェースを保護し、統合検査を実行します。
-
-[実行契約](docs/lead/task.md#실행-계약-v1) · [インベントリの実例](examples/vnext-inventory/README.md)
-
-## 企画と共同作業
-
-[コンセプト](docs/lead/concept.md)または[ジャンル別テンプレート](docs/lead/genres.md)から始め、実行前に GDD と作業計画を確認します。[共有ボード](docs/lead/sessions.md)は Claude Code と Codex に対応し、[連続実行](docs/lead/persistent.md)には Codex Persistent モードが必要です。資料を送る前に[レビュー範囲](docs/lead/consult.md)と[送信同意](docs/lead/review-policy.md)を確認してください。
-
-## Dream Loop
-
-`$gs-dream-loop この目標画像とゲーム画面を同じカメラ位置で比較して` のように依頼できます。目標画像、視点、反復回数の上限を先に承認します。独立した Codex セッションで実機のキャプチャを比較し、画面ごとの評価と記録した FPS を確認してから次の反復に進みます。 [手順と Blender → Godot の実例](docs/dream-loop.md)
-
-## なぜ使うのか
-
-AI にゲームを任せると、よく二つのことが崩れます。
-
-1. **「できました」が信用できません。** そこで作業ごとに**機械が実行するチェック**を先に決め、それが通って初めて完了とみなします。
-2. **作ってから面白くないと気づきます。** そこで大きなものを作る前に、**小さな実験**で「この選択は本当に結果を変えるのか」を確かめます(v3、試行中)。
+まず、ゲーム企画書（GDD）でプレイヤーの行動を確認します。作業カードには変更対象のファイル、完了条件、確認方法がまとまっています。この例なら、初日を最後まで遊べるか、セーブデータを読み込んでも品物を返した記録が残るかを確かめます。
 
 ## インストール
 
-必要なもの: Node.js 24 以上、Git、リードにするツール 1 つ(Claude Code、Codex、Antigravity、Gemini CLI)。ほかの AI は使うものだけ入れれば十分です(`codex`、`claude`、`agy`、asset-pipeline)。
+Node.js 24 以上と Git に加え、Codex、Claude Code、Antigravity、Gemini CLI のいずれかが必要です。インストール時に外部モデルを呼び出すことはありません。
 
-Gemini の呼び出し方法は `HFGS_GEMINI_BACKEND=agy`（既定）または `api` で選べます。API には `GEMINI_API_KEY` と `HFGS_GEMINI_MODEL` を指定します。
-
-```bash
-git clone https://github.com/prentice7725/hf-game-studio.git ~/.claude/skills/hf-game-studio
-```
-
-ゲームのリポジトリに入れる:
+### 1. 配布フォルダーを準備する
 
 ```bash
-node ~/.claude/skills/hf-game-studio/scripts/setup.mjs <ゲームのリポジトリ>
+git clone https://github.com/prentice7725/hf-game-studio.git
+cd hf-game-studio
+npm run distribute -- ../hf-studio-0.8.1
+cd ../hf-studio-0.8.1
 ```
 
-設計ドキュメントのひな形(`design/`)、チェックツール(`tools/hfgs/`)、補助スキル(既定は `.claude/skills/gs-*`、`--host` により変化)が入ります。既存のファイルは上書きしません。
+GitHub Actions から `hf-game-studio` アーティファクトを入手した場合は、中の `tar.gz` を展開して配布フォルダーに移動してください。以降のインストールコマンドはここで実行します。
 
-- Web プロトタイプ(Phaser 4)も入れるなら `--phaser`
-- Web 本編は `--game=phaser` または `--game=babylon` で `game/` に導入します。
-- Godot 4.7 の本編も入れるなら `--godot`
+### 2. ツールごとにインストール方法を一つ選ぶ
 
-### Claude Code 以外のツールで使う
-
-スキルをそのツールのスキルフォルダに置き、`HFGS_HOST` でリードが誰かを伝えます(Claude Code は自動で判別します)。
-
-| リード | スキルの置き場所 | 環境変数 | セットアップ |
-|---|---|---|---|
-| Codex | `~/.codex/skills/hf-game-studio` | `HFGS_HOST=codex` | `setup.mjs <ゲームのリポジトリ> --host=codex` |
-| Antigravity | `~/.gemini/config/skills/hf-game-studio` | `HFGS_HOST=agy`、`HFGS_HOST_MODEL=<モデル ID>` | `setup.mjs <ゲームのリポジトリ> --host=agy` |
-| Gemini CLI | `~/.gemini/skills/hf-game-studio` | `HFGS_HOST=gemini` | `setup.mjs <ゲームのリポジトリ> --host=gemini` |
-
-リードによってレビュアーと文章の担当が変わります。Codex がリードなら Claude がレビューし、Antigravity や Gemini CLI がリードなら文章はリードが自分で書きます。総責任者は実際の `HFGS_HOST_MODEL` (Claude Opus・Fable、GPT Sol・Astra、Gemini Neon・Carbon) を指定する必要があります。詳しくは [SKILL.md](SKILL.md) の「호스트」(韓国語)にあります。Codex は現在のセッションから総責任者のモデルを確認します。自動で確認できない場合は、実際のモデルを `HFGS_HOST_MODEL` に指定します。
-
-## 使い方
-
-ゲームのリポジトリでリードのツール(Claude Code など)を開き、言葉で頼むだけです。例:
-
-- 「傭兵データの最初の項目を作って」
-- 「依頼掲示板の画面をプロトタイプで作って」
-- 「主人公の肖像画の候補を3枚出して」
-
-リードは次の順序を自分で踏みます。
-
-```text
-作業の定義 → チェックがまず失敗することを確認 → 実装 → チェックが通ることを確認 → 別の AI がレビュー →(画像・音は)人が承認
-```
-
-### 複数のタスクを同時に(v4 草案、試行中)
-
-互いに待つ必要のないタスクが複数あるときは、「ウェーブで回して」と頼みます。リードがタスクをウェーブに分け、リードと同じモデルのワーカーがタスクごとの作業フォルダ(git ワークツリー)で同時に作り、検査とレビューが終わったものだけを元のリポジトリに取り込みます。画像や音のように人が選ぶ作業は順番に行います。ワーカーが増えるほどトークンの使用量も増えます。詳しくは [docs/lead/waves.md](docs/lead/waves.md)(韓国語)にあります。
-
-### Codex Persistent モードでの Parallel Studio
-
-[Parallel Studio](docs/lead/persistent.md)（韓国語）では、作業範囲、予算、並列ワーカー、ローカルでの統合コミットを最初にまとめて承認します。独立したタスクは別々のワークツリーで開始時の検査と実装を並行して進めます。アートの承認を待つ間も、ルールや UI の作業を続けられます。承認されたアートの統合後、ギャラリーの作業が自動で割り当てられます。検査に合格した成果は順番に統合します。実際の Codex セッションでテキストファイルを使ってこの流れを確認しました。
-
-### アセットと画面のチェック
-
-- `node scripts/assets.mjs generate A.json B.json --repo GAME` で複数の作業を一つの MCP セッションで処理できます。`reference_images` には編集元を先頭に、参考画像を後ろに指定します。上限は選択したワークフローが決めます。実験的なワークフローには `workflow_id` を指定し、利用者の明示的な承認を得てから `--allow-experimental` を使います。
-- 画像候補の比較用に、暗い市松模様の PNG と Markdown を生成します。HTML は `--format html` で選べます。`assets.mjs batch BATCH.json` で開始し、`progress ID` で確認、`resume ID` で未送信の作業を再開できます。`assets.mjs sheet` で再生成でき、取り込み前に候補の SHA-256 を確認して承認します。PNG のマニフェストに `"min_alpha_ratio": 0.15` を指定すると、完全に透明な画素が 15% 以上あることを確認します。 [アセットの手順](docs/lead/assets.md)
-- `--ready-selector` で Phaser のシーンの準備を待ち、`--steps steps.json` で同じページ上のクリック、状態待ち、中間スクリーンショットを順に実行します。 [シナリオの例](docs/lead/prototype.md)
-
-### 実験(v3、試行中)
-
-| スキル | すること |
-|---|---|
-| `/gs-inspect` | 設計ドキュメントとコードを突き合わせ、食い違いと次に確かめる問いを出す |
-| `/gs-visual-review` | 画面の視線誘導と視認性 |
-| `/gs-ui-review` | 操作導線とエラー復帰 |
-| `/gs-playtest` | 選択と再挑戦の再現 |
-| `/gs-consistency` | 仕様・データ・実装・実行結果の照合 |
-| `/gs-save-audit` | セーブ移行・復元・報酬の重複確認 |
-| `/gs-data-audit` | スキーマ・参照・固定値の確認 |
-| `/gs-asset-audit` | 素材の規格・参照先・出所の監査 |
-| `/gs-research` | 似たゲームがその問題をどう解いたかを出典付きで調べる |
-| `/gs-experiment` | 一つの問いを実験カードにする: 仮説、間違いとみなす条件、測定を作る前に書く |
-
-実験は安いものから行います。シミュレーションで答えが出れば画面は作りません。
-
-```text
-シミュレーション → 必要に応じて試作 → Phaser / Babylon.js / Godot 本編
-```
-
-## 強制されるルール
-
-- **チェックはまず失敗しなければなりません。** 手を入れる前から通るチェックは何も確かめないため、`task.mjs start` が受け付けません。
-- **チェックの基準は変えられません。** 作業中にスキーマ、アセット規格、用語集を変えると `task.mjs verify` が失敗します。
-- **決めた範囲の外のファイルを変えると `task.mjs verify` が失敗します。**
-- **レビュアーは作者の説明を受け取りません。** 変わったコードとチェック結果だけで判定します。
-- **実験のしきい値は作る前に書き、結果を見てから変えません。**
-
-## さらに読む
-
-詳しいドキュメントは韓国語です。
-
-- [docs/reference.md](docs/reference.md): ファイル構成、作業ファイルの項目、作業の種類、アセット・Godot の手順、注意点
-- [SKILL.md](SKILL.md): リードが常に従う境界と手順。状況別の詳細は [docs/lead/](docs/lead/) にあり、必要なときに読みます
-- [docs/design/game-studio-v2.md](docs/design/game-studio-v2.md)、[game-studio-v3.md](docs/design/game-studio-v3.md): 設計の背景と実測の記録
-
-## テスト
+**Codex プラグイン**
 
 ```bash
-npm test
+codex plugin marketplace add .
+codex plugin add hf-game-studio@hf-studio
 ```
 
-## ライセンス
+**Claude Code プラグイン**
 
-MIT。取り込んだ部分の出典は [NOTICE.md](NOTICE.md) にあります。
+```bash
+claude plugin marketplace add .
+claude plugin install hf-game-studio@hf-studio
+```
+
+ローカルマーケットプレイスを使い続けるには、配布フォルダーを残しておきます。更新には各ツールのプラグイン管理機能を使います。
+
+**単独のスキルとしてインストール**
+
+```bash
+node portable/hf-game-studio/scripts/install.mjs status codex
+node portable/hf-game-studio/scripts/install.mjs install codex
+```
+
+最後の引数には `codex`、`claude`、`agy`（Antigravity）、`gemini` のいずれかを指定します。更新するときは、新しい配布フォルダーで二つ目のコマンドの `install` を `update` に置き換えて実行します。インストーラーは更新前の状態をバックアップします。変更済みのファイル、Git のクローン、リンク先のフォルダーは上書きしません。
+
+### 3. ゲームのリポジトリで新しいセッションを開く
+
+Codex では `$hf-game-studio` で呼び出します。Claude Code ではプラグインなら `/hf-game-studio:hf-game-studio`、単独のスキルなら `/hf-game-studio` を使います。ツールやモデルを自動で識別できない場合は、[ホスト設定](docs/lead/hosts.md)を確認してください。
+
+開発中のゲームでは、[リポジトリの準備手順](docs/lead/setup.md)に沿って `design/` と `tools/hfgs/` を確認します。準備で追加したファイルは、最初の作業に入る前に内容を確認し、別にコミットしてください。
+
+## 実装から完了まで
+
+1. **作業を始める** — `task.mjs start` が作業範囲と受け入れ条件を記録し、変更前の状態を検査します。Codex の新規作業で標準の HYBRID モードでは、リードがリスクに応じて自分で実装するか、サブエージェントに任せるかを決めます。
+2. **結果を確かめる** — `verify` が変更範囲を確認し、テストを実行します。画面の見え方や操作感などは `evidence` で同じ検証対象に紐づけて記録します。
+3. **完了を判定する** — `finish` がその検証対象に必要な検査、レビュー、ユーザー確認がすべて済んでいるかを判定します。実行例は[作業カードとコマンド](docs/lead/task.md)にあります。
+
+**外部レビューの前に止めたい場合**は、Codex で `verify` と `evidence` に `--local-only` を付けます。そのコマンドでの自動レビューだけを省略します。必須のレビューは残り、テストスクリプトの通信も制限されません。`consult.mjs prepare` で送信先のモデルと資料を確認し、承認済みの範囲と予算内で `send` を実行します。外部呼び出しには料金がかかる場合があります。画像や音声の採用と外部への送信は、それぞれ別に承認します。
+
+## 目的別ガイド
+
+| 目的 | ガイド |
+| --- | --- |
+| 参考作品やプレイテストの結果を企画に生かす | [コンセプトと計画](docs/lead/concept.md) · [実験](docs/lead/experiments.md) · [企画の決定履歴](docs/decisions.md) |
+| 作業を分担して進捗を追う | [専門チーム](docs/lead/studio.md) · [Codex の継続実行](docs/lead/persistent.md) · [複数セッション](docs/lead/sessions.md) · [ダッシュボード](docs/dashboard.md) |
+| 画像や音声の候補を比較して採用する | [アセットの制作と取り込み](docs/lead/assets.md) |
+| ゲームを実行して変更前後を比べる | [Godot](docs/lead/godot.md) · [Web](docs/lead/web.md) · [画面の回帰テスト](docs/visual-regression.md) · [ゲームとボットの照合](docs/runtime-parity.md) |
+| セーブデータとプレイ結果を確認する | [セーブとデータの検査](docs/game-audit.md) · [プレイ記録](docs/play-evidence.md) · [マイルストーン](docs/milestones.md) |
+| 外部レビューの範囲と権限を決める | [レビュー手順](docs/lead/consult.md) · [権限委譲と送信同意](docs/lead/review-policy.md) |
+
+[コマンド一覧](docs/reference.md) · [MIT ライセンス](LICENSE) · [告知事項](NOTICE.md)
